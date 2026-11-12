@@ -3,6 +3,15 @@ import { ru } from './ru.js'
 
 export type TranslationParams = Readonly<Record<string | number, unknown>>
 
+const sourceByTranslation = new Map(Object.entries(ru).map(([source, translated]) => [translated, source]))
+
+/** Only exact catalogue values are trusted. Unknown text and interpolated
+ * names are never inferred to be system copy. Used by error presentation
+ * boundaries that may receive an already translated message. */
+export function sourceForKnownTranslation(message: string): string {
+  return sourceByTranslation.get(message) ?? message
+}
+
 function interpolate(message: string, params: TranslationParams | undefined): string {
   if (!params) return message
   return message.replace(/\{(\d+)\}/gu, (token, key: string) => {

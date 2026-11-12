@@ -67,6 +67,9 @@
   .top-bar-compact-actions {
     flex: none;
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .compact-overflow-trigger {
@@ -191,6 +194,29 @@
   .pane-tabs {
     min-width: 0;
   }
+
+  .prompt-bar:not(.is-assistant) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .prompt-bar:not(.is-assistant) > * { order: 2; }
+  .prompt-bar:not(.is-assistant) > .assistant-composer > * { order: 2; }
+  .prompt-bar:not(.is-assistant) > .pane-tabs {
+    order: 0;
+    margin-right: 0;
+    justify-self: start;
+  }
+  .prompt-bar:not(.is-assistant) > .prompt-header-actions {
+    position: static;
+    order: 1;
+    justify-self: end;
+  }
+
+  .prompt-archive-btn { display: grid; }
+  .canvas-main:has(.prompt-dock:not(.is-collapsed)) .archive-bar > .archive-tile,
+  .canvas-main:has(.prompt-dock:not(.is-collapsed)) .archive-bar > .asset-bar-title { display: none; }
 
   .pane-tabs button {
     min-height: var(--compact-target);
@@ -524,23 +550,42 @@
     box-sizing: border-box;
   }
 
-  .versions-modal > header {
+  .recovery-modal > header {
     padding: 16px;
   }
 
-  .versions-modal-body {
+  .versions-modal-body,
+  .recovery-modal > .recovery-list {
     padding: 0 16px 16px;
   }
 
-  .version-row {
-    display: grid;
+  .recovery-modal .recovery-list article {
     grid-template-columns: 56px minmax(0, 1fr);
   }
 
-  .version-action {
+  .recovery-modal .version-action,
+  .recovery-modal .trash-row-actions {
     grid-column: 1 / -1;
     justify-content: center;
     width: 100%;
+  }
+
+  .recovery-modal .trash-restore {
+    flex: 1;
+  }
+
+  .recovery-modal .recovery-list article button:not(.icon-btn),
+  .recovery-modal .trash-empty-all,
+  .recovery-modal > header .icon-btn,
+  .recovery-modal .trash-forget {
+    height: var(--compact-target);
+    min-height: var(--compact-target);
+  }
+
+  .recovery-modal > header .icon-btn,
+  .recovery-modal .trash-forget {
+    width: var(--compact-target);
+    min-width: var(--compact-target);
   }
 
   .settings-modal {

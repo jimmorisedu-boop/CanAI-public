@@ -114,8 +114,8 @@ export function TopbarActions({
     <OverflowMenu label={t('More')} panelLabel="App actions" attention={attention} compact={compact} defaultOpen={defaultMenuOpen}>
       <div className="compact-topbar-status" role="status">{save}</div>
       {settings}
-      <div className="compact-topbar-export">{exportControl}</div>
-      <div className="compact-topbar-tasks">{tasks}</div>
+      <div className="compact-topbar-export" data-overflow-keep-open>{exportControl}</div>
+      <div className="compact-topbar-tasks" data-overflow-keep-open>{tasks}</div>
       <div className="compact-topbar-balance">{balance}</div>
       {themeControl}
       {help}

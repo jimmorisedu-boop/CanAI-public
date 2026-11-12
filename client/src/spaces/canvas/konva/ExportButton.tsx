@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
-import { IconExport } from '../../../ui/icons'
+import { IconExport, IconDownload } from '../../../ui/icons'
 import { showErrorToast, showToast } from '../toastBus'
 import type { CanvasItem } from './types'
 import { downloadMarkedAsZip } from './zipExport'
@@ -11,7 +11,8 @@ import { useT } from '../../../i18n/context.js'
 
 // Кнопка в правом верхнем углу канваса: собирает ВСЕ помеченные цифрой
 // объекты доски (не только выделенные — метки живут на самих объектах) в
-// один zip с папкой на каждый номер метки. Скачивание неактивно, пока меток нет.
+// один ZIP с папками по типам медиа; номера меток входят в имена файлов.
+// Скачивание неактивно, пока меток нет.
 export function ExportButton({ items, project }: { items: CanvasItem[]; project: ProjectRef }) {
   const t = useT()
   const [busy, setBusy] = useState(false)
@@ -36,8 +37,19 @@ export function ExportButton({ items, project }: { items: CanvasItem[]; project:
         setOpen(false)
       }
     }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+      window.requestAnimationFrame(() => buttonRef.current?.focus({ preventScroll: true }))
+    }
     document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('mousedown', handleClick)
+      document.removeEventListener('keydown', handleKey)
+    }
   }, [open])
 
   async function run(): Promise<void> {
@@ -74,7 +86,7 @@ export function ExportButton({ items, project }: { items: CanvasItem[]; project:
         <div id={tooltipId} className="export-hotkey-tooltip" role="tooltip">
           <strong>{t('Export groups')}</strong>
           <span>
-            {t('Select objects and enter a number from 1–999. Matching numbers go into one ZIP folder. 0 removes the label.')}
+            {t('Select objects and enter a number from 1–999. Group numbers appear in filenames; ZIP folders follow media type. 0 removes the label.')}
           </span>
         </div>
       )}
@@ -82,7 +94,7 @@ export function ExportButton({ items, project }: { items: CanvasItem[]; project:
         <section className="export-panel" aria-label={t('Export groups')}>
           <header><strong>{t('Export groups')}</strong><small>{markedCount}  {t('objects')}</small></header>
           {groups.length === 0 ? (
-            <p>{t('Select objects and enter a group number. Each group becomes a separate ZIP folder.')}</p>
+            <p>{t('Select objects and enter a group number. The ZIP includes all marked objects, organized by media type.')}</p>
           ) : (
             <div className="export-group-list">
               {groups.map((group) => (
@@ -94,7 +106,7 @@ export function ExportButton({ items, project }: { items: CanvasItem[]; project:
           )}
           <div className="export-panel-actions">
             <button disabled={busy || !markedCount} onClick={() => void run()}>
-              <IconExport size={14} />  {t('Download ZIP')}
+              <IconDownload size={14} />  {t('Download ZIP')}
             </button>
           </div>
         </section>

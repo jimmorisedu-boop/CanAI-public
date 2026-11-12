@@ -255,6 +255,17 @@ test('concurrent start calls share one task admission', async (t) => {
   assert.equal((fixture.host as unknown as { processes: { get(taskId: string): unknown } }).processes.get(created.taskId) !== undefined, true)
 })
 
+test('pause on a queued task without a child finalizes paused instead of hanging in pausing', async (t) => {
+  const fixture = await createFixture()
+  t.after(async () => { await fixture.host.close(); await fs.rm(fixture.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }) })
+  const created = await fixture.host.create(request({ requestId: 'pause-queued-no-process', autoStart: false }))
+  const paused = await fixture.host.control(created.taskId, 'pause', { requestId: 'pause-queued', expectedRevision: created.revision, reason: 'pause before launch' })
+  assert.equal(paused.state, 'paused')
+  assert.equal(paused.controlReceipts['pause-queued']?.resultRevision, paused.revision)
+  const resumed = await fixture.host.control(created.taskId, 'resume', { requestId: 'resume-queued', expectedRevision: paused.revision, reason: 'resume after queued pause' })
+  assert.equal(resumed.state, 'queued')
+})
+
 test('cancel during async pin verification cannot resurrect or spawn the task', async (t) => {
   const fixture = await createFixture()
   t.after(async () => { await fixture.host.close(); await fs.rm(fixture.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }) })

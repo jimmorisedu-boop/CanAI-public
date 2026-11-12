@@ -7,6 +7,17 @@ import {
   transformLocalClientSource,
 } from './local-edition-client.mjs'
 
+test('local chat export retains file review and task paths next to the Cloud API', () => {
+  const source = readFileSync('client/src/api.ts', 'utf8')
+  const output = transformLocalClientSource('client/src/api.ts', source)
+  assert.match(output, /function workspaceTaskPath\(/)
+  assert.match(output, /function workspaceChangePath\(/)
+  assert.match(output, /workspacePackageCycle:/)
+  assert.match(output, /controlWorkspacePackageCycle:/)
+  assert.doesNotMatch(output, /const cloudPromptBase|export const cloudPromptChatApi/)
+  assert.equal(transformLocalClientSource('client/src/api.ts', output), output)
+})
+
 test('local client boundary excludes Cloud, collaboration, and shared-board implementations', () => {
   for (const path of [
     'client/src/spaces/canvas/collaboration/controller.ts',
@@ -183,8 +194,8 @@ test('local assistant sends original references without the excluded Cloud frame
   const output = transformLocalClientSource(name, readFileSync(name, 'utf8'))
   assert.equal(isLocalClientSourcePath('client/src/spaces/canvas/assistantCloudRefs.ts'), false)
   assert.doesNotMatch(output, /assistantCloudRefs|assistantRefsFor|assistantRefsNeedFrames|FRAME_NOTICE|dismissToast|\bnotify\(/)
-  assert.match(output, /const prepared = frozen/)
-  assert.match(output, /prepared\.map\(attachmentFromSelection\)/)
+  assert.match(output, /const prepared = asked/)
+  assert.match(output, /outgoing\.refs\.map\(attachmentFromSelection\)/)
   assert.equal(transformLocalClientSource(name, output), output)
 })
 

@@ -2,6 +2,19 @@ import { planDockLaunch, type DockLaunchPlan, type DockLaunchState } from './act
 import { resolveModelForAssistantGeneration } from './boardMemory'
 import { isAutoModelId, selectSmartModel, smartRefsFor } from './smartModelSelection'
 import type { CanvasItem } from './konva/types'
+import { generationTarget } from '../../../../packages/assistant-generation/contract.js'
+import { materializeModelParams } from './modelParamContract'
+
+/** Resolve exactly as the later Assistant launch, including Auto and board-memory preferences. */
+export function targetForAssistant(state: Parameters<typeof planAssistantCanvasLaunch>[0]) {
+  const manual = state.models.find(model => model.id === state.modelId)
+  if (manual && (manual.kind === 'image' || manual.kind === 'video')) state = { ...state, kind: manual.kind }
+  const launch = planAssistantCanvasLaunch(state)
+  const model = launch.batch.requests[0]?.plan.model ?? launch.selection.panelModel
+  if (!model) throw Error(launch.selection.error || 'Choose a generation model before preparing a media prompt.')
+  const params = launch.batch.requests[0]?.plan.params ?? materializeModelParams(model, state.params, { hasMediaRefs: state.refs.some(ref => ref.kind !== 'text') })
+  return generationTarget({ kind: state.kind, modelId: model.id, params })
+}
 
 /**
  * Assistant answers are a batch even though each prompt becomes one server

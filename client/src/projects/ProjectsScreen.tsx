@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api, isLocalServiceUnavailable, type ProjectMeta } from '../api'
-import { IconMenu, IconMoon, IconPin, IconPlus, IconSearch, IconSettings, IconSun, IconTrash, IconUpload } from '../ui/icons'
+import { IconMenu, IconMoon, IconPin, IconPlus, IconSearch, IconSettings, IconSun, IconTrash, IconUpload, IconClose } from '../ui/icons'
 import { TrashModal } from './TrashModal'
 import { VersionsModal } from './VersionsModal'
 import { InlineNotice } from '../ui/InlineNotice'
@@ -219,7 +219,7 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
         </div>
       ))}</div>
     </div></div>
-    {undoProject && <div className="undo-toast" role="status">{t('“{0}” was moved to Trash.', { 0: undoProject.name })}<button type="button" onClick={() => void undo()} disabled={busy}>{t('Undo')}</button><button type="button" className="icon-btn" aria-label={t('Close')} onClick={() => setUndoProject(null)}>×</button></div>}
+    {undoProject && <div className="undo-toast" role="status">{t('“{0}” was moved to Trash.', { 0: undoProject.name })}<button type="button" onClick={() => void undo()} disabled={busy}>{t('Undo')}</button><button type="button" className="icon-btn" aria-label={t('Close')} onClick={() => setUndoProject(null)}><IconClose size={16} /></button></div>}
     {trashOpen && <TrashModal onClose={() => setTrashOpen(false)} onChanged={() => void reload()} onRestored={() => void reload()} onServiceUnavailable={() => setFailure({ kind: 'service-unavailable' })} />}
     {versionsProject && <VersionsModal project={versionsProject} onClose={() => setVersionsProject(null)} onRestored={(project) => { setProjects((current) => current?.map((item) => item.id === project.id ? project : item) ?? null); setVersionsProject(null) }} onServiceUnavailable={() => setFailure({ kind: 'service-unavailable' })} />}
   </div>

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { panelParams } from './genOptions'
 import type { CatalogModel } from '../../types'
+import { CATALOG } from '../../../../packages/model-catalog/catalog'
+import { promptParamPresentation } from './promptParamPresentation'
 
 const ratio = (name: string) => ({
   name,
@@ -78,4 +80,19 @@ test('режим auto пользовательской модели остаёт
   const [param] = panelParams(model('custom__mode'), false)
   assert.equal(param?.default, 'auto')
   assert.deepEqual(param?.options?.map((option) => option.value), ['auto', '1:1', '16:9'])
+})
+
+test('GPT Image 2.6 quality and reasoning stay separate in local and Cloud prompt controls', () => {
+  const local = CATALOG.find(item => item.id === 'gpt-image-2.6-flare-edit')!
+  const cloudNames: Record<string, string> = { aspect_ratio: 'aspect', resolution: 'size', reasoning_effort: 'reasoning' }
+  for (const cloud of [false, true]) {
+    const params = local.params!.filter(param => param.name !== 'num_images').map(param => ({
+      ...param, name: cloud ? cloudNames[param.name] ?? param.name : param.name,
+    }))
+    const shown = promptParamPresentation(params, {})
+    assert.deepEqual(shown.primaryNames, cloud ? ['aspect', 'size', 'quality', 'reasoning'] : ['aspect_ratio', 'resolution', 'quality', 'reasoning_effort'])
+    const quality = shown.displayParams.find(param => param.name === 'quality')!
+    assert.deepEqual(quality.options?.map(option => option.value), ['auto', 'low', 'medium', 'high'])
+    assert.equal(shown.displayParams.find(param => param.name === (cloud ? 'reasoning' : 'reasoning_effort'))?.label, 'Reasoning')
+  }
 })

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
-import { safeEnvironment } from './host-wire.js'
+import { safeEnvironment, wireReceiptForResume } from './host-wire.js'
+import { AGENT_MAX_MESSAGE_BYTES } from '../../../packages/agent-protocol/index.js'
+import { AgentProtocolValidator } from './validation.js'
 
 /**
  * 📌 Секреты Host не должны просачиваться в окружение процесса агента.
@@ -79,6 +81,36 @@ test('safeEnvironment никогда не отдаёт секреты агент
       else process.env[key] = value
     }
   }
+})
+
+test('resume receipt projection bounds completed large workspace reads', () => {
+  const huge = 'x'.repeat(200_000)
+  const receipt = (operationId: string) => ({
+    operationId,
+    tool: 'workspace.read_text' as const,
+    receiptId: `receipt-${operationId}`,
+    status: 'succeeded' as const,
+    result: { path: 'docs/input.txt', checksum: 'a'.repeat(64), text: huge, bytes: huge.length, truncated: false },
+    argumentsHash: 'b'.repeat(64), createdAt: Date.now(),
+  })
+  const projected = [wireReceiptForResume(receipt('read-a')), wireReceiptForResume(receipt('read-b'))]
+  assert.ok(Buffer.byteLength(JSON.stringify(projected), 'utf8') < AGENT_MAX_MESSAGE_BYTES)
+  assert.equal((projected[0]!.result as Record<string, unknown>).text, undefined)
+  assert.equal((projected[0]!.result as Record<string, unknown>).checksum, 'a'.repeat(64))
+  assert.equal((wireReceiptForResume(receipt('read-pending'), { preserveResult: true }).result as Record<string, unknown>).text, huge)
+})
+
+test('completed model receipt stays schema-valid while an unconsumed model response stays complete', () => {
+  const result = { text: 'x'.repeat(200_000), usage: { inputTokens: 300, outputTokens: 120 }, charged: { currency: 'USD' as const, amountMicros: 1000 } }
+  const receipt = { operationId: 'llm-resume', tool: 'llm.request' as const, receiptId: 'receipt-llm-resume', status: 'succeeded' as const,
+    result, argumentsHash: 'b'.repeat(64), createdAt: Date.now() }
+  const compact = wireReceiptForResume(receipt)
+  const envelope = { protocolVersion: '1.0', messageId: 'message-llm-resume', taskId: 'task-llm-resume', executionId: 'exec-llm-resume', type: 'tool.result', replyTo: 'request-llm-resume', payload: compact }
+  assert.deepEqual(new AgentProtocolValidator().validateEnvelope(envelope), [])
+  assert.ok(Buffer.byteLength(JSON.stringify(compact)) < 2000)
+  assert.deepEqual((compact.result as Record<string, unknown>).charged, result.charged)
+  assert.deepEqual((compact.result as Record<string, unknown>).usage, result.usage)
+  assert.deepEqual(wireReceiptForResume(receipt, { preserveResult: true }).result, result)
 })
 
 test('safeEnvironment не наследует ключи секретов из чужого окружения', () => {

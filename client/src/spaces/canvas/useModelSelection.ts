@@ -159,6 +159,10 @@ export function useModelSelection(input: {
           const model = models.find((item) => item.id === id) ?? null
           return { model, params: chosenModelParams(model, saved, restoredParams, paramOptions) }
         })()
+    // A restored setup explicitly carries its aspect; it must win over an older session preference.
+    if (promptAspectSession && restoredParams && ('aspect_ratio' in restoredParams || 'aspect' in restoredParams)) {
+      rememberPromptAspectSession(choice.model, choice.params, virtualAspectAuto && hasMediaRefs)
+    }
     setParams(promptAspectSession
       ? applyPromptAspectSession(choice.model, choice.params, virtualAspectAuto && hasMediaRefs)
       : choice.params)

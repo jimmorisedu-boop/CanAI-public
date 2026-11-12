@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { targetForAssistant } from '../spaces/canvas/assistantCanvasLaunch'
 import { InlineNotice } from '../ui/InlineNotice'
 import { ParamControls } from '../ui/ParamControls'
 import { PriceBadge } from '../ui/PriceBadge'
 import { priceBadgeTitle } from '../ui/quotePresentation'
-import { IconClose, IconCollapse, IconFitAll, IconImage, IconKeyboard, IconSettings, IconVideo, IconSound } from '../ui/icons'
+import { IconClose, IconCollapse, IconExpand, IconImage, IconKeyboard, IconSettings, IconVideo, IconSound } from '../ui/icons'
 import { baseModels, panelParams, useCatalogModels } from '../spaces/canvas/genOptions'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import { toGenRefs, type SelectionRef } from '../spaces/canvas/konva/selection'
@@ -20,7 +21,7 @@ import { appendUniqueReferences } from '../spaces/canvas/referenceComposer'
 import { askAssistant, useActiveAssistantMessageId } from '../spaces/canvas/assistantAsk'
 import { boardMemoryToggleShown, promptChatStore } from '../spaces/canvas/promptChatStore'
 import { assistantModelOptions, modelSelectHint } from '../spaces/canvas/assistantModelHint'
-import { draftFromComposer } from '../spaces/canvas/promptChatComposer'
+import { draftFromComposer, resolvePromptEnterAction } from '../spaces/canvas/promptChatComposer'
 import type { PromptChatEstimate } from '../spaces/canvas/promptChatTypes'
 import { notify } from '../spaces/canvas/notifications'
 import { previewSrc } from './remoteSession'
@@ -681,7 +682,13 @@ export function TabletPrompt({
     const sentConversationId = promptChatStore.getSnapshot(promptChatProjectId).activeId
     setLastDiscussRefs(sentRefs)
     try {
-      await askAssistant(promptChatProjectId, text, sentRefs)
+      await askAssistant(promptChatProjectId, text, sentRefs, (prepared) => targetForAssistant({
+        projectRef: { source: projectSource, id: projectId },
+        kind: /видео|ролик|motion|video|клип|анимац/iu.test(text) ? 'video' : kind === 'video' ? 'video' : 'image',
+        models, defaults, modelId, params, refs: prepared, prompt: text, count: 1, batchMode: 'together',
+        sketchTarget: null, itemById: id => store.getItem(id), items: store.getItems(),
+        boardMemoryEnabled: promptChatStore.getSnapshot(promptChatProjectId).boardMemoryEnabled,
+      }), () => store.getItems())
       // ⚠️ Текст стираем ТОЛЬКО после того, как вопрос принят. Раньше поле
       // чистилось до сетевого круга, и неудачная отправка молча съедала
       // написанное: со стороны это и есть «помощник не реагирует».
@@ -815,7 +822,7 @@ export function TabletPrompt({
           onPointerDown={(event) => event.preventDefault()}
           onClick={() => setExpanded((open) => !open)}
         >
-          {expanded ? <IconCollapse size={18} /> : <IconFitAll size={18} />}
+          {expanded ? <IconCollapse size={18} /> : <IconExpand size={18} />}
         </button>
         <button
           type="button"
@@ -866,14 +873,22 @@ export function TabletPrompt({
             <TabletAssistant
               store={store}
               projectId={promptChatProjectId}
-              onUsePrompt={(text) => {
+              onUsePrompt={(text, target, sourceRefs) => {
+                if (target) {
+                  const restoredId = selectableModelId(models, target.modelId)
+                  if (!restoredId) { setError(t('The prepared model is unavailable. Ask Assistant to review the prompt for another model.')); return }
+                  setError(null)
+                  setKind(target.kind)
+                  chooseModel(restoredId, target.params, target.kind)
+                }
                 setPrompt(text)
                 // «В строку» is a transfer, not a fresh composer: preserve
                 // exactly the attachments of the question that produced this
                 // answer and do not launch generation here.
-                if (lastDiscussRefs.length > 0) {
+                const incoming = sourceRefs ?? lastDiscussRefs
+                if (incoming.length > 0 || target) {
                   store.setSelection([])
-                  setManualRefs(lastDiscussRefs.map((ref) => ({ ...ref })))
+                  setManualRefs(incoming.map((ref) => ({ ...ref })))
                 }
                 setTab('prompt')
                 setSettingsVisibility(false)
@@ -973,6 +988,13 @@ export function TabletPrompt({
             readOnly={!typingArmed}
             onFocus={() => setExpanded(true)}
             onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={(event) => {
+              const enterAction = resolvePromptEnterAction(event, tab === 'assistant')
+              if (!enterAction) return
+              event.preventDefault()
+              if (enterAction === 'ask') void ask()
+              else void submit()
+            }}
           />
           {expanded && (
             <button
@@ -985,7 +1007,7 @@ export function TabletPrompt({
                 setLargeEditor((current) => !current)
               }}
             >
-              {largeEditor ? <IconCollapse size={19} /> : <IconFitAll size={19} />}
+              {largeEditor ? <IconCollapse size={19} /> : <IconExpand size={19} />}
             </button>
           )}
           </div>

@@ -1,0 +1,488 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "conversationId"
+  ],
+  "properties": {
+    "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "responseMessageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "maxIterations": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 40,
+      "default": 4
+    },
+    "checksEnabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "maxCheckRuns": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "requiredChecks": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 5,
+      "items": {
+        "enum": [
+          "test",
+          "build",
+          "check",
+          "typecheck",
+          "lint"
+        ]
+      }
+    },
+    "workspaceStage6": {
+      "type": "boolean",
+      "default": false
+    },
+    "workspaceStage9": {
+      "type": "boolean",
+      "default": false
+    },
+    "workspaceStage7": {
+      "type": "boolean"
+    },
+    "workspaceExecEnabled": {
+      "type": "boolean"
+    },
+    "workspacePrograms": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "enum": [
+          "node",
+          "ffmpeg",
+          "python"
+        ]
+      }
+    },
+    "canvasReturnRequired": {
+      "type": "boolean"
+    },
+    "canvasPlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "workspaceStage12": {
+      "type": "boolean"
+    },
+    "workspaceStage10": {
+      "type": "boolean"
+    },
+    "workspaceStage13": {
+      "type": "boolean"
+    },
+    "workspaceImageEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "itemId",
+        "modelId",
+        "modelName",
+        "catalogRevision",
+        "params",
+        "estimateMicros"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "modelId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "modelName": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "catalogRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 32
+        },
+        "estimateMicros": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "workspaceStage14": {
+      "type": "boolean"
+    },
+    "workspaceImageSeries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "items",
+        "estimateMicros"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "version",
+              "itemId",
+              "modelId",
+              "modelName",
+              "catalogRevision",
+              "params",
+              "estimateMicros"
+            ],
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "itemId": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "modelId": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "modelName": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "catalogRevision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "params": {
+                "type": "object",
+                "maxProperties": 32
+              },
+              "estimateMicros": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "estimateMicros": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "materialRevision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceTaskId",
+            "itemId",
+            "path"
+          ],
+          "properties": {
+            "sourceTaskId": {
+              "type": "string",
+              "maxLength": 160
+            },
+            "itemId": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "path": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "caption": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "itemId",
+                "path"
+              ],
+              "properties": {
+                "itemId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "path": {
+                  "type": "string",
+                  "maxLength": 1024
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "workspaceStage15": {
+      "type": "boolean"
+    },
+    "workspaceStage16": {
+      "type": "boolean"
+    },
+    "workspaceContentPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "items",
+        "formats",
+        "imageCalls"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "imageCalls": {
+          "const": 0
+        },
+        "formats": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "1:1",
+              "9:16"
+            ]
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "itemId"
+            ],
+            "properties": {
+              "itemId": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "captionId": {
+                "type": "string",
+                "maxLength": 100
+              }
+            }
+          }
+        },
+        "edit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "baseTaskId",
+            "versionTaskId",
+            "materialIndex",
+            "format",
+            "imageItemId",
+            "captionItemId",
+            "files",
+            "canvas"
+          ],
+          "properties": {
+            "baseTaskId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "versionTaskId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "materialIndex": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "format": {
+              "enum": [
+                "1:1",
+                "9:16"
+              ]
+            },
+            "imageItemId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "captionItemId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "files": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 20,
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "canvas": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 18,
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "targets": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "materialIndex",
+                  "format",
+                  "imageItemId",
+                  "captionItemId"
+                ],
+                "properties": {
+                  "materialIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5
+                  },
+                  "format": {
+                    "enum": [
+                      "1:1",
+                      "9:16"
+                    ]
+                  },
+                  "imageItemId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "captionItemId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              }
+            },
+            "refinement": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "taskId",
+                "itemId",
+                "revision",
+                "proposal"
+              ],
+              "properties": {
+                "taskId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "itemId": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "proposal": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "caption",
+                      "variant"
+                    ],
+                    "properties": {
+                      "caption": {
+                        "type": "string",
+                        "maxLength": 1200
+                      },
+                      "variant": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                },
+                "previous": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 3,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "itemId",
+                      "snapshot"
+                    ],
+                    "properties": {
+                      "itemId": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "snapshot": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "workspaceStage17": {
+      "type": "boolean"
+    },
+    "workspaceStage19": {
+      "type": "boolean"
+    }
+  }
+}

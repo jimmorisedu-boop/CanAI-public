@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HELP_CATEGORIES, HELP_TOPICS, type HelpTopic } from './content/index'
 import { requestOnboardingTarget } from '../spaces/canvas/onboardingEvents'
 import { useT } from '../i18n/context.js'
@@ -70,6 +70,13 @@ export function HelpPanel({ initialTopicId, onClose, onShowTutorial, onShowTarge
   const detailRef = useRef<HTMLElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const focusSelectionRef = useRef(false)
+  const revealSelectedTopic = useCallback(() => {
+    detailRef.current?.scrollTo({ top: 0, behavior: 'auto' })
+    headingRef.current?.focus({ preventScroll: true })
+    if (detailRef.current?.closest('.help-modal') && window.matchMedia('(max-width: 760px)').matches) {
+      detailRef.current.scrollIntoView({ block: 'start', behavior: 'auto' })
+    }
+  }, [])
 
   const filteredTopics = useMemo(() => {
     return filterHelpTopics(query, category, t)
@@ -89,12 +96,13 @@ export function HelpPanel({ initialTopicId, onClose, onShowTutorial, onShowTarge
   }, [initialTopicId])
 
   useEffect(() => {
-    detailRef.current?.scrollTo({ top: 0, behavior: 'auto' })
     if (focusSelectionRef.current) {
       focusSelectionRef.current = false
-      headingRef.current?.focus({ preventScroll: true })
+      revealSelectedTopic()
+    } else {
+      detailRef.current?.scrollTo({ top: 0, behavior: 'auto' })
     }
-  }, [selectedId])
+  }, [selectedId, revealSelectedTopic])
 
   const selected = HELP_TOPICS.find((topic) => topic.id === selectedId) ?? filteredTopics[0] ?? null
 
@@ -110,8 +118,17 @@ export function HelpPanel({ initialTopicId, onClose, onShowTutorial, onShowTarge
     // or category would otherwise filter it out.
     setQuery('')
     setCategory('all')
-    focusSelectionRef.current = true
-    setSelectedId(id)
+    focusTopic(id)
+  }
+
+  function focusTopic(id: string): void {
+    if (id === selectedId) {
+      focusSelectionRef.current = false
+      revealSelectedTopic()
+    } else {
+      focusSelectionRef.current = true
+      setSelectedId(id)
+    }
   }
 
   return (
@@ -123,7 +140,7 @@ export function HelpPanel({ initialTopicId, onClose, onShowTutorial, onShowTarge
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('Search assistant, photos, assets, references…')}
+            placeholder={t('Search guides')}
             aria-label={t('Search guides')}
           />
         </label>
@@ -163,7 +180,7 @@ export function HelpPanel({ initialTopicId, onClose, onShowTutorial, onShowTarge
                 className={`help-topic-card${topic.id === selected?.id ? ' active' : ''}`}
                 data-control-layout="stack"
                 aria-current={topic.id === selected?.id ? 'page' : undefined}
-                onClick={() => { focusSelectionRef.current = true; setSelectedId(topic.id) }}
+                onClick={() => focusTopic(topic.id)}
               >
                 {image && <img src={helpImageSrc(image.src)} alt="" aria-hidden="true" loading="lazy" />}
                 <span>

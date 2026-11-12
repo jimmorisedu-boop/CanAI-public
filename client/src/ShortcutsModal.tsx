@@ -8,6 +8,7 @@ import { onboardingStore, useOnboardingSnapshot, type OnboardingSnapshot } from 
 import { createHelpCardTarget, createRecoveryTarget, showOnboardingTarget } from './spaces/canvas/onboardingTargets'
 import { openSettings } from './settings/settingsBus'
 import { useT } from './i18n'
+import { IconClose } from './ui/icons'
 
 export function OnboardingHelpSection({
   status,
@@ -58,8 +59,16 @@ export function ShortcutsModal({
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const tabRefs = useRef<Record<HelpTab, HTMLButtonElement | null>>({ guides: null, shortcuts: null })
   const [tab, setTab] = useState<HelpTab>('guides')
+  const previousTabRef = useRef(tab)
   const { status, document } = useOnboardingSnapshot()
   useDialogFocus(dialogRef, onClose)
+  useEffect(() => {
+    if (previousTabRef.current === tab) return
+    previousTabRef.current = tab
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      dialogRef.current?.scrollTo({ top: 0, behavior: 'auto' })
+    }
+  }, [tab])
   const revealRecovery = useCallback(createRecoveryTarget({
     pulseUndoRow: () => showOnboardingTarget(undoRowRef.current, {
       message: t('Ctrl+Z undoes the last action. Board versions are available in the project menu.'),
@@ -127,7 +136,7 @@ export function ShortcutsModal({
             <h2 id="help-title">{t('Help')}</h2>
           </div>
           <button ref={closeButtonRef} type="button" className="settings-close help-close" onClick={onClose} aria-label={t('Close help')}>
-            ×
+            <IconClose size={16} />
           </button>
         </header>
         <div className="help-tabs" role="tablist" aria-label={t('Help sections')} aria-orientation="horizontal">

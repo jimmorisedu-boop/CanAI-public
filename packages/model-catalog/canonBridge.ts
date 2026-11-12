@@ -6,9 +6,9 @@ const sizes: Record<string, string> = {
 }
 const aliases: Record<string, string> = {
   aspect_ratio: 'aspect', resolution: 'size', image_size: 'size',
-  output_format: 'format', negative_prompt: 'negative', output_compression: 'compression',
+  output_format: 'format', negative_prompt: 'negative', output_compression: 'compression', reasoning_effort: 'reasoning',
 }
-const canonical = new Set(['aspect', 'size', 'format', 'negative', 'duration', 'seed', 'quality', 'background', 'compression'])
+const canonical = new Set(['aspect', 'size', 'format', 'negative', 'duration', 'seed', 'quality', 'background', 'compression', 'reasoning'])
 const forbidden = new Set(['__proto__', 'constructor', 'prototype'])
 
 export function toCanonParams(input: Record<string, unknown>): Record<string, unknown> {

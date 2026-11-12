@@ -1,3 +1,4 @@
+import { ToolError } from './ffmpegRun.js'
 // Выбор кодировщика для операций, которые нельзя сделать копированием потока
 // (кроп меняет каждый кадр). Порядок не случаен и не про «побыстрее»:
 //
@@ -33,6 +34,25 @@ export function pickEncoder(available: ReadonlySet<string>): VideoEncoder | null
     if (available.has(name)) return name
   }
   return null
+}
+
+/** Доступность в -encoders не гарантирует поддержку GPU и размера кадра. */
+export async function withVideoEncoderFallback(
+  encoder: VideoEncoder,
+  encode: (encoder: VideoEncoder) => Promise<unknown>,
+  softwareEncoder: () => Promise<VideoEncoder | null>,
+): Promise<VideoEncoder> {
+  try {
+    await encode(encoder)
+    return encoder
+  } catch (error) {
+    if (encoder === 'libopenh264' || !(error instanceof ToolError) || error.reason
+      || !/InitializeEncoder failed|Error while opening encoder|Could not open encoder|Cannot load.*(?:cuda|nvenc)|No capable devices/iu.test(error.stderr)) throw error
+    const fallback = await softwareEncoder()
+    if (fallback !== 'libopenh264') throw error
+    await encode(fallback)
+    return fallback
+  }
 }
 
 /** Аргументы качества для выбранного кодировщика.

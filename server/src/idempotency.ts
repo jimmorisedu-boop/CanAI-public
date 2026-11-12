@@ -26,7 +26,8 @@ export function findIdempotentReplay(
   // Один и тот же ключ на РАЗНЫХ досках — разные запуски, а не повтор:
   // дедуп ограничиваем доской, чтобы повтор не вернул чужой результат.
   return candidates.find((candidate) => {
-    if (candidate.idempotencyKey !== idempotencyKey) return false
+    const candidateKey = candidate.idempotencyKey
+    if (candidateKey !== idempotencyKey) return false
     if (candidate.generationRoute !== generationRoute) return false
     if (!input.projectId) return true
     return canvasTargetProjectId(candidate) === input.projectId

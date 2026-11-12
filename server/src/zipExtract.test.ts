@@ -99,3 +99,10 @@ test('обрезанный архив не отдаёт огрызок как г
   const truncated = Buffer.concat([zip.subarray(0, 40), zip.subarray(zip.length - 100)])
   assert.throws(() => readZipEntry(truncated, entries[0]), /archive is corrupted/u)
 })
+
+test('Office-sized ZIP reads bound decompression even when the declared size is false', () => {
+  const zip = buildZip([{ name: 'word/document.xml', data: Buffer.from('x'.repeat(20_000)) }])
+  const entry = listZipEntries(zip)[0]
+  assert.throws(() => readZipEntry(zip, entry, 100), /limit/)
+  assert.throws(() => readZipEntry(zip, { ...entry, uncompressedSize: 10 }, 100), /corrupted/)
+})

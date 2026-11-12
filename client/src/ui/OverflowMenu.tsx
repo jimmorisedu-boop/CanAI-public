@@ -10,6 +10,10 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ')
 
+export function shouldKeepOverflowMenuOpen(target: Element | null): boolean {
+  return Boolean(target?.closest('[data-overflow-keep-open]'))
+}
+
 export function OverflowMenu({
   label,
   panelLabel,
@@ -35,6 +39,7 @@ export function OverflowMenu({
     const target = event.target instanceof Element ? event.target : null
     const action = target?.closest('button, a[href], [role="menuitem"]')
     if (!action || action.matches(':disabled, [aria-disabled="true"]')) return
+    if (shouldKeepOverflowMenuOpen(action)) return
     setOpen(false)
   }
 

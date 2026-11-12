@@ -65,6 +65,17 @@ test('pending result from another board cannot mutate the current CanvasStore', 
   assert.equal(store.getItems().length, 0)
 })
 
+test('main-chat canvas delivery preserves Host layout beside the frozen selection in one undo group', () => {
+  const store = new CanvasStore()
+  store.loadDoc({ version: 1, camera: { x: 0, y: 0, scale: 1 }, items: [] })
+  const staged = task({ packageId: 'canai.workspace-assistant', pendingCanvasItems: [{ ...pending, x: 950, y: 140 }, { ...pending, slotId: 'second', itemId: 'second-result', x: 1430, y: 140 }] })
+  deliverAgentResults(store, { source: 'local', id: 'board-1' }, staged)
+  assert.deepEqual(store.getItems().map(item => [item.x, item.y]), [[950, 140], [1430, 140]])
+  deliverAgentResults(store, { source: 'local', id: 'board-1' }, staged)
+  assert.equal(store.getItems().length, 2)
+  store.undo(); assert.equal(store.getItems().length, 0)
+})
+
 test('an undone or deleted agent result is not resurrected by task replay', () => {
   const store = new CanvasStore()
   store.loadDoc({ version: 1, camera: { x: 0, y: 0, scale: 1 }, items: [] })

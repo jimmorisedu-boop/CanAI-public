@@ -5,7 +5,7 @@ import {
   IconCursor,
   IconExact,
   IconExport,
-  IconFitAll,
+  IconFit,
   IconHelp,
   IconImage,
   IconPlus,
@@ -17,6 +17,8 @@ import {
   IconText,
   IconUndo,
   IconVideo,
+  IconMenu,
+  IconMinus,
 } from '../ui/icons'
 import { TabletPopover, useAnchor } from './TabletPopover'
 import { useT } from '../i18n/context.js'
@@ -99,6 +101,7 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
 
       <div className="tablet-topbar-actions">
         <div id="top-bar-participants-portal" style={{ display: 'contents' }} />
+        <div id="top-bar-workspace-portal" style={{ display: 'contents' }} />
         {state.canEdit !== false && <button
           type="button"
           className="ui-icon-btn tablet-icon"
@@ -112,8 +115,8 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
         {state.canEdit !== false && <button
           type="button"
           className="ui-icon-btn tablet-icon"
-          aria-label={t('Retry')}
-          title={t('Retry')}
+          aria-label={t('Redo action')}
+          title={t('Redo action')}
           disabled={!state.canRedo}
           onClick={actions.onRedo}
         >
@@ -170,7 +173,7 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
           title={t('More')}
           onClick={more.open}
         >
-          <span className="tablet-more-dots" aria-hidden="true">•••</span>
+          <IconMenu size={20} aria-hidden="true" />
         </button>
       </div>
 
@@ -198,11 +201,11 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
       )}
       {more.anchor && (
         <TabletPopover anchor={more.anchor} label={t('More')} onClose={more.close}>
-          <MenuItem icon={<IconFitAll size={19} />} label={t('Show all')} onClick={() => { more.close(); actions.onFitAll() }} />
+          <MenuItem icon={<IconFit size={19} />} label={t('Show all')} onClick={() => { more.close(); actions.onFitAll() }} />
           <MenuItem icon={<IconExact size={19} />} label="1:1" onClick={() => { more.close(); actions.onZoomActual() }} />
           {actions.onObjects && <MenuItem icon={<IconCursor size={19} />} label={t('Board objects')} onClick={() => { more.close(); actions.onObjects?.() }} />}
-          <MenuItem icon={<span>−</span>} label={t('Smaller interface')} onClick={() => adjustTabletUiScale(-0.1)} />
-          <MenuItem icon={<span>+</span>} label={t('Larger interface')} onClick={() => adjustTabletUiScale(0.1)} />
+          <MenuItem icon={<IconMinus size={19} />} label={t('Smaller interface')} onClick={() => adjustTabletUiScale(-0.1)} />
+          <MenuItem icon={<IconPlus size={19} />} label={t('Larger interface')} onClick={() => adjustTabletUiScale(0.1)} />
           <span className="tablet-menu-sep" />
           <MenuItem icon={<IconSun size={19} />} label={t('Theme')} onClick={() => { more.close(); actions.onTheme() }} />
           <MenuItem icon={<IconHelp size={19} />} label={t('Help')} onClick={() => { more.close(); actions.onHelp() }} />

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import { IconMenu } from '../../ui/icons'
 import { api, type AssistantPreset } from '../../api'
 import type { CatalogModel } from '../../types'
 import { AssistantLibrary } from './AssistantLibrary'
 import { AssistantPresetEditor } from './AssistantPresetEditor'
-import { macroShortLabel } from './macroShortLabel'
+import { assistantPresetLabel } from './macroShortLabel'
 import { showErrorToast, showToast } from './toastBus'
 import { buildAssistantFile, readAssistantFile, resolveAssistantModel } from './assistantFile'
 import { libraryFileName } from './libraryFile'
@@ -13,15 +14,15 @@ import type { ProjectSource } from '../../types'
 import type { LibraryNotice } from './useMacroLibraryActions'
 import { AssistantPicker, type AssistantPickerItem, type AssistantPickerVariant } from './AssistantPicker'
 import { useT } from '../../i18n/context.js'
+import { useAssistantPresetRunner } from './assistantPresetRun'
 
 
 // Ряд помощников — ТА ЖЕ структура, что у макросов в окне промпта: короткая
 // подпись на кнопке, а в конце «⋯» с полным списком (правка, удаление,
 // добавление). Одинаковые с виду ряды обязаны и вести себя одинаково.
 //
-// Отличие одно и оно по смыслу: кнопка здесь ПЕРЕКЛЮЧАТЕЛЬ, а не запуск.
-// Включил — и дальше вопросы уходят его моделью, с его инструкциями и
-// документами. Включён ровно один или ни одного; повторное нажатие выключает.
+// В композере кнопка выбирает профиль и запускает его задачу. В библиотеке и
+// компактном селекторе остаётся отдельное переключение без платного запуска.
 
 export interface AssistantSelectionInfo {
   id: string | null
@@ -31,7 +32,7 @@ export interface AssistantSelectionInfo {
 }
 
 export function AssistantPresets({
-  models, projectSource = 'local', onCloudAssistantChanged, variant = 'shelf', onChanged, onSelectionChanged, manage = true,
+  models, projectSource = 'local', onCloudAssistantChanged, variant = 'shelf', onChanged, onSelectionChanged, manage = true, onRun, runScope, runDisabled = false,
 }: {
   models: CatalogModel[]
   projectSource?: ProjectSource
@@ -39,6 +40,9 @@ export function AssistantPresets({
   variant?: AssistantPickerVariant
   /** Whether management / settings action is enabled. */
   manage?: boolean
+  onRun?(): Promise<void>
+  runScope?: string
+  runDisabled?: boolean
   /** На сетевой доске сменился тот, кто ответит: открытый диалог пора перечитать. */
   onCloudAssistantChanged?(): void
   /** Optional notification for consumers that cache the active local profile. */
@@ -46,11 +50,12 @@ export function AssistantPresets({
   /** Snapshot the selected helper before a separate text-preparation request. */
   onSelectionChanged?(selection: AssistantSelectionInfo): void
 }) {
-  return <LocalAssistantPresets models={models} variant={variant} onChanged={onChanged} onSelectionChanged={onSelectionChanged} manage={manage} />
+  return <LocalAssistantPresets models={models} variant={variant} onChanged={onChanged} onSelectionChanged={onSelectionChanged} manage={manage} onRun={onRun} runScope={runScope} runDisabled={runDisabled} />
 }
 
-function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelectionChanged, manage = true }: { models: CatalogModel[]; variant?: AssistantPickerVariant; onChanged?(): void; onSelectionChanged?(selection: AssistantSelectionInfo): void; manage?: boolean }) {
+function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelectionChanged, manage = true, onRun, runScope, runDisabled = false }: { models: CatalogModel[]; variant?: AssistantPickerVariant; onChanged?(): void; onSelectionChanged?(selection: AssistantSelectionInfo): void; manage?: boolean; onRun?(): Promise<void>; runScope?: string; runDisabled?: boolean }) {
   const t = useT()
+  const runner = useAssistantPresetRunner(runScope)
   const [presets, setPresets] = useState<AssistantPreset[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ preset: AssistantPreset | null } | null>(null)
@@ -79,8 +84,8 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
 
   useEffect(reload, [reload])
 
-  async function toggle(preset: AssistantPreset): Promise<void> {
-    const next = activeId === preset.id ? null : preset.id
+  async function toggle(preset: AssistantPreset, activate = false): Promise<boolean> {
+    const next = activate ? preset.id : activeId === preset.id ? null : preset.id
     // Показываем сразу: переключатель обязан отзываться на нажатие, а не ждать
     // сервер. Если он откажет, вернём как было.
     const previous = activeId
@@ -103,6 +108,7 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
         modelId: confirmed?.modelId ?? null,
       })
       onChanged?.()
+      return active === next
     } catch (cause) {
       setActiveId(previous)
       const prevPreset = previous ? presets.find((p) => p.id === previous) : null
@@ -113,6 +119,7 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
         modelId: prevPreset?.modelId ?? null,
       })
       showErrorToast(cause instanceof Error ? cause.message : t('Failed to switch assistant'))
+      return false
     }
   }
 
@@ -221,6 +228,7 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
           items={pickerItems}
           activeId={activeId}
           variant="compact"
+          disabled={runner.busy}
           onSelect={selectCompact}
           onManage={manage ? () => setLibraryOpen(true) : undefined}
           manageLabel={t('Configure')}
@@ -231,12 +239,13 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
           type="button"
           className={`macros-inline-btn${activeId === null ? ' on' : ''}`}
           aria-pressed={activeId === null}
+          disabled={runner.busy}
           aria-label={t('Enable Universal Assistant')}
           title={t('Universal assistant')}
           onClick={() => void selectCompact(null)}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <span className="macro-slot-name">{macroShortLabel(t('Universal'))}</span>
+          <span className="macro-slot-name">{assistantPresetLabel(t('Universal'))}</span>
         </button>
         {presets.map((preset) => {
           const on = activeId === preset.id
@@ -246,26 +255,29 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
                 type="button"
                 className={`macros-inline-btn${on ? ' on' : ''}`}
                 aria-pressed={on}
+                disabled={runner.busy || Boolean(onRun && runDisabled)}
                 title={
-                  on
+                  onRun ? t('Run "{0}"; right-click to edit', { 0: preset.name }) : on
                     ? t('"{0}" is enabled - right click to change', { 0: preset.name })
                     : t('Enable "{0}" - right click to change', { 0: preset.name })
                 }
-                aria-label={on ? t('Disable assistant {0}', { 0: preset.name }) : t('Enable assistant {0}', { 0: preset.name })}
-                onClick={() => void toggle(preset)}
+                aria-label={onRun ? t('Run assistant {0}', { 0: preset.name }) : on ? t('Disable assistant {0}', { 0: preset.name }) : t('Enable assistant {0}', { 0: preset.name })}
+                onClick={() => { if (onRun) void runner.run(() => toggle(preset, true), onRun).catch(cause => showErrorToast(cause instanceof Error ? cause.message : t('Failed to run assistant'))); else void toggle(preset) }}
                 onMouseDown={(event) => event.preventDefault()}
                 onKeyDown={(event) => {
-                  if (event.key === 'F2') {
+                  if (event.key === 'F2' && manage) {
                     event.preventDefault()
+                    event.stopPropagation()
                     setEditing({ preset })
                   }
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault()
-                  setEditing({ preset })
+                  event.stopPropagation()
+                  if (manage) setEditing({ preset })
                 }}
               >
-                <span className="macro-slot-name">{macroShortLabel(preset.name)}</span>
+                <span className="macro-slot-name">{assistantPresetLabel(preset.name)}</span>
               </button>
             </div>
           )
@@ -278,7 +290,7 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
             aria-label={t('Manage assistants')}
             onClick={() => setLibraryOpen(true)}
           >
-            ⋯
+            <IconMenu size={16} aria-hidden="true" />
           </button>
         )}
       </div>}

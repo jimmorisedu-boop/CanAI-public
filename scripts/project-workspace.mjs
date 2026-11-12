@@ -34,5 +34,5 @@ export async function removeProjectTemp(root, target, prefix) {
   if (path.dirname(await fs.realpath(absolute)) !== await fs.realpath(parent)) {
     throw new Error(`Project temporary path escaped its project: ${target}`)
   }
-  await fs.rm(absolute, { recursive: true, force: true })
+  await fs.rm(absolute, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 })
 }

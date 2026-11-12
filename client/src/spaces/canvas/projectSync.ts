@@ -25,6 +25,8 @@ import {
 } from './projectRecoveryStorage'
 import { recoveryWorthSending } from './snapshotIdentity'
 import { localSnapshotMediaError, missingLocalMediaError } from './localSnapshotValidation'
+import { canvasVersion } from '../../../../packages/workspace-changes/canvas'
+import type { TaskChangeBoardRunner } from './taskChangeBoardBridge'
 
 const SAVE_DEBOUNCE_MS = 800
 // камера сохраняется ЛЕНИВЕЕ контента: каждый тик колеса/панорамы планировал
@@ -148,12 +150,17 @@ export function restoreProjectGenerationTasks(
   for (const item of [...store.getItems(), ...store.getArchive()]) {
     if (item.kind === 'link') continue
     if (!item.sourceJobId || item.sourceJobId.startsWith('local:')) continue
+    const legacyMacroName = item.sourceJobId.startsWith('macro-')
+      ? /^(?:Macro|Макрос):\s*(.+)$/u.exec(item.prompt ?? '')?.[1] : undefined
     registry.restoreGenerationTask({
       jobId: item.sourceJobId,
       jobKind: item.kind,
       target,
       state: 'done',
-      launch: item.sourceLaunch,
+      launch: item.sourceLaunch ?? (legacyMacroName ? {
+        launchId: `macro_${item.sourceJobId}`, projectId, promptPreview: legacyMacroName,
+        modelName: 'Macro', variantCount: 1, variantIndex: 1, createdAt: 0,
+      } : undefined),
       createdAt: item.sourceLaunch?.createdAt ?? 0,
     })
   }
@@ -162,6 +169,7 @@ export function restoreProjectGenerationTasks(
 export type ProjectLoadState = 'loading' | 'ready' | 'error' | 'conflict-saving' | 'conflict'
 
 export interface ProjectSyncHandle {
+  runTaskChange?: TaskChangeBoardRunner
   flushAndWait(): Promise<{ revision: number }>
   retryConflictRecovery(): Promise<ProjectConflictSnapshot>
   /**
@@ -474,6 +482,9 @@ export async function initProjectSync(
   let changeVersion = 0
   let savedVersion = 0
   let saving = false
+  let taskChangeRunning = false
+  let taskChangeAdmitted = false
+  let acceptingTaskSnapshot = false
   let disposed = false
   let conflict = bootstrapConflict !== null
   // после unmount ещё можно (и нужно) дописать последний снапшот
@@ -573,7 +584,7 @@ export async function initProjectSync(
   }
 
   const save = async (): Promise<void> => {
-    if (!isCurrentAttempt() || saving || conflict || savedVersion >= changeVersion) return
+    if (!isCurrentAttempt() || saving || taskChangeRunning || conflict || savedVersion >= changeVersion) return
     saving = true
     try {
       while (isCurrentAttempt() && !conflict && savedVersion < changeVersion) {
@@ -731,6 +742,7 @@ export async function initProjectSync(
 
   let pendingDelay = Infinity
   const schedule = (delay: number) => {
+    if (acceptingTaskSnapshot) return
     if (!isCurrentAttempt() || disposed || finalizing) return
     if (conflict) {
       if (conflictSnapshot?.reason !== 'invalid-snapshot') return
@@ -904,5 +916,49 @@ export async function initProjectSync(
     resolveWaiters()
   }
 
-  return { flushAndWait, retryConflictRecovery, resumeInvalidSnapshot, dispose }
+  const runTaskChange: TaskChangeBoardRunner = async run => {
+    if (taskChangeAdmitted) throw new Error('A task change is already in progress')
+    taskChangeAdmitted = true
+    const release = store.lockTaskChanges()
+    try {
+      const saved = await flushAndWait()
+      taskChangeRunning = true
+      const base = store.toDoc()
+      const result = await run(saved.revision)
+      if (!isCurrentAttempt()) throw STALE_PROJECT_LOAD_ERROR
+      const board = result.changes.board
+      if (board) {
+        const server = board.snapshot as CanvasDoc
+        if (!server || !Array.isArray(server.items)) throw new Error('The server returned an invalid board')
+        const current = store.toDoc()
+        const before = new Map(base.items.map(item => [item.id, item]))
+        const now = new Map(current.items.map(item => [item.id, item]))
+        const remote = new Map(server.items.map(item => [item.id, item]))
+        // An asynchronous delivery may finish while the HTTP request is in
+        // flight. Keep every newer local edit; only unchanged objects adopt
+        // the committed server version.
+        const ids = new Set([...server.items.map(item => item.id), ...current.items.map(item => item.id)])
+        const items = [...ids].flatMap(id => {
+          const item = canvasVersion(before.get(id)) === canvasVersion(now.get(id)) ? remote.get(id) : now.get(id)
+          return item ? [item] : []
+        })
+        revision = board.revision
+        if (canvasVersion(current.items) !== canvasVersion(items)) {
+          acceptingTaskSnapshot = true
+          try { store.loadDoc({ ...current, items }) } finally { acceptingTaskSnapshot = false }
+        }
+        savedVersion = changeVersion
+        clearRecoverySnapshot()
+        if (canvasVersion(store.toDoc()) !== canvasVersion(server)) schedule(SAVE_DEBOUNCE_MS)
+      }
+      return result
+    } finally {
+      taskChangeRunning = false
+      taskChangeAdmitted = false
+      release()
+      if (savedVersion < changeVersion && !conflict) void save()
+    }
+  }
+
+  return { flushAndWait, runTaskChange, retryConflictRecovery, resumeInvalidSnapshot, dispose }
 }

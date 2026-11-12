@@ -1,0 +1,50 @@
+/* A quiet, persistent footer inside the Assistant, never over the canvas. */
+.assistant-preparation-progress {
+  display: flex;
+  flex: none;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-compact);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-preparation-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.assistant-preparation-spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: assistant-preparation-spin 0.8s linear infinite;
+}
+
+.tablet-assistant-reading:has(> .assistant-preparation-progress) {
+  flex-direction: column;
+}
+
+.tablet-assistant-reading:has(> .assistant-preparation-progress) > .tablet-assistant-unread {
+  position: static;
+  flex: none;
+  align-self: center;
+}
+
+@keyframes assistant-preparation-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-preparation-spinner { animation: none; }
+}

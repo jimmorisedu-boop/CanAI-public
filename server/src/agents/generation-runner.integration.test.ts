@@ -48,7 +48,7 @@ test('generation broker resumes one real jobs/runner mock job after restart', as
     const { stableId, stableScopedId } = sharedModule
 
     const model: CatalogModel = {
-      id: 'image-test-runner',
+      id: 'image-test-runner-2.6',
       name: 'Image test runner',
       kind: 'image',
       endpoint: 'test/image',
@@ -170,6 +170,12 @@ test('generation broker resumes one real jobs/runner mock job after restart', as
     // temporary file; a real restart has a different process ID and cannot
     // collide here.
     const first = await firstPromise
+
+    // Restore the actual jobs file too. Reopening only the agent journal can
+    // miss a durable JobStore schema mismatch that prevents CanAI startup.
+    const restoredJobs = new jobsModule.JobStore(path.join(root, 'data', 'jobs.json'))
+    await restoredJobs.restore()
+    assert.deepEqual(restoredJobs.get(jobId!), JSON.parse(JSON.stringify(jobs.get(jobId!))))
 
     // A fresh journal/broker represents a process restart.  The second call
     // must observe the durable job and wait for it; it cannot submit again.

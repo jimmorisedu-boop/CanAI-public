@@ -61,6 +61,8 @@ const MIXED_SERVER_FILES = new Set([
   'server/src/diagnosticReport.test.ts',
   'server/src/loginBrowser.ts',
   'server/src/idempotency.ts',
+  'server/src/generationQueue.test.ts',
+  'server/src/promptChatDelivery.ts',
   'server/src/agents/runtime.ts',
   'server/src/agents/tool-results.ts',
   'server/src/agents/tools.ts',
@@ -233,6 +235,7 @@ function transformIndex(text) {
     'cloudWarmup',
     'cloudBoardGateway',
     'cloudAccountRuntime',
+    'cloudWorkspaceFolders',
     'cloudBoardCache',
     'personalDraftRuntime',
   ]) output = removeImport(output, specifier)
@@ -244,6 +247,8 @@ function transformIndex(text) {
   output = output.replace(/  \/\/ Дорога пересматривается:[\s\S]*?  await ensureMediaDir\(\)\r?\n/u, '  await ensureMediaDir()\n')
   output = output.replace(/  const cloudBoardGateway = attachCloudBoardGateway\([\s\S]*?\r?\n  \}\)\r?\n  const shutdown/u, '  const shutdown')
   output = output.replace(/^[ \t]*cloudMirror\.stop\(\)\r?\n/mu, '')
+  output = output.replace(/^[ \t]*cloudWorkspaceFolders\.dispose\(\)\r?\n/mu, '')
+  output = output.replace(/^[ \t]*void cloudWorkspaceFolders\.start\(\)\.catch\([^\r\n]+\r?\n/mu, '')
   output = output.replace(/^[ \t]*await cloudBoardGateway\.close\(\)\r?\n/mu, '')
   output = output.replace(/^[ \t]*logError\('shutdown-cloud-board', error\)\r?\n/mu, '')
   output = output.replace(/^[ \t]*await cloudTabletPairing\.stop\(\)\r?\n/mu, '')
@@ -364,6 +369,7 @@ function transformRunner(text) {
   output = output.replace(/err instanceof CloudError \|\| err instanceof CloudAccountError\r?\n        \? err\.message\r?\n        : falErrorMessage\(err\)/u, 'falErrorMessage(err)')
   output = output.replace(/      if \(job\.target\.source !== 'cloud'\) \{\r?\n[\s\S]*?        await deliverCanvasJob\(job, job\.target\)\r?\n      \}/u, '      await deliverCanvasJob(job, job.target)')
   output = output.replace(/\r?\n        && \(job\.paidResult \|\| job\.falRequestId \|\| \(job\.cloudJobId && !job\.cloudJobTerminal\)\)/u, '\n        && (job.paidResult || job.falRequestId)')
+  output = output.replace(/child\.falRequestId \|\| child\.cloudJobId/gu, 'child.falRequestId')
   output = output.replace(/    const cloudRecovery = route === 'account-cloud'\r?\n      && Boolean\(job\.cloudJobId\)\r?\n      && job\.cloudJobTerminal !== true\r?\n    if \(!job\.paidResult && !\(job\.falEndpoint && job\.falRequestId\) && !cloudRecovery\) continue/u, '    if (!job.paidResult && !(job.falEndpoint && job.falRequestId)) continue')
   return output
 }
@@ -501,6 +507,7 @@ function transformCanvasDeliveryTest(text) {
 
 function transformIdempotencyTest(text) {
   let output = text
+  output = output.replace(/\r?\ntest\('cloud replay keeps the client key[\s\S]*?(?=\r?\ntest\()/u, '\n')
   output = output.replace(/\r?\n  \/\/ legacy-cloud — тоже покрывается\.[\s\S]*?(?=\r?\n\}\)\r?\n\r?\ntest\()/u, '\n')
   output = output.replace(/test\('повтор-ловля применима только к локальному и legacy-маршрутам',[\s\S]*?\r?\n\}\)\r?\n/u, `test('повтор-ловля применима только к локальному маршруту', () => {
   assert.equal(idempotencyAppliesTo('local'), true)
@@ -577,6 +584,8 @@ function transformContinuityRoutes(text) {
 
 function transformIdempotency(text) {
   return text
+    .replace(/\r?\n[ \t]*\?\? \(generationRoute === 'account-cloud' \? candidate\.accountCloudQuote\?\.idempotencyKey : undefined\)/u, '')
+    .replace(/\(generationRoute === 'account-cloud'\s*\? candidate\.accountCloudQuote\?\.projectId\s*: canvasTargetProjectId\(candidate\)\)/u, 'canvasTargetProjectId(candidate)')
     .replace(/route === 'local' \|\| route === 'legacy-cloud'/u, "route === 'local'")
     .replace(/\(and legacy-cloud\)/gu, '')
 }
@@ -630,7 +639,7 @@ function transformAgentHostCreate(text) {
   output = output.replace(/,\s*\.\.\.\(cloudBinding \? \{ cloudBinding \} : \{\}\)/u, '')
   output = output.replace(/,\s*\.\.\.\(cloudBinding \? \{ cloudBinding \} : \{\}\)/u, '')
   output = output.replace(/context\.broker\.prepareLlmTask\(taskId, input\.projectRef\.source,/u, "context.broker.prepareLlmTask(taskId, input.projectRef.source as 'local',")
-  output = output.replace(/(taskId,\r?\n[ \t]*)input\.projectRef\.source,/u, "$1input.projectRef.source as 'local',")
+  output = output.replace(/(prepare(?:Llm|Generation)Task(?:\?\.)?\(\s*taskId,\s*)input\.projectRef\.source,/gu, "$1input.projectRef.source as 'local',")
   return output
 }
 
@@ -766,6 +775,7 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/canvasActionRouteDeps.ts') return transformCanvasActionRouteDeps(text)
   if (relativePath === 'server/src/canvasActionRoutes.ts') return transformCanvasActionRoutes(text)
   if (relativePath === 'server/src/jobWait.ts') return transformJobWait(text)
+    .replace('const target = job.target', "const target = job.target\n  if (target?.kind === 'prompt-chat') delete publicJob.target")
   if (relativePath === 'server/src/config.ts') return transformConfig(text)
   if (relativePath === 'server/src/diagnosticRoutes.ts') return transformDiagnosticRoutes(text)
   if (relativePath === 'server/src/apiSmoke.test.ts') return transformApiSmokeTest(text)
@@ -777,6 +787,9 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/diagnosticReport.test.ts') return transformDiagnosticReportTest(text)
   if (relativePath === 'server/src/continuityRoutes.ts') return transformContinuityRoutes(text)
   if (relativePath === 'server/src/idempotency.ts') return transformIdempotency(text)
+  if (relativePath === 'server/src/generationQueue.test.ts') return removeImport(removeImport(text, 'accountCloudRun'), 'cloudAccount')
+    .replace(/\r?\ntest\('a batch submits all team jobs[\s\S]*?(?=\r?\ntest\()/u, '\n')
+  if (relativePath === 'server/src/promptChatDelivery.ts') return text.replace(/ \?\? job\.cloudJobId/gu, '')
   if (relativePath === 'server/src/macroRuns.ts') return transformMacroRuns(text)
   if (relativePath === 'server/src/agents/runtime.ts') return transformAgentRuntime(text)
   if (relativePath === 'server/src/agents/tool-results.ts') return transformAgentToolResults(text)
@@ -861,6 +874,7 @@ function transformRoutes(text) {
   output = output.replace(/\r?\n[ \t]*const capabilities = await cloudRefCapabilitiesFor\([\s\S]*?\r?\n[ \t]*refLimitError = capabilities \? cloudRefsError\(refs, capabilities\) : null/gu, '')
   output = output.replace(/let refLimitError: string \| null[\s\S]*?\n  \}\r?\n  if \(refLimitError\)/u, "const refLimitError = validateModelRefs(resolvedModel, kind, refs)\n  if (refLimitError)")
   output = removeBalancedBlock(output, /if \(generationRoute === 'account-cloud'/u)
+  output = removeBalancedBlock(output, /[ \t]*if \(cloudBinding\) \{/u)
   output = output.replace(/\r?\n[ \t]*if \(cloudBinding\) job\.accountCloudQuote = cloudBinding/gu, '')
   output = output.replace(/  if \(parseCloudMacroJobId\(req\.params\.id\)\) \{[\s\S]*?\n  \}\r?\n  if \(parseCloudAssistantJobId\(req\.params\.id\)\) \{[\s\S]*?\n  \}\r?\n/u, '')
   output = output.replace(/const jobWaitDeps: JobWaitDeps = \{[\s\S]*?\r?\n\}\r?\n/u, `const jobWaitDeps: JobWaitDeps = {\n  local: (id) => jobs.get(id),\n  allLocal: () => jobs.all(),\n  now: () => Date.now(),\n  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),\n}\n`)

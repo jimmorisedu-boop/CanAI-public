@@ -1,1 +1,65 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc"><title id="title">Export and organize macros</title><desc id="desc">Export and organize macros, reorder rows, or share the shelf</desc><rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/><circle cx="46" cy="44" r="7" fill="#d33f21"/><text x="64" y="50" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text><rect x="48" y="106" width="188" height="128" rx="12" fill="#ffffff" stroke="#d8d0c8"/><text x="70" y="145" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Workflow</text><text x="70" y="178" text-anchor="start" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#6b625b">Export and organize</text><line x1="252" y1="170" x2="376" y2="170" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/><path d="M376 160 L386 170 L376 180" fill="none" stroke="#d33f21" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="414" y="106" width="178" height="128" rx="12" fill="#fff4ee" stroke="#d33f21"/><text x="438" y="145" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Macro</text><text x="438" y="178" text-anchor="start" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#6b625b">Reorder / Share</text><rect x="48" y="274" width="164" height="32" rx="8" fill="#d33f21" stroke="#d33f21"/><text x="130" y="296" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Export file</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Save and organize</title>
+  <desc id="desc">Macros row with Save to a file highlighted and drag or Alt+Arrow reorder hints.</desc>
+  <rect width="960" height="540" rx="28" fill="#f6f7f8"/>
+  <rect x="34" y="28" width="892" height="484" rx="18" fill="#ffffff" stroke="#d8dce0"/>
+  <rect x="98" y="58" width="764" height="424" rx="16" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="132" y="102" fill="#17181a" font-family="Arial, sans-serif" font-size="24" font-weight="600">Macros</text>
+  <text x="744" y="102" fill="#6b625b" font-family="Arial, sans-serif" font-size="13" font-weight="500">3 of 9</text>
+  <path d="M824 88l16 16M840 88l-16 16" stroke="#6b625b" stroke-width="2" stroke-linecap="round"/>
+  <line x1="132" y1="122" x2="828" y2="122" stroke="#e3e6e8"/>
+  <rect x="128" y="142" width="704" height="84" fill="#fbfcfc"/>
+  <text x="178" y="172" fill="#6b625b" font-family="Arial, sans-serif" font-size="13" font-weight="600">1</text>
+  <text x="214" y="172" fill="#17181a" font-family="Arial, sans-serif" font-size="17" font-weight="600">Botanical sequence</text>
+  <text x="214" y="196" fill="#6b625b" font-family="Arial, sans-serif" font-size="12" font-weight="400">4 nodes · ready</text>
+  <g fill="#ffffff" stroke="#d8dce0">
+    <rect x="600" y="166" width="34" height="40" rx="8"/>
+    <rect x="640" y="166" width="34" height="40" rx="8"/>
+    <rect x="680" y="166" width="34" height="40" rx="8" fill="#fff4ee" stroke="#d33f21" stroke-width="2"/>
+    <rect x="720" y="166" width="34" height="40" rx="8"/>
+  </g>
+  <g stroke="#343a40" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M607 193l13-13 5 5-13 13-7 2zM618 182l5 5"/>
+    <path d="M184,64H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H184a8,8,0,0,0,8-8V72A8,8,0,0,0,184,64Zm-8,144H48V80H176ZM224,40V184a8,8,0,0,1-16,0V48H72a8,8,0,0,1,0-16H216A8,8,0,0,1,224,40Z" transform="translate(644 165) scale(.08)" fill="#343a40" stroke="none"/>
+    <path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z" transform="translate(684 165) scale(.08)" fill="#343a40" stroke="none"/>
+    <path d="M720 176h16M723 179v12M727 179v12M731 179v12M720 176l1-3h10l1 3"/>
+  </g>
+  <path d="M697 140V126" stroke="#d33f21" stroke-width="2" stroke-linecap="round"/>
+  <text x="697" y="118" text-anchor="middle" fill="#d33f21" font-family="Arial, sans-serif" font-size="12" font-weight="600">Save to a file</text>
+
+  <line x1="128" y1="226" x2="832" y2="226" stroke="#e3e6e8"/>
+  <rect x="128" y="244" width="704" height="62" fill="#ffffff"/>
+  <text x="178" y="270" fill="#6b625b" font-family="Arial, sans-serif" font-size="13" font-weight="600">2</text>
+  <text x="214" y="270" fill="#17181a" font-family="Arial, sans-serif" font-size="16" font-weight="600">Flower motion</text>
+  <text x="214" y="291" fill="#6b625b" font-family="Arial, sans-serif" font-size="12" font-weight="400">6 nodes · ready</text>
+  <g transform="translate(0 100)">
+    <g fill="#ffffff" stroke="#d8dce0"><rect x="600" y="166" width="34" height="40" rx="8"/><rect x="640" y="166" width="34" height="40" rx="8"/><rect x="680" y="166" width="34" height="40" rx="8"/><rect x="720" y="166" width="34" height="40" rx="8"/></g>
+    <g stroke="#343a40" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M607 193l13-13 5 5-13 13-7 2zM618 182l5 5"/>
+      <path d="M184,64H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H184a8,8,0,0,0,8-8V72A8,8,0,0,0,184,64Zm-8,144H48V80H176ZM224,40V184a8,8,0,0,1-16,0V48H72a8,8,0,0,1,0-16H216A8,8,0,0,1,224,40Z" transform="translate(644 165) scale(.08)" fill="#343a40" stroke="none"/>
+      <path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z" transform="translate(684 165) scale(.08)" fill="#343a40" stroke="none"/>
+      <path d="M720 176h16M723 179v12M727 179v12M731 179v12M720 176l1-3h10l1 3"/>
+    </g>
+  </g>
+  <line x1="128" y1="306" x2="832" y2="306" stroke="#e3e6e8"/>
+  <rect x="128" y="324" width="704" height="62" fill="#ffffff"/>
+  <text x="178" y="350" fill="#6b625b" font-family="Arial, sans-serif" font-size="13" font-weight="600">3</text>
+  <text x="214" y="350" fill="#17181a" font-family="Arial, sans-serif" font-size="16" font-weight="600">Paper texture</text>
+  <text x="214" y="371" fill="#6b625b" font-family="Arial, sans-serif" font-size="12" font-weight="400">3 nodes · ready</text>
+  <g transform="translate(0 180)">
+    <g fill="#ffffff" stroke="#d8dce0"><rect x="600" y="166" width="34" height="40" rx="8"/><rect x="640" y="166" width="34" height="40" rx="8"/><rect x="680" y="166" width="34" height="40" rx="8"/><rect x="720" y="166" width="34" height="40" rx="8"/></g>
+    <g stroke="#343a40" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M607 193l13-13 5 5-13 13-7 2zM618 182l5 5"/>
+      <path d="M184,64H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H184a8,8,0,0,0,8-8V72A8,8,0,0,0,184,64Zm-8,144H48V80H176ZM224,40V184a8,8,0,0,1-16,0V48H72a8,8,0,0,1,0-16H216A8,8,0,0,1,224,40Z" transform="translate(644 165) scale(.08)" fill="#343a40" stroke="none"/>
+      <path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z" transform="translate(684 165) scale(.08)" fill="#343a40" stroke="none"/>
+      <path d="M720 176h16M723 179v12M727 179v12M731 179v12M720 176l1-3h10l1 3"/>
+    </g>
+  </g>
+  <line x1="132" y1="386" x2="828" y2="386" stroke="#e3e6e8"/>
+  <rect x="132" y="420" width="132" height="42" rx="8" fill="#fcebe6" stroke="#e6b6a8"/>
+  <text x="198" y="446" text-anchor="middle" fill="#b83a20" font-family="Arial, sans-serif" font-size="14" font-weight="600">Add macro</text>
+  <rect x="276" y="420" width="124" height="42" rx="8" fill="#ffffff" stroke="#c7cdd2"/>
+  <text x="338" y="446" text-anchor="middle" fill="#343a40" font-family="Arial, sans-serif" font-size="14" font-weight="500">From file</text>
+  <text x="446" y="436" fill="#6b625b" font-family="Arial, sans-serif" font-size="13" font-weight="500">Drag a row or focus it and press Alt+Arrow Up/Down.</text>
+  <text x="446" y="460" fill="#8b8179" font-family="Arial, sans-serif" font-size="12" font-weight="400">Share appears only when the current permissions allow it.</text>
+</svg>

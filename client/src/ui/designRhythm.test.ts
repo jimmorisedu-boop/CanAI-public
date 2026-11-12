@@ -238,42 +238,21 @@ test('settings billing export and compare use professional controls', () => {
   assert.ok(canonCovers('.compare-modes button'), 'режимы сравнения берут форму сегмента из канона')
 })
 
-test('comparison overlay uses aligned glass islands without moving the hint', () => {
+test('comparison reserves image space and keeps secondary controls in a closed disclosure', () => {
   const compare = read('../styles/compare.css')
   const viewer = read('../spaces/canvas/compare/CompareViewer.tsx')
-  const overlayRule = compare.match(/\.compare-overlay\s*\{([^}]*)\}/)?.[1] ?? ''
-  const headRule = compare.match(/\.compare-head\s*\{([^}]*)\}/)?.[1] ?? ''
-  const mainRule = compare.match(/\.compare-head-main\s*\{([^}]*)\}/)?.[1] ?? ''
-  const hintRule = compare.match(/\.compare-hint\s*\{([^}]*)\}/)?.[1] ?? ''
-  const restingHintRule = compare.match(/\.compare-overlay\.is-resting\s+\.compare-hint\s*\{([^}]*)\}/)?.[1] ?? ''
-
-  // Текст читается на любом кадре за счёт собственных overlay-токенов, а не
-  // темы приложения. Полноширинного затемняющего градиента больше нет.
-  for (const token of ['--text', '--text-2', '--text-3', '--border', '--border-strong', '--surface-3']) {
-    assert.match(overlayRule, new RegExp(`${token}:`), `${token} должен быть локальным токеном overlay`)
+  const bodyRule = compare.match(/\.compare-body\s*\{([^}]*)\}/)?.[1] ?? ''
+  const toolbarRule = compare.match(/\.compare-toolbar\s*\{([^}]*)\}/)?.[1] ?? ''
+  assert.match(bodyRule, /position:\s*relative/)
+  assert.match(bodyRule, /flex:\s*1/)
+  assert.doesNotMatch(toolbarRule, /position:\s*absolute/)
+  for (const selector of ['compare-head', 'compare-strip', 'compare-hint']) {
+    const rule = compare.match(new RegExp('\\.' + selector + '\\s*\\{([^}]*)\\}'))?.[1] ?? ''
+    assert.doesNotMatch(rule, /position:\s*absolute/, selector + ' must not cover the image')
   }
-  assert.match(headRule, /top:\s*18px/)
-  assert.match(headRule, /left:\s*18px/)
-  assert.match(headRule, /right:\s*18px/)
-  assert.match(headRule, /background:\s*transparent/)
-  assert.doesNotMatch(headRule, /linear-gradient/)
-
-  assert.match(mainRule, /border-radius:\s*var\(--radius-panel\)/)
-  assert.match(mainRule, /background:\s*var\(--material-thick\)/)
-  assert.match(mainRule, /backdrop-filter:\s*blur\(/)
-
-  // Нижняя подсказка использует ту же ось 18 px и согласованный r-md. В покое
-  // меняется только opacity — любой translate снова ломает выравнивание.
-  assert.match(hintRule, /left:\s*18px/)
-  assert.match(hintRule, /bottom:\s*18px/)
-  assert.match(hintRule, /transform:\s*none/)
-  assert.match(hintRule, /border-radius:\s*var\(--radius-control\)/)
-  assert.match(restingHintRule, /opacity:/)
-  assert.doesNotMatch(restingHintRule, /transform:/)
-  assert.match(viewer, /is-resting/)
-  assert.match(viewer, /setControlsResting/)
-  assert.match(viewer, /compare-hint-item/)
-  assert.match(compare, /\.compare-hint-item\s*\{/)
+  assert.match(viewer, /hidden=\{!detailsOpen\}/)
+  assert.match(viewer, /aria-controls=.*compare-details/)
+  assert.doesNotMatch(viewer, /is-resting|setControlsResting/)
 })
 
 test('settings fields resolve to the standard control height without padding growth', () => {
@@ -343,7 +322,7 @@ test('task center keeps the branded typeface and shared spacing rhythm', () => {
   assert.doesNotMatch(actionsRule, /padding-(?:left|top)\s*:\s*\d+px/)
   assert.match(
     css,
-    /@media \(max-width: 520px\)[\s\S]*?\.compact-topbar-tasks \.task-center-panel\s*\{[\s\S]*?position\s*:\s*static[\s\S]*?width\s*:\s*100%/,
+    /@media \(max-width: 600px\)[\s\S]*?\.compact-topbar-tasks \.task-center-panel\s*\{[\s\S]*?position\s*:\s*static[\s\S]*?width\s*:\s*100%/,
   )
 })
 

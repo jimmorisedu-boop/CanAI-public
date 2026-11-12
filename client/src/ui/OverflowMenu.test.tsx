@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { OverflowMenu } from './OverflowMenu'
+import { OverflowMenu, shouldKeepOverflowMenuOpen } from './OverflowMenu'
 
 test('закрытое меню сохраняет portal-target, но исключает панель из взаимодействия', () => {
   const html = renderToStaticMarkup(
@@ -40,4 +40,17 @@ test('выбор действия закрывает компактное мен
   assert.match(source, /onClickCapture=\{closeAfterAction\}/)
   assert.match(source, /closest\('button, a\[href\], \[role="menuitem"\]'\)/)
   assert.match(source, /setOpen\(false\)/)
+})
+
+test('task actions opt out of capture-close while ordinary actions still close', () => {
+  const keepOpenTarget = {
+    closest: (selector: string) => selector === '[data-overflow-keep-open]' ? {} : null,
+  } as unknown as Element
+  const ordinaryTarget = {
+    closest: () => null,
+  } as unknown as Element
+
+  assert.equal(shouldKeepOverflowMenuOpen(keepOpenTarget), true)
+  assert.equal(shouldKeepOverflowMenuOpen(ordinaryTarget), false)
+  assert.equal(shouldKeepOverflowMenuOpen(null), false)
 })

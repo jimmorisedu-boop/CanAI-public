@@ -14,6 +14,8 @@ import { AgentProtocolValidator } from './validation.js'
 import { AgentProcessManager, type ManagedProcess } from './host-process.js'
 import { AgentProtocolDispatcher } from './host-protocol.js'
 import { AgentTaskLifecycle } from './host-lifecycle.js'
+import { canRecoverWorkspaceLlm } from './workspace-paid-recovery.js'
+import { recoverablePackageColourPlan } from './workspace-package-plan-recovery.js'
 import { acknowledgeCanvasDelivery as acknowledgeCanvasDeliveryAfterSave } from './host-delivery.js'
 import { verifyCheckpoint as verifyCheckpointFiles } from './host-checkpoint.js'
 import { captureGenerationInputs as captureNativeGenerationInputs } from './generation-input-capture.js'
@@ -27,7 +29,7 @@ import {
   writeAgentEnvelope,
   writeHostAck as writeHostAckEnvelope,
   writeToolResult as writeToolResultEnvelope,
-  wireReceipt,
+  wireReceiptForResume,
 } from './host-wire.js'
 import { resolveWorkspacePath } from './host-path.js'
 import { AgentHostAdmission } from './host-admission.js'
@@ -40,6 +42,7 @@ import {
   TERMINAL,
   checkIdentifier,
   errorPayload,
+  hash,
 } from './host-shared.js'
 
 export { AgentHostError, type CreateAgentTaskInput } from './host-shared.js'
@@ -106,7 +109,7 @@ export class AgentHost {
       writeEnvelope: (managed, message) => writeAgentEnvelope(this.validator, managed, message),
       writeHostAck: (managed, messageId, cursor) => writeHostAckEnvelope(this.validator, managed, messageId, cursor),
       writeToolResult: (managed, request, receipt) => writeToolResultEnvelope(this.validator, managed, request, receipt),
-      wireReceipt,
+      wireReceipt: wireReceiptForResume,
       startPayload: (task) => startPayload(task, this.options.broker.startAccess?.(task) ?? this.options.broker.llmStartAccess(task)),
       brokerTask: (task) => brokerTask(this.options.workspaceRoot, task),
       verifyCheckpoint: (task, checkpoint) => verifyCheckpointFiles(task, checkpoint, this.options.workspaceRoot),
@@ -118,7 +121,9 @@ export class AgentHost {
       actorId: () => this.identity(this.options.controllerId, 'local-host-controller'),
       now: this.now,
       require: (taskId) => this.require(taskId),
+      assertResumeBinding: async (task) => this.options.broker.assertWorkspaceBinding?.(task),
       cancelExternal: (task) => this.options.broker.cancelExternal(task),
+      waitForTaskOperations: (taskId) => this.protocol.waitForTaskOperations(taskId),
       start: (taskId) => this.start(taskId),
       sendOrQueue: (taskId, message) => this.sendOrQueue(taskId, message),
       makeHostEnvelope,
@@ -126,7 +131,37 @@ export class AgentHost {
   }
 
   async restore(): Promise<void> {
-    const tasks = await this.options.journal.load()
+    const loaded = await this.options.journal.load()
+    const tasks: AgentTaskRecord[] = []
+    for (const task of loaded) {
+      // Validate the connected folder before paid recovery as well as before
+      // process spawn.  A rebound folder must never receive an automatic fal
+      // resume under the old quote/model pin.
+      let bindingValid = true
+      if (task.workspaceBinding && this.options.broker.assertWorkspaceBinding) {
+        try {
+          await this.options.broker.assertWorkspaceBinding(task)
+        } catch (error) {
+          await this.failTask(task.taskId, errorPayload(error))
+          bindingValid = false
+        }
+      }
+      let current = task
+      const colourPlan=bindingValid?recoverablePackageColourPlan(task):undefined
+      if(colourPlan)current=await this.options.journal.mutate(task.taskId,entry=>{
+        entry.receipts.push({...colourPlan,receiptId:'receipt-'+crypto.randomUUID(),status:'uncertain',createdAt:this.now(),error:{code:'WORKSPACE_PACKAGE_PLAN_RETRY',message:'The saved local package plan can be retried with normalized HEX colours. No new model request is needed.',retryable:true}})
+        entry.state='paused';entry.error={code:'WORKSPACE_PACKAGE_PLAN_RETRY',message:'Continue the saved local package plan without a new model request.',retryable:true};entry.revision+=1
+      },{type:'workspace.package_plan.recovery_ready',payload:{operationId:colourPlan.operationId,originalReceiptId:colourPlan.receiptId,newModelCalls:0}})
+      if(bindingValid&&task.state==='failed'&&canRecoverWorkspaceLlm(task))current=await this.options.journal.mutate(task.taskId,entry=>{entry.state='paused';entry.error={code:'LLM_OUTCOME_UNCERTAIN',message:'Saved model request can be recovered. Continue this task without resubmitting the request.',retryable:true};entry.revision+=1},{type:'workspace.llm.recovery_ready',payload:{sameProviderRequest:true}})
+      if (bindingValid && !TERMINAL.has(task.state) && task.state !== 'paused') {
+        current = await this.options.journal.mutate(task.taskId, (entry) => {
+          entry.recoveryCount = (entry.recoveryCount ?? 0) + 1
+          entry.lastRecoveryAt = this.now()
+        }, { type: 'execution.recovery', payload: { automatic: true } })
+      }
+      if (!bindingValid) current = (await this.options.journal.get(task.taskId)) ?? task
+      tasks.push(current)
+    }
     this.paidRecovery.start(tasks)
     for (const task of tasks) {
       if (TERMINAL.has(task.state) || task.state === 'paused') continue
@@ -155,7 +190,21 @@ export class AgentHost {
     const task = await this.require(taskId)
     if (TERMINAL.has(task.state)) return task
     if (task.projectRef.source !== 'local') throw new AgentHostError('CLOUD_AGENT_DELIVERY_UNSUPPORTED', 'The local Host cannot execute a shared Cloud task', 409)
-        if (this.processes.has(taskId)) return task
+        if (task.workspaceBinding && this.options.broker.assertWorkspaceBinding) {
+      try {
+        await this.options.broker.assertWorkspaceBinding(task)
+      } catch (error) {
+        this.admission.release(taskId)
+        await this.failTask(taskId, errorPayload(error))
+        throw error
+      }
+    }
+    if (this.processes.has(taskId)) return task
+    const savedReply=await this.options.broker.recoverContentPackageReply?.(task)??await this.options.broker.recoverMaterialRevisionReply?.(task)
+    if(savedReply)return this.options.journal.withTaskLock(taskId,()=>this.options.journal.mutate(taskId,entry=>{
+      if(!['queued','running'].includes(entry.state))return {changed:false}
+      entry.state='succeeded';entry.workspaceDraft!.status='ready';entry.output={reply:savedReply};delete entry.error;entry.revision+=1
+    },{type:task.input.workspaceStage16===true?'workspace.content_package.recovered_from_receipts':'workspace.material.recovered_from_receipts',payload:{reusedFinalAnswer:true,newPaidCalls:0}}))
     let pkg
     let workspacePath: string
     let launch: AgentLaunch
@@ -258,6 +307,138 @@ export class AgentHost {
     return this.lifecycle.control(taskId, action, request)
   }
 
+  /**
+   * Apply a previously quoted workspace budget extension in the durable Host
+   * journal.  This is deliberately Host-only (the child package has no tool
+   * permission to grow its own allowance) and is idempotent by the synthetic
+   * workspace.extend_budget receipt operationId.
+   */
+  async extendWorkspaceBudget(input: {
+    taskId: string
+    requestId: string
+    quoteId: string
+    expectedRevision: number
+    expectedCatalogRevision: number
+    expectedModelId: string
+    expectedBindingId: string
+    expectedConversationId: string
+    expectedRequestFingerprint: string
+    additionalCalls: number
+    additionalCostMicros: number
+    quoteIssuedAt?: number
+    quoteExpiresAt?: number
+  }): Promise<AgentTaskRecord> {
+    checkIdentifier(input.taskId, 'taskId')
+    checkIdentifier(input.requestId, 'requestId')
+    checkIdentifier(input.quoteId, 'quoteId')
+    if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1
+      || !Number.isSafeInteger(input.expectedCatalogRevision) || input.expectedCatalogRevision < 1
+      || typeof input.expectedModelId !== 'string' || !input.expectedModelId
+      || typeof input.expectedBindingId !== 'string' || !input.expectedBindingId
+      || typeof input.expectedConversationId !== 'string' || !input.expectedConversationId
+      || !/^[a-f0-9]{64}$/u.test(input.expectedRequestFingerprint)
+      || !Number.isSafeInteger(input.additionalCalls) || input.additionalCalls < 1 || input.additionalCalls > 24
+      || !Number.isSafeInteger(input.additionalCostMicros) || input.additionalCostMicros < 1) {
+      throw new AgentHostError('WORKSPACE_BUDGET_INVALID', 'Workspace budget extension is invalid', 400)
+    }
+    return this.options.journal.withTaskLock(input.taskId, async () => {
+      const current = await this.require(input.taskId)
+      if (current.packageId !== 'canai.workspace-assistant' || current.taskType !== 'workspace-chat'
+        || current.projectRef.source !== 'local' || !current.workspaceBinding || !current.llmBudget) {
+        throw new AgentHostError('WORKSPACE_TASK_NOT_FOUND', 'Workspace task budget is unavailable', 404)
+      }
+      const binding = current.workspaceBinding
+      if (binding.bindingId !== input.expectedBindingId
+        || binding.conversationId !== input.expectedConversationId
+        || binding.requestFingerprint !== input.expectedRequestFingerprint
+        || binding.modelId !== input.expectedModelId
+        || binding.catalogRevision !== input.expectedCatalogRevision
+        || current.llmBudget.modelId !== input.expectedModelId
+        || current.llmBudget.catalogRevision !== input.expectedCatalogRevision) {
+        throw new AgentHostError('WORKSPACE_BUDGET_STALE', 'Workspace task pins changed; request a fresh budget quote', 409)
+      }
+      const catalog = this.options.broker.llmCatalog()
+      const model = catalog.models.find((candidate) => candidate.id === input.expectedModelId && candidate.active)
+      if (catalog.connection.status !== 'ready' || catalog.revision !== input.expectedCatalogRevision
+        || !model?.textPricing
+        || model.textPricing.inputPerMillion !== current.llmBudget.pricing.inputPerMillion
+        || model.textPricing.outputPerMillion !== current.llmBudget.pricing.outputPerMillion) {
+        throw new AgentHostError('WORKSPACE_BUDGET_STALE', 'Assistant model catalog changed; request a fresh budget quote', 409)
+      }
+      const operationId = `workspace-budget-${input.requestId}`
+      const existing = current.receipts.find((receipt) => receipt.operationId === operationId)
+      if (existing) {
+        if (existing.tool !== 'workspace.extend_budget' || existing.status !== 'succeeded'
+          || existing.result?.quoteId !== input.quoteId
+          || existing.result?.additionalCalls !== input.additionalCalls
+          || existing.result?.additionalCostMicros !== input.additionalCostMicros) {
+          throw new AgentHostError('OPERATION_CONFLICT', 'Budget extension request was already used with different parameters', 409)
+        }
+        return current
+      }
+      if (current.state !== 'paused') throw new AgentHostError('WORKSPACE_BUDGET_NOT_PAUSED', 'Pause the workspace task before extending its budget', 409)
+      if (current.revision !== input.expectedRevision) throw new AgentHostError('REVISION_CONFLICT', 'Workspace task changed; request a fresh budget quote', 409)
+      const budget = current.llmBudget
+      if (budget.modelId !== input.expectedModelId || budget.catalogRevision !== input.expectedCatalogRevision) {
+        throw new AgentHostError('WORKSPACE_BUDGET_STALE', 'Assistant model catalog changed; request a fresh budget quote', 409)
+      }
+      if (budget.maxCalls + input.additionalCalls > 40 || budget.maxCostMicros + input.additionalCostMicros > 1_000_000_000_000) {
+        throw new AgentHostError('WORKSPACE_BUDGET_LIMIT', 'Workspace budget extension exceeds the Host limit', 409)
+      }
+      const receipt = {
+        operationId,
+        tool: 'workspace.extend_budget' as const,
+        receiptId: `receipt-${crypto.randomUUID()}`,
+        status: 'succeeded' as const,
+        result: {
+          quoteId: input.quoteId,
+          additionalCalls: input.additionalCalls,
+          additionalCostMicros: input.additionalCostMicros,
+          previousMaxCalls: budget.maxCalls,
+          previousMaxCostMicros: budget.maxCostMicros,
+          maxCalls: budget.maxCalls + input.additionalCalls,
+          maxCostMicros: budget.maxCostMicros + input.additionalCostMicros,
+          ...(Number.isSafeInteger(input.quoteIssuedAt) ? { issuedAt: input.quoteIssuedAt } : {}),
+          ...(Number.isSafeInteger(input.quoteExpiresAt) ? { expiresAt: input.quoteExpiresAt } : {}),
+        },
+        argumentsHash: hash({
+          quoteId: input.quoteId,
+          expectedRevision: input.expectedRevision,
+          expectedCatalogRevision: input.expectedCatalogRevision,
+          expectedModelId: input.expectedModelId,
+          expectedBindingId: input.expectedBindingId,
+          expectedConversationId: input.expectedConversationId,
+          expectedRequestFingerprint: input.expectedRequestFingerprint,
+          additionalCalls: input.additionalCalls,
+          additionalCostMicros: input.additionalCostMicros,
+        }),
+        createdAt: this.now(),
+      }
+      return this.options.journal.mutate(input.taskId, (entry) => {
+        const currentBudget = entry.llmBudget
+        if (!currentBudget) throw new AgentHostError('WORKSPACE_BUDGET_INVALID', 'LLM budget disappeared', 409)
+        currentBudget.maxCalls += input.additionalCalls
+        currentBudget.maxCostMicros += input.additionalCostMicros
+        currentBudget.status = 'active'
+        if (entry.spendBudget) {
+          entry.spendBudget.maxCalls += input.additionalCalls
+          entry.spendBudget.maxCostMicros += input.additionalCostMicros
+          entry.spendBudget.status = 'active'
+        }
+        if (Number.isSafeInteger(entry.input.maxIterations)) {
+          entry.input.maxIterations = Math.max(Number(entry.input.maxIterations), currentBudget.maxCalls)
+        }
+        entry.receipts.push(receipt)
+        entry.revision += 1
+      }, { type: 'workspace.budget.extended', payload: { operationId, additionalCalls: input.additionalCalls, additionalCostMicros: input.additionalCostMicros } })
+    })
+  }
+
+  /** Revalidate a task's captured folder binding before issuing a new quote. */
+  async assertWorkspaceBinding(task: AgentTaskRecord): Promise<void> {
+    await this.options.broker.assertWorkspaceBinding?.(task)
+  }
+
   async decide(taskId: string, reviewId: string, input: Parameters<AgentTaskLifecycle['decide']>[2], opts: Parameters<AgentTaskLifecycle['decide']>[3] = {}): Promise<AgentTaskRecord> {
     return this.lifecycle.decide(taskId, reviewId, input, opts)
   }
@@ -266,7 +447,7 @@ export class AgentHost {
     return acknowledgeCanvasDeliveryAfterSave({ journal: this.options.journal, protocol: this.protocol, projectId, snapshot })
   }
 
-  async close(): Promise<void> { this.closing = true; this.paidRecovery.close(); await this.processes.close(); this.admission.clear() }
+  async close(): Promise<void> { this.closing = true; this.paidRecovery.close(); await this.processes.close(); await this.options.broker.closeWorkspaceChecks?.(); this.admission.clear() }
   events(taskId: string, after: number) { return this.options.journal.events(taskId, after) }
   subscribe(taskId: string, listener: Parameters<AgentTaskJournal['subscribe']>[1]) { return this.options.journal.subscribe(taskId, listener) }
   view(task: AgentTaskRecord) { return publicTask(task) }
@@ -347,7 +528,11 @@ export class AgentHost {
     await this.options.journal.mutate(taskId, (entry) => {
       if (entry.state === 'cancelling') entry.state = 'cancelled'
       else if (entry.state === 'pausing') entry.state = 'paused'
-      else entry.state = 'queued'
+      else {
+        entry.state = 'queued'
+        entry.recoveryCount = (entry.recoveryCount ?? 0) + 1
+        entry.lastRecoveryAt = this.now()
+      }
       entry.revision += 1
     }, { type: 'execution.exited', payload: { code, signal } })
     const next = await this.options.journal.get(taskId)

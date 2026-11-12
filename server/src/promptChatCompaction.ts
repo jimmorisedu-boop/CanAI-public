@@ -9,6 +9,7 @@ import type {
 
 
 export interface CompactionTarget {
+  jobId?: string
   projectId: string
   conversationId: string
   fromMessageId: string | null
@@ -155,6 +156,10 @@ export async function applyCompactionCheckpoint(
     repo.loadContext(target.projectId, target.conversationId),
     repo.loadAll(target.projectId, target.conversationId),
   ])
+  if (target.jobId && (context.summaryMeta?.jobId === target.jobId
+    || context.checkpoints.some(checkpoint => checkpoint.jobId === target.jobId))) return
+  const expectedRevision = target.jobId && context.compaction.status === 'error' && context.compaction.jobId === target.jobId
+    ? context.revision : target.expectedContextRevision
   const throughIndex = messages.findIndex((message) => message.id === target.throughMessageId)
   if (throughIndex < 0) throw new Error('prompt-chat: boundary compaction not found')
   if (target.fromMessageId !== null) {
@@ -167,6 +172,7 @@ export async function applyCompactionCheckpoint(
   const checkpoints = [...context.checkpoints]
   if (context.summary && context.summaryThroughMessageId) {
     const previous: PromptChatCheckpoint = {
+      ...(context.summaryMeta?.jobId ? { jobId: context.summaryMeta.jobId } : {}),
       revision: context.revision,
       summary: context.summary,
       fromMessageId: context.summaryMeta?.fromMessageId ?? null,
@@ -179,13 +185,14 @@ export async function applyCompactionCheckpoint(
   await repo.replaceContext(
     target.projectId,
     target.conversationId,
-    target.expectedContextRevision,
+    expectedRevision,
     {
       version: 1,
-      revision: target.expectedContextRevision + 1,
+      revision: expectedRevision + 1,
       summary: memory,
       summaryThroughMessageId: target.throughMessageId,
       summaryMeta: {
+        ...(target.jobId ? { jobId: target.jobId } : {}),
         fromMessageId: target.fromMessageId,
         throughMessageId: target.throughMessageId,
         createdAt: target.createdAt,

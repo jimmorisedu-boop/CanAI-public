@@ -28,6 +28,7 @@ import type {
 import { newId } from '../../ui/ids'
 import { createPromptChatTransport } from './promptChatTransport'
 import { createPromptChatDelivery } from './promptChatDelivery'
+import { assistantCostConfirmation } from './folderReviewConfirmation'
 
 const DRAFT_DEBOUNCE_MS = 300
 
@@ -39,10 +40,15 @@ export interface PromptChatProjectSnapshot {
   trash: PromptChatSummary[]
   drawerOpen: boolean
   localError?: string
+  /** Transient source preparation, scoped to its originating conversation. */
+  preparations?: Readonly<Record<string, string>>
   /** Board-scoped assistant context preference; legacy indexes default to true. */
   boardMemoryEnabled: boolean
   /** Only an acknowledged server capability enables the switch. */
   boardMemoryControlSupported: boolean
+  projectContextSupported?: boolean
+  automaticProjectMemorySupported?: boolean
+  workspaceAgentSupported?: boolean
   boardMemorySaving: boolean
 }
 
@@ -69,6 +75,11 @@ export interface PromptChatStoreDeps {
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    projectContextEnabled?: boolean,
+    projectMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent?: boolean,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ): Promise<PromptChatEstimate>
   sendPromptChatMessage(
     projectId: string,
@@ -92,7 +103,8 @@ export interface PromptChatStoreDeps {
   rebuildPromptChatContext(
     projectId: string,
     conversationId: string,
-  ): Promise<{ status: 'skipped' | 'confirmation-required' | 'queued' }>
+    input?: import('../../../../packages/prompt-chat/memory').RebuildChatMemoryInput,
+  ): Promise<import('../../../../packages/prompt-chat/memory').RebuildChatMemoryResult>
   trashPromptChat(projectId: string, conversationId: string, requestId: string): Promise<{ ok: true }>
   listPromptChatTrash(projectId: string): Promise<{ conversations: PromptChatSummary[] }>
   restorePromptChat(
@@ -120,6 +132,7 @@ interface ProjectState {
   listeners: Set<() => void>
   patchChains: Map<string, Promise<void>>
   draftTimers: Map<string, unknown>
+  preparationRuns: Map<string, object>
   unregisterSink?: () => void
   loadAttempt: number
   boardMemoryPreferenceSave?: Promise<void>
@@ -133,7 +146,7 @@ export interface PromptChatStore {
   subscribe(projectId: string, listener: () => void): () => void
   loadProject(projectId: string, force?: boolean): Promise<void>
   refreshList(projectId: string): Promise<void>
-  refreshConversation(projectId: string, conversationId: string): Promise<ConversationPage>
+  refreshConversation(projectId: string, conversationId: string, preserveDraft?: boolean): Promise<ConversationPage>
   createConversation(projectId: string): Promise<PromptChatMetaV2>
   selectConversation(projectId: string, conversationId: string): Promise<void>
   loadOlder(projectId: string): Promise<void>
@@ -144,6 +157,9 @@ export interface PromptChatStore {
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent?: boolean,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ): Promise<BeginTurnResult>
   /** Send to a conversation chosen before any asynchronous preparation. */
   sendToConversation(
@@ -152,6 +168,9 @@ export interface PromptChatStore {
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent?: boolean,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ): Promise<BeginTurnResult>
   recordUserMessage(
     projectId: string,
@@ -163,6 +182,8 @@ export interface PromptChatStore {
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    workspaceAgent?: boolean,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ): Promise<PromptChatEstimate>
   setBoardMemoryEnabled(projectId: string, enabled: boolean): Promise<void>
   waitForBoardMemoryPreference(projectId: string): Promise<void>
@@ -216,7 +237,7 @@ export function boardMemoryToggleShown(source: ProjectSource, supported: boolean
 
 function boardMemoryEnvelope(
   envelope: PromptChatIndexEnvelope,
-): Pick<PromptChatProjectSnapshot, 'boardMemoryEnabled' | 'boardMemoryControlSupported'> {
+): Pick<PromptChatProjectSnapshot, 'boardMemoryEnabled' | 'boardMemoryControlSupported' | 'projectContextSupported' | 'automaticProjectMemorySupported' | 'workspaceAgentSupported'> {
   // ⚠️ Прежде здесь стояло `&& !projectId.startsWith('cloud:')`, и сетевой доске
   // поддержку не давали, что бы ни ответил сервер. Теперь решает его ответ:
   // мост говорит «умею», только когда это подтвердил сервер команды.
@@ -229,6 +250,9 @@ function boardMemoryEnvelope(
       ? envelope.index.boardMemoryEnabled !== false
       : true,
     boardMemoryControlSupported,
+    projectContextSupported: envelope.projectContextSupported === true,
+    automaticProjectMemorySupported: envelope.automaticProjectMemorySupported === true,
+    workspaceAgentSupported: envelope.workspaceAgentSupported === true,
   }
 }
 
@@ -260,6 +284,36 @@ function mergeMessages(
 }
 
 export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStore {
+  async function preparedEstimate(...args: Parameters<PromptChatStoreDeps['estimatePromptChatMessage']>): Promise<PromptChatEstimate> {
+    const deadline = Date.now() + 45 * 60_000
+    const [projectId, conversationId] = args
+    const state = stateFor(projectId)
+    const run = {}
+    state.preparationRuns.set(conversationId, run)
+    try {
+      for (;;) {
+        try { return await deps.estimatePromptChatMessage(...args) }
+        catch (error) {
+          if (!(error instanceof ApiError) || error.code !== 'PROMPT_CHAT_SOURCES_PREPARING' || Date.now() > deadline) throw error
+          if (state.preparationRuns.get(conversationId) === run
+            && state.snapshot.preparations?.[conversationId] !== error.message) {
+            notify(projectId, { preparations: { ...state.snapshot.preparations, [conversationId]: error.message } })
+          }
+          await new Promise<void>(resolve => { deps.schedule(resolve, 1000) })
+        }
+      }
+    } finally {
+      // A previous attempt must not clear progress owned by a newer request.
+      if (state.preparationRuns.get(conversationId) === run) {
+        state.preparationRuns.delete(conversationId)
+        if (state.snapshot.preparations?.[conversationId]) {
+          const preparations = { ...state.snapshot.preparations }
+          delete preparations[conversationId]
+          notify(projectId, { preparations })
+        }
+      }
+    }
+  }
   const states = new Map<string, ProjectState>()
   const delivery = createPromptChatDelivery({
     read: (job, target) => handleJob(target.projectId, job, target),
@@ -285,6 +339,7 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
         listeners: new Set(),
         patchChains: new Map(),
         draftTimers: new Map(),
+        preparationRuns: new Map(),
         loadAttempt: 0,
         boardMemoryPreferenceRevision: 0,
       }
@@ -304,6 +359,7 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
         state.listeners.size > 0
         || state.patchChains.size > 0
         || state.draftTimers.size > 0
+        || state.preparationRuns.size > 0
         || state.unregisterSink
       ) continue
       states.delete(projectId)
@@ -395,12 +451,14 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   async function refreshConversation(
     projectId: string,
     conversationId: string,
+    preserveDraft = false,
   ): Promise<ConversationPage> {
     const state = stateFor(projectId)
     const fresh = await deps.loadPromptChatPage(projectId, conversationId)
     const cached = state.pages.get(conversationId)
     const merged = cached
-      ? { ...fresh, messages: mergeMessages(cached.messages, fresh.messages) }
+      ? { ...fresh, ...(preserveDraft ? { meta: { ...fresh.meta, draft: cached.meta.draft } } : {}),
+        messages: mergeMessages(cached.messages, fresh.messages) }
       : fresh
     setPage(projectId, merged)
     registerJobs(projectId, merged)
@@ -418,6 +476,11 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
         response.error = job.error ?? "Failed to get response"
         setPage(projectId, page)
       } else throw new Error("The response is being prepared for delivery. Let's check again...")
+    } else if (response?.status === 'error' && job.status === 'error' && !response.error && job.error) {
+      // Older Cloud conversation responses omit the reason even though polling
+      // has it. Keep that cause instead of letting the generic UI fallback win.
+      response.error = job.error
+      setPage(projectId, page)
     }
     await refreshList(projectId)
     notify(projectId, { localError: undefined })
@@ -678,12 +741,19 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    workspaceAgent?: boolean,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ): Promise<PromptChatEstimate> {
     await waitForBoardMemoryPreference(projectId)
     const activeId = stateFor(projectId).snapshot.activeId
     if (!activeId) throw new Error("No chat selected")
     const enabled = boardMemoryEnabled ?? stateFor(projectId).snapshot.boardMemoryEnabled
-    return deps.estimatePromptChatMessage(projectId, activeId, text, structuredClone(attachments), enabled)
+    // Quote the normal reply while typing, without scanning, hashing or uploading
+    // the private folder. Only explicit send prepares sources and confirms any
+    // additional media review; server capability alone does not imply a review.
+    return deps.estimatePromptChatMessage(projectId, activeId, text, structuredClone(attachments), enabled,
+      stateFor(projectId).snapshot.projectContextSupported ? false : undefined,
+      undefined, undefined, workspaceAgent || undefined)
   }
 
   async function sendToConversation(
@@ -692,6 +762,9 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent = false,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ): Promise<BeginTurnResult> {
     await waitForBoardMemoryPreference(projectId)
     const state = stateFor(projectId)
@@ -705,8 +778,30 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const input: BeginTurnInput = {
       requestId,
       text: trimmed,
+      ...(packageRefinement?{packageRefinement}:{}),
       attachments: structuredClone(attachments),
+      ...(workspaceAgent ? { workspaceAgent: true } : {}),
+      ...(generationTarget && !workspaceAgent ? { generationTarget: structuredClone(generationTarget) } : {}),
       boardMemoryEnabled: boardMemoryEnabled ?? state.snapshot.boardMemoryEnabled,
+    }
+    if (!workspaceAgent && state.snapshot.automaticProjectMemorySupported && input.boardMemoryEnabled) input.projectMemoryEnabled = true
+    if (workspaceAgent) {
+      const estimate = await preparedEstimate(projectId, active.meta.id, trimmed,
+        structuredClone(attachments), input.boardMemoryEnabled, false, false, undefined, true, packageRefinement)
+      if (!estimate.workspaceAgent?.quoteId || estimate.costUsd === null) throw new Error('File tasks are not available for the selected model.')
+      if (!await deps.confirmCost(estimate)) throw new Error('File task was cancelled')
+      input.confirmedCostUsd = estimate.costUsd
+      input.workspaceAgentQuoteId = estimate.workspaceAgent.quoteId
+    } else if (state.snapshot.projectContextSupported) {
+      const estimate = await preparedEstimate(projectId, active.meta.id, trimmed,
+        structuredClone(attachments), input.boardMemoryEnabled, true, input.projectMemoryEnabled, input.generationTarget, input.workspaceAgent)
+      if (!estimate.contextHash) throw new Error('Could not prepare the project sources. Try sending again.')
+      input.projectContextEnabled = true
+      input.contextHash = estimate.contextHash
+      if ((estimate.mediaReview || estimate.workspaceAgent) && estimate.costUsd !== null) {
+        if (!await deps.confirmCost(estimate)) throw new Error('Project media analysis was cancelled')
+        input.confirmedCostUsd = estimate.costUsd
+      }
     }
     let result: BeginTurnResult
     try {
@@ -721,6 +816,7 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
       ) {
         result = await deps.sendPromptChatMessage(projectId, active.meta.id, {
           ...input,
+          ...(input.projectContextEnabled && error.estimate.contextHash ? { contextHash: error.estimate.contextHash } : {}),
           confirmedCostUsd: error.estimate.costUsd,
         })
       } else {
@@ -765,13 +861,15 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent = false,
   ): Promise<BeginTurnResult> {
     // Pin the active conversation before waiting for a preference save. The
     // assistant uses sendToConversation directly because frame preparation can
     // add another asynchronous gap before this call.
     const conversationId = stateFor(projectId).snapshot.activeId
     if (!conversationId) throw new Error("No chat selected")
-    return sendToConversation(projectId, conversationId, text, attachments, boardMemoryEnabled)
+    return sendToConversation(projectId, conversationId, text, attachments, boardMemoryEnabled, generationTarget, workspaceAgent)
   }
 
   async function recordUserMessage(
@@ -792,7 +890,14 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const current = state.pages.get(active.meta.id)
     if (!current) return
     current.messages = mergeMessages(current.messages, [result.userMessage])
+    const keptDraft = structuredClone(current.meta.draft)
     current.meta = structuredClone(result.meta)
+    current.meta.draft = keptDraft
+    // Recording context is not sending the composer. Preserve even a draft
+    // typed while the history request was pending, and persist it server-side.
+    if (keptDraft.text || keptDraft.attachments.length) void enqueuePatch(projectId, current.meta.id, { draft: keptDraft }).catch(error => {
+      notify(projectId, { localError: error instanceof Error ? error.message : 'Could not save draft' })
+    })
     setPage(projectId, current)
     notify(projectId, {
       list: state.snapshot.list.map((item) => (
@@ -811,7 +916,13 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   async function rebuildContext(projectId: string): Promise<void> {
     const active = stateFor(projectId).snapshot.active
     if (!active) throw new Error("No chat selected")
-    await deps.rebuildPromptChatContext(projectId, active.meta.id)
+    const result = await deps.rebuildPromptChatContext(projectId, active.meta.id)
+    if (result.status === 'confirmation-required') {
+      const price = result.memoryUpdate?.estimatedCostUsd, modelId = result.memoryUpdate?.modelId
+      if (price === undefined || !modelId) throw new Error('Could not estimate the chat memory update. Refresh the chat.')
+      if (!await deps.confirmCost({ modelId, inputTokens: 0, outputTokens: 4096, costUsd: price, requiresConfirmation: true, contextHealth: 'stale' })) return
+      await deps.rebuildPromptChatContext(projectId, active.meta.id, { confirmedCostUsd: price, modelId })
+    }
     await refreshConversation(projectId, active.meta.id)
   }
 
@@ -819,7 +930,9 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const active = stateFor(projectId).snapshot.active
     const message = active?.messages.find((item) => item.id === messageId)
     if (!active || !message?.jobId) return
-    message.status = 'cancelled'
+    // Keep polling until in-flight file commits and their receipts settle.
+    if (message.agentTaskId) message.progressText = 'Stopping…'
+    else message.status = 'cancelled'
     message.error = "Stopping…"
     setPage(projectId, active)
     void Promise.resolve(deps.cancelGeneration(message.jobId)).catch((error) => {
@@ -834,7 +947,8 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const assistant = active?.messages.find((item) => item.id === messageId)
     const user = active?.messages.find((item) => item.id === assistant?.requestMessageId)
     if (!user) throw new Error("Original request not found")
-    await send(projectId, user.text, user.attachments ?? [], user.boardMemoryEnabled ?? assistant?.boardMemoryEnabled)
+    await send(projectId, user.text, user.attachments ?? [], user.boardMemoryEnabled ?? assistant?.boardMemoryEnabled,
+      user.generationTarget ?? assistant?.generationTarget, user.workspaceAgent ?? assistant?.workspaceAgent)
   }
 
   async function rename(
@@ -970,11 +1084,7 @@ const browserDeps: PromptChatStoreDeps = {
   registerSink: (projectId, sink) => registerGenerationSink('prompt-chat', projectId, sink),
   // порог здесь серверный: он сам присылает PROMPT_CHAT_COST_CONFIRM_REQUIRED,
   // когда ответ дороже настройки
-  confirmCost: (estimate) => askConfirm({
-    title: `Send for ~$${estimate.costUsd?.toFixed(3)}?`,
-    detail: "This request only pays for the assistant's response. Images and videos are launched separately by explicit command and confirmed before the expensive series.",
-    confirmLabel: `Send for ~$${estimate.costUsd?.toFixed(3)}`,
-  }),
+  confirmCost: (estimate) => askConfirm(assistantCostConfirmation(estimate)),
   schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
   unschedule: (timer) => window.clearTimeout(timer as number),
   id: () => newId(),

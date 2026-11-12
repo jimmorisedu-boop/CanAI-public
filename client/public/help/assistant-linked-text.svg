@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img" aria-labelledby="title desc">
+  <title id="title">Edit the same text card and linked file</title>
+  <desc id="desc">A common draft previews original and revised text for an existing card and brief.md. Apply, Undo task and Redo task share version checks protecting manual edits.</desc>
+  <rect width="760" height="420" rx="18" fill="#f5f6f8"/>
+  <g font-family="Arial, sans-serif" fill="#202329">
+    <text x="28" y="40" font-size="20" font-weight="700">Assistant · Review draft</text>
+    <text x="28" y="69" font-size="14" fill="#555e6c">1 modified text card + 1 linked file · Originals unchanged</text>
+    <rect x="28" y="88" width="338" height="210" rx="12" fill="white" stroke="#d6dbe2"/>
+    <rect x="390" y="88" width="342" height="210" rx="12" fill="white" stroke="#d6dbe2"/>
+    <text x="46" y="118" font-size="16" font-weight="700">Existing card · Brief</text>
+    <text x="46" y="145" font-size="13" fill="#576171">Same ID, position, size and style</text>
+    <text x="46" y="179" font-size="13" fill="#8b442f">Before</text>
+    <text x="46" y="204" font-size="15">A detailed draft of our campaign…</text>
+    <text x="46" y="245" font-size="13" fill="#28684e">After</text>
+    <text x="46" y="270" font-size="15">A concise campaign brief.</text>
+    <text x="408" y="118" font-size="16" font-weight="700">Linked file · brief.md</text>
+    <rect x="407" y="161" width="306" height="54" rx="6" fill="#fff0eb"/>
+    <text x="421" y="190" font-size="14" fill="#8b442f">− A detailed draft of our campaign…</text>
+    <rect x="407" y="229" width="306" height="49" rx="6" fill="#edf7f0"/>
+    <text x="421" y="258" font-size="14" fill="#28684e">+ A concise campaign brief.</text>
+    <rect x="28" y="319" width="137" height="38" rx="8" fill="#cf4328"/>
+    <text x="49" y="343" font-size="14" fill="white" font-weight="700">Apply draft</text>
+    <rect x="184" y="319" width="126" height="38" rx="8" fill="white" stroke="#d6dbe2"/>
+    <text x="210" y="343" font-size="14">Undo task</text>
+    <rect x="329" y="319" width="126" height="38" rx="8" fill="white" stroke="#d6dbe2"/>
+    <text x="354" y="343" font-size="14">Redo task</text>
+    <text x="28" y="391" font-size="14" fill="#555e6c">Manual edits to either version stop the whole action before any write.</text>
+  </g>
+</svg>

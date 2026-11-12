@@ -4,6 +4,7 @@ import path from 'node:path'
 import { uploadToFal } from './fal.js'
 import { dataUrlToBuffer, mediaFilePath } from './storage.js'
 import { imageRefForModel } from './refImageFormat.js'
+import { isPrivateFolderMedia, readPrivateFolderMedia } from './privateFolderMedia.js'
 
 // Референсы, приходящие с канваса: картинки/видео (локальный /media-файл или
 // data-URI от перетащенных на канвас изображений) и тексты.
@@ -27,6 +28,7 @@ export interface ResolvedRefs {
 
 
 async function readMediaFile(src: string): Promise<{ buffer: Buffer; mime: string }> {
+  if (isPrivateFolderMedia(src)) { const value = await readPrivateFolderMedia(src); return { buffer: value.data, mime: value.mime } }
   const file = mediaFilePath(src)
   const buffer = await fs.readFile(file)
   const ext = path.basename(file).split('.').pop()?.toLowerCase() ?? ''

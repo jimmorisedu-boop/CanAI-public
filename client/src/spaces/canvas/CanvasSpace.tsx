@@ -1,9 +1,12 @@
+import { ProjectWorkspace } from '../../projects/workspace/ProjectWorkspace'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArchiveBar } from './archive/ArchiveBar'
 import { AssetBar } from './AssetBar'
 import { onCanvasPlace } from './canvasBus'
 import { setActiveCanvasStore } from './activeCanvasStore'
+import { registerTaskChangeBoard } from './taskChangeBoardBridge'
 import { CanvasOnboarding } from './CanvasOnboarding'
+import { useCanvasOverlayLayout } from './useCanvasOverlayLayout'
 import { TimelineOverlay } from './timeline/TimelineOverlay'
 import { useTimelineSession } from './timeline/useTimelineSession'
 import { onTimelinePresentation } from './timeline/timelineBus'
@@ -61,9 +64,13 @@ export function CanvasSpace({ projectRef, projectName, canEdit, canComment: _can
 }) {
   const t = useT()
   const projectId = projectRef.id
+  const canvasOverlayRef = useCanvasOverlayLayout()
   const [store] = useState(() => new CanvasStore())
   const [loadState, setLoadState] = useState<ProjectLoadState>('loading')
   const [syncHandle, setSyncHandle] = useState<ProjectSyncHandle | null>(null)
+  useEffect(() => {
+    if (syncHandle?.runTaskChange) return registerTaskChangeBoard(projectId, syncHandle.runTaskChange)
+  }, [projectId, syncHandle])
   const syncRef = useRef<ProjectSyncHandle | null>(null)
   syncRef.current = syncHandle
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -210,8 +217,8 @@ export function CanvasSpace({ projectRef, projectName, canEdit, canComment: _can
   const discardConflictCopy = async () => { const id = conflict?.recoveryProject?.id; if (!id) return; setDiscardingCopy(true); try { await api.deleteProject(id); window.location.reload() } catch (cause) { setDiscardingCopy(false); notify({ kind: 'error', message: cause instanceof Error ? cause.message : 'Failed to remove copy' }) } }
   const openConflictCopy = () => { const id = conflict?.recoveryProject?.id; if (id) window.location.assign(`?project=${encodeURIComponent(`local:${id}`)}`) }
   const boardLoaded = loadState === 'ready'
-  return <div className={`canvas-space ${sketching ? 'sketching' : ''} ${timelineSession && !timelinePeek ? 'timeline' : ''}`} aria-label={t('Board "{0}"', { 0: projectName })} style={visible ? undefined : { display: 'none' }}><div className="canvas-main">
-    {boardLoaded && !handoff ? <><KonvaCanvas store={store} projectId={projectId} projectRef={projectRef} readOnly={!canEdit} sketching={sketching} sketchBusy={sketchBusy} onSketchDone={() => void finishSketch()} onSketchCancel={cancelSketch} visible={visible} /><>{canEdit && <CanvasOnboarding store={store} />}</>{timelineSession && <TimelineOverlay session={timelineSession} store={store} />}<PromptBar store={store} projectId={projectId} projectSource="local" projectName={projectName} ready chatOpen={chatOpen} onChatOpenChange={onChatOpenChange} /><ArchiveBar store={store} /><AssetBar store={store} />{compareSession?.phase === 'picking' && <ComparePickerBar store={store} session={compareSession} />}{compareSession?.phase === 'viewing' && <CompareViewer store={store} session={compareSession} />}<ImportQueuePanel /></> : loadState === 'loading' ? <div className="canvas-loading" role="status">{t('Loading board…')}</div> : null}
+  return <div ref={canvasOverlayRef} className={`canvas-space ${sketching ? 'sketching' : ''} ${timelineSession && !timelinePeek ? 'timeline' : ''}`} aria-label={t('Board "{0}"', { 0: projectName })} style={visible ? undefined : { display: 'none' }}><div className="canvas-main">
+    {boardLoaded && !handoff ? <><KonvaCanvas store={store} projectId={projectId} projectRef={projectRef} readOnly={!canEdit} sketching={sketching} sketchBusy={sketchBusy} onSketchDone={() => void finishSketch()} onSketchCancel={cancelSketch} visible={visible} /><>{canEdit && <CanvasOnboarding store={store} />}</>{timelineSession && <TimelineOverlay session={timelineSession} store={store} />}<PromptBar store={store} projectId={projectId} projectSource="local" projectName={projectName} ready chatOpen={chatOpen} onChatOpenChange={onChatOpenChange} /><ArchiveBar store={store} /><ProjectWorkspace projectId={projectKey(projectRef)} canEdit={canEdit} visible={visible && !sketching && !(timelineSession && !timelinePeek)} /><AssetBar store={store} />{compareSession?.phase === 'picking' && <ComparePickerBar store={store} session={compareSession} />}{compareSession?.phase === 'viewing' && <CompareViewer store={store} session={compareSession} />}<ImportQueuePanel /></> : loadState === 'loading' ? <div className="canvas-loading" role="status">{t('Loading board…')}</div> : null}
     {loadState === 'error' && <OperationState title={t('Board failed to load')} detail={t('The server is unavailable or the file cannot be read. An empty canvas will not be saved over the data.')} action={{ label: 'Retry', onClick: () => setLoadAttempt((attempt) => attempt + 1) }} />}
     {handoff && <BoardHandoffState holder={handoff} returning={returningBoard} onReturn={() => void returnBoardHere()} />}
     {(loadState === 'conflict-saving' || loadState === 'conflict') && <ProjectConflictState phase={loadState === 'conflict-saving' ? 'saving' : 'conflict'} conflict={conflict} retrying={conflictRetrying} discarding={discardingCopy} onOpenCopy={openConflictCopy} onUseServer={() => void discardConflictCopy()} onRetry={() => void retryConflictRecovery()} onRepair={() => syncHandle?.resumeInvalidSnapshot()} onDownload={() => conflict && downloadProjectSnapshot(conflict.local)} />}

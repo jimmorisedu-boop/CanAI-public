@@ -1,6 +1,9 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SelectionRef } from './konva/selection'
 import { promptChatStore } from './promptChatStore'
+import { browserSeenStorage, freshResultsFor, targetWithFreshResults } from './assistantFreshResults'
+import { parseProjectKey } from '../../projects/projectRef'
+import type { CanvasItem } from './konva/types'
 import { t } from '../../i18n/translate'
 
 import type { PromptChatAttachment, PromptChatMessage } from './promptChatTypes'
@@ -15,7 +18,7 @@ export function attachmentFromSelection(ref: SelectionRef): PromptChatAttachment
     shapeId: ref.shapeId,
     assetId: ref.assetId,
     kind: ref.kind,
-    label: ref.label,
+    label: ref.label?.slice(0, 500),
     src: ref.src,
     text: ref.text,
     width: ref.w,
@@ -42,20 +45,44 @@ export async function askAssistant(
   projectId: string,
   text: string,
   refs: SelectionRef[],
+  generationTarget?: import('../../../../packages/assistant-generation/contract.js').GenerationTarget | ((refs: SelectionRef[]) => import('../../../../packages/assistant-generation/contract.js').GenerationTarget | undefined),
+  boardItems?: () => readonly CanvasItem[],
+  workspaceAgent = false,
 ): Promise<void> {
   const frozen = refs.map((ref) => ({ ...ref }))
   // Pin the chat before frame capture/upload. The active chat can change while
   // a cloud video is being prepared; sending through the active-chat wrapper
   // after that await would put this question into the newly selected chat.
-  const targetConversationId = promptChatStore.getSnapshot(projectId).activeId
+  const chat = promptChatStore.getSnapshot(projectId)
+  const targetConversationId = chat.activeId
   if (!targetConversationId) throw new Error('No chat selected')
-  const prepared = frozen
+  const history = chat.active?.messages ?? EMPTY_MESSAGES
+  const fresh = boardItems && !workspaceAgent
+    ? freshResultsFor({
+      conversationId: targetConversationId,
+      items: boardItems(),
+      attached: new Set([...frozen.map((ref) => ref.shapeId), ...history.flatMap((message) => (message.attachments ?? []).map((ref) => ref.shapeId))]),
+      hasHistory: history.length > 0,
+      requireAsset: parseProjectKey(projectId).source === 'cloud',
+      storage: browserSeenStorage(),
+    })
+    : null
+  const asked = [...frozen, ...(fresh?.refs ?? [])]
+  const prepared = asked
+  const outgoing = workspaceAgent
+    ? { refs: prepared, target: undefined }
+    : targetWithFreshResults(prepared, fresh?.refs ?? [], (list) =>
+      typeof generationTarget === 'function' ? generationTarget(list) : generationTarget)
   await promptChatStore.sendToConversation(
     projectId,
     targetConversationId,
     text,
-    prepared.map(attachmentFromSelection),
+    outgoing.refs.map(attachmentFromSelection),
+    undefined,
+    outgoing.target,
+    workspaceAgent,
   )
+  fresh?.commit()
 }
 
 // Вход сценария становится обычным сообщением в истории, но не создаёт

@@ -50,7 +50,7 @@ export function TabletMacros({ store, projectId, disabled, projectSource = 'loca
         isStopped: () => stopped.current.has(started.id),
         onState: (state: MacroRunState) => {
           const fresh = bindMacroRunToBoard(state, store, bound, 'local')
-          trackMacroJobs(fresh, projectId)
+          trackMacroJobs(fresh, projectId, state)
           setNote(macroRunSummary(state))
         },
       }, 'local')

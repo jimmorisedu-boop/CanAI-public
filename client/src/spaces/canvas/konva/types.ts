@@ -66,6 +66,9 @@ export interface CanvasItem {
   // text
   text?: string
   fontSize?: number // растёт при ресайзе за угол (см. stepTextTransform); без поля — DEFAULT_FONT_SIZE
+  /** Explicit assistant link to a file in this local board's connected folder. */
+  workspaceTextFile?: { version: 1; projectId: string; bindingId: string; path: string }
+  workspaceImageFile?: { version: 1; projectId: string; bindingId: string; path: string }
   // link
   link?: CanvasLinkData
   // подпись (имя ассета)

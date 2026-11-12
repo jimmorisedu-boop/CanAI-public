@@ -1,7 +1,10 @@
 import crypto from 'node:crypto'
 import type { AgentGenerationAuthorization, AgentGenerationCaptureReceipt, AgentLlmAuthorization, AgentTaskState } from '../../../packages/agent-protocol/index.js'
 import { AgentProtocolError } from './validation.js'
-import { AgentToolError } from './tools.js'
+// Import the error class from the leaf module.  Pulling it through tools.js
+// creates a runtime -> workspace-chat -> host-shared -> tools cycle during
+// startup, leaving AgentToolBroker in the temporal dead zone.
+import { AgentToolError } from './tool-shared.js'
 
 export const TERMINAL = new Set<AgentTaskState>(['cancelled', 'succeeded', 'failed'])
 export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,159}$/u
@@ -29,6 +32,26 @@ export interface CreateAgentTaskInput {
   capturedArtifacts?: AgentGenerationCaptureReceipt[]
   ownerId?: string
   controllerId?: string
+  /** Internal desktop admission pin for local workspace tools. */
+  workspaceBinding?: {
+    projectId: string
+    root: string
+    bindingId: string
+    /** Physical identity captured with the quote; never supplied by clients. */
+    rootIdentity?: { dev: number; ino: number; birthtimeMs: number }
+    /** Server-only workspace quote descriptor pins. */
+    quoteVersion?: 1
+    requestFingerprint?: string
+    conversationId?: string
+    modelId?: string
+    catalogRevision?: number
+    maxCostMicros?: number
+    checksEnabled?: boolean
+    maxCheckRuns?: number
+    execEnabled?: boolean
+  }
+  /** Internal bridge hook: persist the companion chat job before execution. */
+  autoStart?: boolean
 }
 
 export interface ControlRequest {

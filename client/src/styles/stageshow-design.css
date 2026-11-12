@@ -1,0 +1,283 @@
+/* Studio design. Stageshow's Figma/Linear studies inform the visual
+   hierarchy; CanAI's real components, controls and behavior remain intact. */
+
+:root:root {
+  --bg: #111518;
+  --surface: #1e2429;
+  --surface-solid: #1e2429;
+  --surface-2: #181e22;
+  --surface-3: #2b333a;
+  --canvas-bg: #141a1e;
+  --dot-grid: #343e46;
+  --border: #343d45;
+  --border-strong: #4c5963;
+  --text: #f0f3f5;
+  --text-2: #bdc6ce;
+  --text-3: #9aa7b2;
+  --accent: #c94732;
+  --accent-hover: #b53c28;
+  --accent-press: #a03220;
+  --accent-ink: #fff;
+  --accent-text: #ff9d88;
+  --accent-soft: #3a2524;
+  --accent-soft-border: #784439;
+  --material-thin: #1e2429;
+  --material-regular: #1e2429;
+  --material-thick: #222a30;
+  --topbar-bg: #1b2227;
+  --radius-panel: 14px;
+  --radius-control: 8px;
+  --radius-compact: 6px;
+  --text-title-sm: 15px;
+  --text-title: 20px;
+  --text-title-lg: 24px;
+  --text-display: 38px;
+  --shadow-sm: 0 2px 6px rgb(0 0 0 / 12%);
+  --shadow-md: 0 10px 32px rgb(0 0 0 / 18%);
+  --shadow-lg: 0 24px 80px rgb(0 0 0 / 28%);
+  --scrim: rgb(7 13 18 / 55%);
+  --studio-rule: #48535b;
+  --studio-panel: #222a30;
+}
+
+:root:root[data-theme='light'] {
+  --bg: #eef1f3;
+  --surface: #fff;
+  --surface-solid: #fff;
+  --surface-2: #f5f7f8;
+  --surface-3: #e8edf0;
+  --canvas-bg: #e4e9ed;
+  --dot-grid: #bfc9d1;
+  --border: #dce3e8;
+  --border-strong: #b7c3cd;
+  --text: #1c2730;
+  --text-2: #4e5c67;
+  --text-3: #64727d;
+  --accent: #c13f2b;
+  --accent-hover: #a93422;
+  --accent-press: #922b1b;
+  --accent-text: #a73322;
+  --accent-soft: #fae9e4;
+  --accent-soft-border: #eabbb0;
+  --material-thin: #fff;
+  --material-regular: #fff;
+  --material-thick: #fff;
+  --topbar-bg: #fff;
+  --shadow-sm: 0 2px 6px rgb(31 48 62 / 4%);
+  --shadow-md: 0 10px 32px rgb(31 48 62 / 9%);
+  --shadow-lg: 0 24px 80px rgb(31 48 62 / 16%);
+  --scrim: rgb(32 47 60 / 28%);
+  --studio-rule: #b7c3cd;
+  --studio-panel: #f5f7f8;
+}
+
+/* Chrome is one level of material, content another. No glass or hover lift. */
+:root .top-bar,
+:root .gallery-topbar {
+  min-height: 60px;
+  background: var(--topbar-bg);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root .top-bar { height: 60px; padding-inline: 20px; }
+:root .brand { font-weight: 750; letter-spacing: -.06em; }
+:root .top-bar-right { gap: 8px; }
+:root .top-bar .icon-btn,
+:root .gallery-topbar .icon-btn { border-radius: var(--radius-control); }
+
+:root :is(.ui-btn, .chip-btn, .gallery-new, .gallery-import, .gallery-trash,
+  .gallery-sort-trigger, .node-add-btn, .editor-close, .timeline-close,
+  .compare-close, .canvas-onboarding button, .confirm-actions button) {
+  font-weight: 600;
+  box-shadow: none;
+}
+:root :is(.ui-btn, .chip-btn, .gallery-import, .gallery-trash):not(.primary):not(.danger):not(.quiet):not(.on) {
+  border-color: var(--border-strong);
+}
+:root :is(.ui-field, .gen-select, .gallery-search, .project-rename) {
+  border-radius: var(--radius-control);
+  border-color: var(--border);
+  background: var(--surface-solid);
+  box-shadow: none;
+}
+:root :is(.ui-field, .gen-select, .gallery-search):focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+:root :where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+:root :is(.modal-backdrop, .settings-backdrop) {
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+:root :is(.modal-card, .settings-modal, .help-modal, .macro-lib,
+  .archive-modal, .task-center-panel, .diagnostics-panel) {
+  border-color: var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-lg);
+}
+
+/* Boards become a generous contact sheet, with a clear editorial heading. */
+:root .gallery-view {
+  --gallery-max-width: 1480px;
+  --gallery-inline-padding: 48px;
+}
+:root .gallery-topbar {
+  padding-inline: max(var(--gallery-inline-padding), calc((100% - var(--gallery-max-width)) / 2 + var(--gallery-inline-padding)));
+}
+:root .gallery-inner {
+  max-width: var(--gallery-max-width);
+  padding: 56px var(--gallery-inline-padding) 80px;
+}
+:root .gallery-view .gallery-title {
+  font-size: clamp(36px, 4.2vw, 56px);
+  font-weight: 570;
+  line-height: 1.05;
+  letter-spacing: -.055em;
+}
+:root .gallery-subtitle { margin-top: 16px; font-size: 16px; line-height: 1.5; }
+:root .gallery-toolbar { margin-top: 40px; padding-bottom: 24px; border-bottom: 1px solid var(--studio-rule); gap: 16px; }
+:root .gallery-toolbar-actions { gap: 8px; }
+:root .gallery-source-filter { border: 0; background: var(--surface-3); padding: 4px; border-radius: var(--radius-control); }
+:root .gallery-source-filter button { border-radius: var(--radius-compact); }
+:root .gallery-source-filter button[aria-pressed='true'] {
+  background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-sm);
+}
+:root .project-grid { gap: 24px; padding-top: 8px; }
+:root .project-card { border-radius: var(--radius-panel); background: var(--surface-solid); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
+:root .project-card:hover { border-color: var(--border-strong); background: var(--surface-solid); box-shadow: var(--shadow-md); }
+:root .project-card:hover .project-preview-media { transform: none; }
+:root .project-thumb { background: var(--surface-3); }
+:root .project-meta { padding: 18px; border-top: 1px solid var(--border); }
+:root .project-name { font-size: 16px; font-weight: 650; line-height: 1.4; }
+:root .project-date { font-family: inherit; color: var(--text-3); }
+:root .gallery-source-badge { background: var(--surface-2); color: var(--text-2); border-color: var(--border); border-radius: var(--radius-compact); }
+:root .gallery-section-heading { padding-block: 12px; }
+
+/* Working surfaces keep their real canvas geometry and interaction targets. */
+:root .prompt-dock .prompt-bar {
+  background: var(--surface-solid); border-color: var(--border-strong);
+  border-radius: var(--radius-panel); box-shadow: var(--shadow-md);
+}
+:root .action-dock-mode-tabs { padding: 4px; border-radius: var(--radius-control); background: var(--surface-3); }
+:root .action-dock-mode-tabs > button { border-radius: var(--radius-compact); }
+:root .action-dock-mode-tabs > button.on { background: var(--surface-solid); color: var(--text); box-shadow: var(--shadow-sm); }
+:root .prompt-input { line-height: 1.6; }
+:root .assistant-shelf-head { padding-block: 12px; border-bottom: 1px solid var(--border); }
+:root .assistant-shelf-head > strong { font-size: 15px; letter-spacing: -.02em; }
+:root .prompt-chat-message.user { background: var(--studio-panel); border-radius: var(--radius-control); }
+:root .prompt-chat-message.assistant { line-height: 1.65; }
+:root .assistant-project-action { background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-control); padding: 16px; }
+:root .assistant-project-action-disclosures > .assistant-folder-import { padding: 0; border: 0; background: none; }
+:root .assistant-project-action h3 { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+:root .assistant-project-action .ui-btn { border-radius: var(--radius-control); }
+:root .assistant-folder-reference-image { background: var(--surface-2); border-radius: var(--radius-compact); }
+:root .prompt-chat-result-card { border-radius: var(--radius-control); box-shadow: none; }
+:root .zoom-bar,
+:root .selection-toolbar,
+:root .action-dock { background: var(--material-regular); border-color: var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-sm); }
+
+/* Workflow nodes retain ports, drag regions, dimensions and wire behavior. */
+:root .react-flow__node { border-radius: var(--radius-control); }
+:root .gen-node { background: var(--surface-solid); border: 1px solid var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-sm); }
+:root .react-flow__node.selected .gen-node { border-color: var(--accent); }
+:root .gen-node-header { background: var(--studio-panel); border-bottom: 1px solid var(--border); }
+:root :is(.node-details, .node-palette, .node-add-menu) { background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-md); }
+:root .node-details h2 { font-size: 20px; letter-spacing: -.025em; }
+:root .nodes-toolbar { background: var(--surface-solid); border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+:root .add-menu { background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-md); }
+
+/* One hierarchy for every supporting surface. */
+:root :is(.settings-header, .help-header, .macro-library-header, .archive-header, .task-center-header) {
+  background: var(--surface-solid); border-bottom-color: var(--border); padding: 20px 24px;
+}
+:root :is(.settings-header, .help-header, .macro-library-header, .archive-header, .task-center-header) h2 {
+  font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -.04em;
+}
+:root .settings-nav { background: var(--studio-panel); padding: 12px; border-right: 1px solid var(--border); }
+:root .settings-nav-item { min-height: 40px; padding-inline: 12px; border-radius: var(--radius-compact); font-weight: 500; }
+:root .settings-nav-item.on { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+:root .settings-body { background: var(--surface-solid); padding: 24px; }
+:root .settings-section { background: var(--surface-solid); border-color: var(--border); border-radius: var(--radius-control); }
+:root .settings-section-heading h3 { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+:root .help-sidebar { background: var(--studio-panel); border-right: 1px solid var(--border); }
+:root .help-topic-list { background: var(--studio-panel); border-right-color: var(--border); }
+:root .help-article h1 { letter-spacing: -.04em; font-size: 32px; }
+:root .help-article { line-height: 1.65; }
+:root .macro-card,
+:root .archive-card { background: var(--surface-solid); border-color: var(--border); border-radius: var(--radius-control); box-shadow: none; }
+:root .macro-lib > header { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+:root .macro-lib h2 { font-size: 20px; letter-spacing: -.035em; }
+:root .archive-head { border-bottom-color: var(--border); }
+:root .archive-head h2 { font-size: 22px; letter-spacing: -.035em; }
+:root .task-center-panel > header { background: var(--surface-solid); border-bottom-color: var(--border); }
+:root .task-center-title { font-size: 18px; letter-spacing: -.025em; }
+:root .task-launch-group { background: var(--surface-solid); border-color: var(--border); border-radius: var(--radius-control); }
+:root .task-center-summary { background: var(--studio-panel); border-radius: var(--radius-control); }
+:root :is(.project-menu, .gallery-sort-menu, .context-menu, .overflow-menu, .topbar-overflow-menu) {
+  background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-md); padding: 6px;
+}
+:root :is(.project-menu, .context-menu, .overflow-menu, .topbar-overflow-menu) button { border-radius: var(--radius-compact); }
+:root .compare-head { background: var(--surface-solid); border-bottom: 1px solid var(--border); }
+:root .compare-head h2 { letter-spacing: -.03em; }
+:root .compare-role-row { background: var(--studio-panel); border-color: var(--border); border-radius: var(--radius-compact); }
+:root .compare-modes { background: var(--surface-3); border-radius: var(--radius-control); }
+:root .compare-panel-head { background: var(--surface-solid); border-bottom: 1px solid var(--border); }
+:root .timeline-toolbar { background: var(--surface-solid); border-bottom-color: var(--border); }
+:root .timeline-clip { border-radius: var(--radius-compact); }
+:root .sketch-palette { background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-md); }
+:root .sketch-palette button { border-radius: var(--radius-compact); }
+:root .editor-toolbar,
+:root .editor-header { background: var(--surface-solid); border-color: var(--border); }
+:root .editor-sidebar { background: var(--studio-panel); border-color: var(--border); }
+
+/* The same material language on the tablet; keep its existing 44px targets. */
+:root :is(.tablet-topbar, .tablet-toolbar, .tablet-context-bar, .tablet-prompt) { background: var(--surface-solid); border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+:root .tablet-topbar { min-height: calc(var(--tablet-tap) + 8px); }
+:root .tablet-topbar button[aria-label] { width: var(--tablet-tap); min-width: var(--tablet-tap); height: var(--tablet-tap); min-height: var(--tablet-tap); }
+:root .tablet-gallery { background: var(--bg); }
+:root .tablet-project-card { background: var(--surface-solid); border-color: var(--border); border-radius: var(--radius-panel); }
+:root .tablet-sheet { background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-panel); }
+:root .tablet-login-card { background: var(--surface-solid); border-radius: var(--radius-panel); box-shadow: var(--shadow-lg); }
+
+@media (max-width: 1000px) {
+  :root .gallery-view { --gallery-inline-padding: 28px; }
+  :root .gallery-inner { padding: 36px var(--gallery-inline-padding) 64px; }
+  :root .gallery-toolbar { margin-top: 32px; }
+}
+@media (max-width: 600px) {
+  :root .top-bar, :root .gallery-topbar { min-height: 52px; height: 52px; }
+  :root .top-bar { padding-inline: 12px; }
+  :root .gallery-view { --gallery-inline-padding: 16px; }
+  :root .gallery-inner { padding: 32px var(--gallery-inline-padding) 48px; }
+  :root .gallery-view .gallery-title { font-size: 36px; }
+  :root .gallery-subtitle { font-size: 14px; }
+  :root .gallery-toolbar { margin-top: 24px; padding-bottom: 16px; }
+  :root .gallery-toolbar-actions { grid-template-columns: 1.3fr 1fr 1fr; gap: 8px; }
+  :root .gallery-toolbar-actions > .gallery-new { grid-column: auto; }
+  :root .gallery-toolbar-actions > button { padding-inline: 10px; gap: 6px; font-size: var(--text-secondary); }
+  :root .gallery-toolbar-actions > .gallery-search { grid-column: 1 / -1; }
+  :root .gallery-toolbar-filters { grid-template-columns: minmax(0, 1fr) 112px; gap: 8px; }
+  :root .gallery-sort-trigger { display: grid; grid-template-columns: minmax(0, 1fr) 16px; grid-template-rows: auto auto; column-gap: 8px; row-gap: 0; padding: 6px 10px; height: 44px; }
+  :root .gallery-sort-label { grid-column: 1; grid-row: 1; }
+  :root .gallery-sort-trigger strong { grid-column: 1; grid-row: 2; }
+  :root .gallery-sort-trigger > svg { grid-column: 2; grid-row: 1 / 3; align-self: center; }
+  :root .project-grid { gap: 16px; }
+  :root .project-meta { padding: 14px; }
+  :root .settings-body { padding: 16px; }
+  :root .settings-nav-item { min-height: 44px; }
+  :root :is(.settings-header, .help-header, .macro-library-header, .archive-header, .task-center-header) { padding: 16px; }
+  :root :is(.settings-header, .help-header, .macro-library-header, .archive-header, .task-center-header) h2 { font-size: 20px; }
+  :root .assistant-project-action { padding: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .project-card, :root .project-preview-media { transition: none; }
+}
+@media (max-width: 359px) {
+  :root .gallery-toolbar-filters { grid-template-columns: minmax(0, 1fr); }
+  :root .gallery-sort-trigger { display: flex; gap: 8px; }
+}

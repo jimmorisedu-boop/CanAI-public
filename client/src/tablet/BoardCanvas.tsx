@@ -95,7 +95,7 @@ export function BoardCanvas({
 
   const camera = store.getCamera()
   const items = store.getRenderableItems()
-  const pending = store.getPending()
+  const pending = store.getRenderablePending()
   const selected = store.getSelectedIds()
   const selectedItem = items.find((item) => selected.has(item.id))
   const reveal = (id: string) => revealBoardObject(store, id, viewport)

@@ -15,11 +15,18 @@ import {
   type AgentLlmProviderResult,
 } from './llm-broker.js'
 import { AgentTaskJournal } from './journal.js'
-import { buildAgentTextInput, parseFalTextUsage } from '../fal.js'
+import { buildAgentTextInput, parseFalTextUsage, parseAgentTextResult } from '../fal.js'
+import { canRecoverWorkspaceLlm } from './workspace-paid-recovery.js'
+import { AgentProtocolValidator } from './validation.js'
 
 const model: CatalogModel = {
   id: 'assistant-test', name: 'Assistant test', kind: 'text' as const, endpoint: 'openrouter/router', lifecycle: 'active' as const,
   defaults: { model: 'test/model' }, textPricing: { inputPerMillion: 1, outputPerMillion: 1, checkedAt: '2026-10-01T00:00:00.000Z' }, contextWindowTokens: 20_000,
+}
+
+const reasoningModel: CatalogModel = {
+  ...model,
+  defaults: { ...model.defaults, reasoning: true },
 }
 
 function catalog(defaultModelId = model.id, initial: CatalogModel = model): AgentLlmCatalogSource & { setModel(next: CatalogModel): void } {
@@ -91,14 +98,21 @@ function cleanup(root: string): Promise<void> {
   return fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
 }
 
-async function fixture(options: { cap?: number; provider?: FakeProvider; catalogSource?: ReturnType<typeof catalog>; gate?: GenerationGate; cancelTimeoutMs?: number } = {}) {
+async function fixture(options: { cap?: number; provider?: FakeProvider; catalogSource?: ReturnType<typeof catalog>; gate?: GenerationGate; cancelTimeoutMs?: number; model?: CatalogModel; allowReasoning?: boolean } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-llm-'))
   const journal = new AgentTaskJournal(path.join(root, 'agent-tasks.json'), { workspaceRoot: root, checkpointRoot: path.join(root, 'checkpoints') })
   const provider = options.provider ?? new FakeProvider()
-  const catalogSource = options.catalogSource ?? catalog()
+  const selectedModel = options.model ?? model
+  const catalogSource = options.catalogSource ?? catalog(selectedModel.id, selectedModel)
   const broker = new AgentLlmBroker({ journal, catalog: catalogSource, provider, generationGate: options.gate, connectionReady: () => true, cancelTimeoutMs: options.cancelTimeoutMs })
   const taskId = 'agent-task-llm-test'
-  const budget = broker.prepareTask(taskId, 'local', ['llm.request'], { connectionId: AGENT_LLM_CONNECTION, textTransferConsent: true, maxCostMicros: options.cap ?? 100_000, expectedModelId: model.id, expectedCatalogRevision: 7 })!
+  const budget = broker.prepareTask(
+    taskId,
+    'local',
+    ['llm.request'],
+    { connectionId: AGENT_LLM_CONNECTION, textTransferConsent: true, maxCostMicros: options.cap ?? 100_000, expectedModelId: selectedModel.id, expectedCatalogRevision: 7 },
+    options.allowReasoning ? { allowReasoning: true } : undefined,
+  )!
   const task: AgentTaskRecord = {
     taskId, requestId: 'request-llm-test', requestHash: 'hash', packageId: 'test', packageVersion: '1', packageSha: 'a'.repeat(64), protocolVersion: '1.0',
     projectRef: { source: 'local', id: 'board-llm-test' }, ownerId: 'owner', controllerId: 'controller', taskType: 'llm', instruction: 'test', input: {}, inputs: [],
@@ -113,6 +127,30 @@ function args(grantId: string, text = 'Составь короткий план'
   return { connectionId: AGENT_LLM_CONNECTION, grantId, messages: [{ role: 'user' as const, text }], refs: [] }
 }
 
+test('completed empty Agent reply retains exact usage while incomplete or unpriced replies fail closed',()=>{
+  const data={output:'',partial:false,error:null,usage:{cost:0,prompt_tokens:0,completion_tokens:0}}
+  assert.equal(parseAgentTextResult(data).text,'');assert.equal(parseAgentTextResult(data).usage.costUsd,0)
+  assert.throws(()=>parseAgentTextResult({...data,partial:true}),/empty/u)
+  assert.throws(()=>parseAgentTextResult({...data,error:'provider error'}),/empty/u)
+  assert.throws(()=>parseAgentTextResult({...data,usage:{}}),/usage.cost/u)
+})
+
+test('confirmed empty LLM receipt reconciles once and replay never resubmits it',async t=>{
+  const f=await fixture();t.after(()=>cleanup(f.root));f.provider.response={text:'',completedEmpty:true,usage:{inputTokens:0,outputTokens:0,costMicros:0}}
+  const input=args(f.task.llmBudget!.grantId),one=await f.broker.execute(f.task,input,'completed-empty')
+  assert.equal(one.result?.text,'');const saved=(await f.journal.get(f.task.taskId))!
+  assert.equal(saved.llmOperations![0]!.status,'succeeded');assert.equal(saved.llmBudget!.reservedMicros,0);assert.equal(saved.llmBudget!.chargedMicros,0)
+  assert.deepEqual(await f.broker.execute(saved,input,'completed-empty'),one);assert.equal(f.provider.submits,1)
+  const validator=new AgentProtocolValidator(path.resolve(import.meta.dirname,'../../../docs/agents'))
+  assert.doesNotThrow(()=>validator.assertEnvelope({protocolVersion:'1.0',messageId:'host-empty',taskId:f.task.taskId,executionId:'execution-empty',type:'tool.result',replyTo:'request-empty',payload:{operationId:'completed-empty',tool:'llm.request',receiptId:'empty-receipt',status:'succeeded',result:one.result}},'host-to-agent'))
+})
+
+test('workspace LLM recovery requires its exact durable pending checkpoint and saved provider ID',()=>{
+  const task={packageId:'canai.workspace-assistant',taskType:'workspace-chat',projectRef:{source:'local'},workspaceBinding:{},error:{code:'WORKSPACE_ASSISTANT_FAILED',message:'Tool llm.request did not reconcile after retries'},checkpointFile:'owned.json',checkpoint:{state:{inFlightLlm:{operationId:'llm-0'}}},llmOperations:[{operationId:'llm-0',providerRequestId:'saved-request',modelSnapshot:{},status:'uncertain'}]} as unknown as AgentTaskRecord
+  assert.equal(canRecoverWorkspaceLlm(task),true)
+  for(const bad of [{...task,installationId:'foreign'},{...task,checkpointFile:undefined},{...task,checkpoint:undefined},{...task,error:{...task.error!,message:'Different failure'}},{...task,llmOperations:[]}])assert.equal(canRecoverWorkspaceLlm(bad),false)
+})
+
 test('LLM duplicate replays one durable submit and pins the assistant model', async (t) => {
   const fixtureValue = await fixture()
   t.after(() => cleanup(fixtureValue.root))
@@ -123,6 +161,54 @@ test('LLM duplicate replays one durable submit and pins the assistant model', as
   assert.equal(fixtureValue.provider.submits, 1)
   assert.equal(fixtureValue.provider.resumes, 0)
   assert.equal((await fixtureValue.journal.get(fixtureValue.task.taskId))!.llmBudget!.chargedMicros, 1_500)
+})
+
+test('draft requests pin the quoted larger output allowance and replay it without a new submit', async t => {
+  const value = await fixture({ cap: 100_000 }); t.after(() => cleanup(value.root))
+  let tokens = 0
+  const submit = value.provider.submit.bind(value.provider)
+  value.provider.submit = async (model, messages, maxTokens, onEnqueued) => { tokens = maxTokens; return submit(model, messages, maxTokens, onEnqueued) }
+  const task = await value.journal.mutate(value.task.taskId, row => { row.packageId = 'canai.workspace-assistant'; row.input.workspaceStage9 = true })
+  const input = args(task.llmBudget!.grantId)
+  await value.broker.execute(task, input, 'draft-output')
+  assert.equal(tokens, 4096)
+  const saved = (await value.journal.get(task.taskId))!
+  assert.equal(saved.llmOperations![0]!.maxOutputTokens, 4096)
+  await value.broker.execute(saved, input, 'draft-output'); assert.equal(value.provider.submits, 1)
+})
+
+test('workspace admission allows the catalog-pinned reasoning default, while generic Agent Host stays strict', async (t) => {
+  const trusted = await fixture({ model: reasoningModel, allowReasoning: true })
+  t.after(() => cleanup(trusted.root))
+  const input = args(trusted.task.llmBudget!.grantId)
+  const result = await trusted.broker.execute(trusted.task, input, 'workspace-reasoning')
+  assert.equal((result.result.charged as { amountMicros: number }).amountMicros, 1_500)
+  assert.equal((trusted.task.llmBudget as unknown as { allowReasoning?: boolean }).allowReasoning, true)
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-llm-strict-'))
+  t.after(() => cleanup(root))
+  const journal = new AgentTaskJournal(path.join(root, 'agent-tasks.json'), { workspaceRoot: root, checkpointRoot: path.join(root, 'checkpoints') })
+  const strict = new AgentLlmBroker({ journal, catalog: catalog(reasoningModel.id, reasoningModel), provider: new FakeProvider(), connectionReady: () => true })
+  assert.throws(
+    () => strict.prepareTask('strict-reasoning', 'local', ['llm.request'], { connectionId: AGENT_LLM_CONNECTION, textTransferConsent: true, maxCostMicros: 10_000, expectedModelId: reasoningModel.id, expectedCatalogRevision: 7 }),
+    (error: unknown) => (error as { code?: string }).code === 'LLM_MODEL_UNSUPPORTED',
+  )
+})
+
+test('reasoning pin changes are rejected before a second paid submit', async (t) => {
+  const catalogSource = catalog(reasoningModel.id, reasoningModel)
+  const fixtureValue = await fixture({ model: reasoningModel, allowReasoning: true, catalogSource })
+  t.after(() => cleanup(fixtureValue.root))
+  const input = args(fixtureValue.task.llmBudget!.grantId)
+  await fixtureValue.broker.execute(fixtureValue.task, input, 'reasoning-pin')
+  // Flip only the pinned default before the next operation to exercise the
+  // catalog guard without another paid submit.
+  catalogSource.setModel({ ...reasoningModel, defaults: { model: reasoningModel.defaults?.model, reasoning: false } })
+  await assert.rejects(
+    fixtureValue.broker.execute((await fixtureValue.journal.get(fixtureValue.task.taskId))!, args(fixtureValue.task.llmBudget!.grantId, 'changed reasoning'), 'reasoning-pin-2'),
+    (error: unknown) => (error as { code?: string }).code === 'LLM_MODEL_PIN_MISMATCH',
+  )
+  assert.equal(fixtureValue.provider.submits, 1)
 })
 
 test('successful LLM replay uses the original model pins after active catalog changes', async (t) => {
@@ -479,7 +565,7 @@ test('fal usage accepts cost-only responses and nested token details', () => {
 test('Agent Host text params are an explicit safe allowlist', () => {
   const resolved = resolveCatalogPreset({ ...model, defaults: { model: 'pinned/model', reasoning: true, enable_web_search: true, secret: 'must-not-pass' } })
   const request = buildAgentTextInput(resolved, [{ role: 'system', text: 'system rules' }, { role: 'user', text: 'question' }], 32)
-  assert.deepEqual(request.input, { prompt: 'User:\nquestion', model: 'pinned/model', max_tokens: 32, reasoning: false, enable_web_search: false, system_prompt: 'system rules' })
+  assert.deepEqual(request.input, { prompt: 'User:\nquestion', model: 'pinned/model', max_tokens: 32, reasoning: true, enable_web_search: false, system_prompt: 'system rules' })
 })
 
 test('CANAI_MOCK fail-closes Agent LLM even when a readiness callback says ready', async (t) => {

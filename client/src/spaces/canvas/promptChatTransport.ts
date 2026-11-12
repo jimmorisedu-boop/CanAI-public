@@ -40,14 +40,14 @@ export function createPromptChatTransport(
     loadPromptChatPage: (key, conversationId, before) => { const t = target(key, local, cloud); return t.api.loadPromptChatPage(t.id, conversationId, before) },
     patchPromptChat: (key, conversationId, requestId, patch) => { const t = target(key, local, cloud); return t.api.patchPromptChat(t.id, conversationId, requestId, patch) },
     activatePromptChat: (key, conversationId, requestId) => { const t = target(key, local, cloud); return t.api.activatePromptChat(t.id, conversationId, requestId) },
-    estimatePromptChatMessage: (key, conversationId, text, attachments, boardMemoryEnabled) => {
+    estimatePromptChatMessage: (key, conversationId, text, attachments, boardMemoryEnabled, projectContextEnabled, projectMemoryEnabled, generationTarget, workspaceAgent, packageRefinement) => {
       const t = target(key, local, cloud)
-      return t.api.estimatePromptChatMessage(t.id, conversationId, text, attachments, boardMemoryEnabled)
+      return t.api.estimatePromptChatMessage(t.id, conversationId, text, attachments, boardMemoryEnabled, projectContextEnabled, projectMemoryEnabled, generationTarget, workspaceAgent, packageRefinement)
     },
     sendPromptChatMessage: (key, conversationId, input) => { const t = target(key, local, cloud); return t.api.sendPromptChatMessage(t.id, conversationId, input) },
     recordPromptChatMessage: (key, conversationId, input) => { const t = target(key, local, cloud); return t.api.recordPromptChatMessage(t.id, conversationId, input) },
     appendPromptChatHistoryMessages: (key, conversationId, input) => { const t = target(key, local, cloud); return t.api.appendPromptChatHistoryMessages(t.id, conversationId, input) },
-    rebuildPromptChatContext: (key, conversationId) => { const t = target(key, local, cloud); return t.api.rebuildPromptChatContext(t.id, conversationId) },
+    rebuildPromptChatContext: (key, conversationId, input) => { const t = target(key, local, cloud); return t.api.rebuildPromptChatContext(t.id, conversationId, input) },
     trashPromptChat: (key, conversationId, requestId) => { const t = target(key, local, cloud); return t.api.trashPromptChat(t.id, conversationId, requestId) },
     listPromptChatTrash: (key) => { const t = target(key, local, cloud); return t.api.listPromptChatTrash(t.id) },
     restorePromptChat: (key, conversationId, requestId) => { const t = target(key, local, cloud); return t.api.restorePromptChat(t.id, conversationId, requestId) },

@@ -200,7 +200,8 @@ test('параметры модели на iPad сохраняют подпис�
   }))
 
   assert.match(html, /param-controls compact comfortable/)
-  assert.match(html, />Разрешение</)
+  assert.match(html, />Size</)
+  assert.match(html, /aria-label="Size"/)
 })
 
 test('основные настройки и макросы промпта лежат в разных строках', async () => {

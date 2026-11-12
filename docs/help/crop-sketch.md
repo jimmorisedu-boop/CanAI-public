@@ -10,7 +10,7 @@ Crop a card in place and keep the change undoable.
 
 Choose Crop from a selected image card’s context menu.
 
-![Crop an image: Open Crop](../../client/public/help/crop-sketch-1.svg)
+![Selected image card with Actions menu: Copy Ctrl+C, Sketch overlay, Crop, and Delete](../../client/public/help/crop-sketch-1.svg)
 
 ### 2. Set the frame
 

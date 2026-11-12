@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentCheckpointPayload } from '../../../packages/agent-protocol/index.js'
 import { AgentProtocolError, checkRelativePath } from './validation.js'
+import { retryJournalFileOperation } from './journal-file-operation.js'
 import {
   cloneTask,
   type AgentJournalDocument,
@@ -29,6 +30,8 @@ export interface JournalOptions {
   workspaceRoot: string
   checkpointRoot: string
   now?: () => number
+  /** Atomic-rename injection seam for persistence regression tests. */
+  renameFile?: typeof fs.rename
 }
 
 export class AgentTaskJournal {
@@ -37,6 +40,7 @@ export class AgentTaskJournal {
   private readonly workspaceRoot: string
   private readonly checkpointRoot: string
   private readonly now: () => number
+  private readonly renameFile: typeof fs.rename
   private queue: Promise<void> = Promise.resolve()
   /**
    * Serializes lifecycle/protocol operations for one task across the journal
@@ -54,6 +58,7 @@ export class AgentTaskJournal {
     this.workspaceRoot = path.resolve(options.workspaceRoot)
     this.checkpointRoot = path.resolve(options.checkpointRoot)
     this.now = options.now ?? Date.now
+    this.renameFile = options.renameFile ?? fs.rename
   }
 
   async load(): Promise<AgentTaskRecord[]> {
@@ -185,7 +190,7 @@ export class AgentTaskJournal {
         return file
       }
       await fs.writeFile(temporary, serialized, 'utf8')
-      await fs.rename(temporary, file)
+      await retryJournalFileOperation(() => this.renameFile(temporary, file))
       const persisted = JSON.parse(await fs.readFile(file, 'utf8')) as AgentCheckpointPayload
       await verify(persisted)
       return file
@@ -238,13 +243,13 @@ export class AgentTaskJournal {
 
   private async write(document: AgentJournalDocument): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true })
-    const temporary = `${this.file}.${process.pid}.tmp`
-    await fs.copyFile(this.file, this.backup).catch((error: NodeJS.ErrnoException) => {
+    const temporary = `${this.file}.${process.pid}.${crypto.randomUUID()}.tmp`
+    await retryJournalFileOperation(() => fs.copyFile(this.file, this.backup)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
     try {
       await fs.writeFile(temporary, JSON.stringify(document, null, 2), 'utf8')
-      await fs.rename(temporary, this.file)
+      await retryJournalFileOperation(() => this.renameFile(temporary, this.file))
       this.document = document
     } finally {
       await fs.rm(temporary, { force: true }).catch(() => undefined)

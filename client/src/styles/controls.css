@@ -65,7 +65,7 @@
   height: var(--control-h-compact);
   padding: var(--label-optical-lift) 14px 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--surface-solid);
   color: var(--text);
   font-family: inherit;
@@ -116,7 +116,7 @@
 
 /* ── Основное действие ─────────────────────────────────────────────────── */
 
-/* Та же пилюля, но крупнее и залита акцентом: главное действие отличается
+/* Та же форма, но крупнее и залита акцентом: главное действие отличается
    размером и цветом, а не формой — так его находят, не разбираясь в
    скруглениях. */
 .ui-btn.primary,
@@ -129,7 +129,7 @@
   height: var(--control-h-standard);
   padding: var(--label-optical-lift) 18px 0;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--accent-ink);
   font-family: inherit;

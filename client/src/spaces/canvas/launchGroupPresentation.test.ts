@@ -3,6 +3,18 @@ import test from 'node:test'
 import type { GenerationLaunchGroup, GenerationLaunchMeta } from './generationLaunches'
 import type { GenerationTask, GenerationTaskState } from './generationRegistry'
 import { launchGroupView } from './launchGroupPresentation'
+import { languageStore } from '../../i18n/language'
+
+test('русский статус и тип макроса не меняют пользовательское название', () => {
+  const previous = languageStore.getSnapshot()
+  languageStore.set('ru')
+  try {
+    const view = launchGroupView(group([variant('done')], meta({ promptPreview: 'QA Текстовый макрос', modelName: 'Macro' })), { currentProjectId: 'project-1' })
+    assert.equal(view.title, 'QA Текстовый макрос')
+    assert.equal(view.summary, 'Готово')
+    assert.ok(view.meta.includes('Макрос'))
+  } finally { languageStore.set(previous) }
+})
 
 function meta(extra: Partial<GenerationLaunchMeta> = {}): GenerationLaunchMeta {
   return {

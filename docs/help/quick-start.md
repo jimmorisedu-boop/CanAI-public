@@ -8,9 +8,9 @@ Open the local studio, connect a provider, and make one small result.
 
 ### 1. Open CanAI
 
-Choose New board → Local to keep a board on this computer. Search, filters, and Sort share one desktop toolbar row.
+Choose New board → Local to keep a board here. Search and Sort find boards; Actions opens rename, pin, versions, and Trash. Theme switches light/dark. The top bar aligns with the gallery content. On narrow screens, search has its own row.
 
-![Start a local board: Open CanAI](../../client/public/help/quick-start-1.svg)
+![Light studio gallery with a red New board button, search, sorting, and Theme in the top bar](../../client/public/help/quick-start-1.svg)
 
 ### 2. Connect a provider
 
@@ -20,9 +20,15 @@ In Settings, connect your provider before generating.
 
 ### 3. Generate
 
-Enter a prompt, check the quote, and choose Generate.
+Enter a prompt, check the quote, and choose Generate. First steps keeps its navigation above the input panel. On narrow screens, Prompt actions use a separate row so switching to Assistant keeps your draft.
 
 ![Start a local board: Generate](../../client/public/help/quick-start-3.svg)
+
+### 4. Find a guide
+
+Open Help, search for a task or choose a category, then select a guide. Use Shortcuts for keyboard commands. In a narrow window, swipe the topic list sideways and scroll the page to read; the close button and section tabs stay at the top.
+
+![Help with search, category filters, a guide list, and a readable article](../../client/public/help/help-guides-1.svg)
 
 ## Notes
 

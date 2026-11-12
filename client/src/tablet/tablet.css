@@ -9,6 +9,8 @@
  * столько занимает подушечка пальца, и меньшая кнопка означает промахи. */
 
 @import '../styles/board-participants.css';
+@import '../styles/assistant-preparation.css';
+@import '../styles/stageshow-design.css';
 
 :root {
   /* Масштаб ИНТЕРФЕЙСА — щипок по панелям (useTabletUiScale, 0.8…1.4).
@@ -3250,6 +3252,13 @@ body {
 .tablet-settings-main > * {
   width: min(100%, 820px);
   margin-inline: auto;
+}
+
+.tablet-trash-empty {
+  margin: 0;
+  padding: var(--space-5);
+  color: var(--text-2);
+  text-align: center;
 }
 
 .tablet-settings-row {

@@ -262,3 +262,25 @@ test('JobStore ignores legacy remote work when importing a local jobs file', asy
   assert.deepEqual(active.map((job) => job.id), ['local'])
   assert.equal(store.get('remote'), undefined)
 })
+
+test('JobStore restores pinned agent image jobs without a catalog draft test', async t => {
+  const parent = path.resolve(import.meta.dirname, '../../artifacts/.tmp')
+  await fs.mkdir(parent, { recursive: true })
+  const dir = await fs.mkdtemp(path.join(parent, 'agent-snapshot-jobs-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }))
+  const file = path.join(dir, 'jobs.json'), first = new JobStore(file)
+  const model: CatalogModel = { id: 'pinned-edit-2.6', name: 'Pinned edit', kind: 'image', endpoint: 'vendor/edit', params: [], pricing: { unit: 'image', usd: 0.1 } }
+  for (const [index, status] of ['running', 'done'].entries()) {
+    const job = first.create('image', 'edit cup', [], model.id, {}, undefined, false, index === 0 ? 'agent-job-task-readable-operation' : 'agent-job-' + String(index).repeat(64))
+    job.status = status as 'running' | 'done'
+    job.generationRoute = 'local'
+    job.modelSnapshot = structuredClone(model)
+    job.falRequestId = 'already-paid-' + index
+    if (status === 'done') { job.finishedAt = Date.now(); job.result = { url: '/media/paid.png' }; job.paidResult = { url: 'https://example.com/paid.png' } }
+  }
+  await first.persistNow()
+  const bytes = await fs.readFile(file), restored = new JobStore(file)
+  assert.equal((await restored.restore()).length, 1)
+  for (const job of first.all()) assert.deepEqual(restored.get(job.id), JSON.parse(JSON.stringify(job)))
+  assert.deepEqual(await fs.readFile(file), bytes)
+})

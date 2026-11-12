@@ -27,6 +27,7 @@ import { jobs, JobLimitError, MAX_LIVE_JOBS } from './jobs.js'
 import { onboarding } from './onboarding.js'
 import { listProjects } from './projects.js'
 import { projectRouter } from './projectRoutes.js'
+import { projectWorkspaceRouter } from './projectWorkspaceRoutes.js'
 import { assistantRouter } from './assistantRoutes.js'
 import { continuityRouter } from './continuityRoutes.js'
 import { macroRunRouter } from './macroRunRoutes.js'
@@ -49,8 +50,9 @@ import { isCookieMode } from './extractorCookies.js'
 import { FilePickError, pickFilePath, type PickTarget } from './filePicker.js'
 import { mediaFilePath, dataUrlToBuffer, saveBuffer, saveStream, UploadTooLargeError } from './storage.js'
 import { workflowRouter } from './workflowRoutes.js'
-import { validateModelRefs } from './modelRefLimits.js'
+import { validateModelRefs, effectiveCatalogPreset } from './modelRefLimits.js'
 import { validateModelParams, modelExecutionError } from './modelParams.js'
+import { promptSettingIssue, renderReferenceTokens } from '../../packages/assistant-generation/contract.js'
 import type { LifecycleManager } from './lifecycle.js'
 import { loadProjectSnapshot } from './projects.js'
 import { localNetworkAddresses } from './shareLan.js'
@@ -110,6 +112,7 @@ export function attachDesktopUpdates(service: DesktopUpdateService): void {
 // под-роутеры: workflow, доски, billing fal
 apiRouter.use(workflowRouter)
 apiRouter.use(catalogLibraryRouter)
+apiRouter.use(projectWorkspaceRouter)
 apiRouter.use(projectRouter)
 apiRouter.use(assistantRouter)
 apiRouter.use(continuityRouter)
@@ -389,6 +392,14 @@ apiRouter.post('/generate', async (req, res) => {
   }
   if (!localModel && !validateModelParams(resolvedModel, kind, refs, params)) {
     return res.status(400).json({ error: 'Parameters do not match the selected model' })
+  }
+  if (kind === 'image' || kind === 'video') {
+    const preset = !localModel ? effectiveCatalogPreset(resolvedModel, kind, refs) : undefined
+    const effective = { ...Object.fromEntries((preset?.params ?? []).map(spec => [spec.name, spec.default])), ...params }
+    const issue = promptSettingIssue(prompt, effective)
+    if (issue) return res.status(400).json({ error: issue, code: 'PROMPT_MODEL_MISMATCH' })
+    try { renderReferenceTokens(prompt, refs.map(ref => ref.kind), null) }
+    catch (error) { return res.status(400).json({ error: (error as Error).message, code: 'PROMPT_REFERENCE_MISMATCH' }) }
   }
   let generationRoute
   try {

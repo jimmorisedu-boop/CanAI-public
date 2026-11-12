@@ -20,9 +20,9 @@ Choose the card’s close button to cancel a queued or running job.
 
 ### 3. Open Tasks
 
-Reopen a board to restore its completed image, video, audio, and text jobs in Tasks, including archived results. Restoring the list does not start another generation.
+Open More → Tasks, or reopen the board, to restore completed image, video, audio, and text jobs, including archived results. Choose Show to reveal them on the Canvas; restoring the list does not start another generation.
 
-![Track pending jobs: Open Tasks](../../client/public/help/pending-jobs-3.svg)
+![Opaque Tasks panel with a grouped prompt, model and price, four Done variants, and Show results](../../client/public/help/pending-jobs-3.svg)
 
 ## Notes
 

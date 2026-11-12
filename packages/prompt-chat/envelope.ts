@@ -19,6 +19,7 @@ const MAX_SCAN = 200_000
 const MAX_CANDIDATES = 40
 
 export interface PromptChatEnvelope {
+  actions?: unknown
   reply: string
   prompts?: unknown
   referenceNotes?: unknown

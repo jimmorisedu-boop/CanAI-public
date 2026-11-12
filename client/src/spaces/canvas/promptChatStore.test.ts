@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError } from '../../api'
+import { onToast } from './toastBus'
 import type { Job } from '../../types'
 import type { GenerationSink, GenerationTarget } from './generationRegistry'
 import {
@@ -305,6 +306,121 @@ function fakeDeps() {
   }
 }
 
+test('file tasks quote a bounded run without preparing the full folder and freeze the mode in send', async () => {
+  const fake = fakeDeps()
+  const list = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async id => ({ ...await list(id), projectContextSupported: true, workspaceAgentSupported: true })
+  let confirmations = 0
+  fake.deps.estimatePromptChatMessage = async (_p, _c, _text, _refs, _memory, context, _projectMemory, _generation, workspace) => {
+    assert.equal(context, false)
+    assert.equal(workspace, true)
+    return { modelId: 'gemini', inputTokens: 100, outputTokens: 200, costUsd: .08,
+      requiresConfirmation: true, contextHealth: 'ready',
+      workspaceAgent: { supported: true, maxCalls: 4, estimatedCostUsd: .08, quoteId: 'workspace-quote-1' } }
+  }
+  fake.deps.confirmCost = async quote => { confirmations++; assert.equal(quote.workspaceAgent?.maxCalls, 4); return true }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  assert.equal(store.getSnapshot('p1').workspaceAgentSupported, true)
+  await store.send('p1', 'Read brief.md and save summary.md', [], undefined,
+    { kind: 'image', modelId: 'nano-banana-pro', params: {} } as BeginTurnInput['generationTarget'], true)
+  const input = fake.calls.find(call => call.name === 'send')?.args[1] as BeginTurnInput
+  assert.equal(input.workspaceAgent, true)
+  assert.equal(input.confirmedCostUsd, .08)
+  assert.equal(input.workspaceAgentQuoteId, 'workspace-quote-1')
+  assert.equal(input.projectContextEnabled, undefined)
+  assert.equal(input.generationTarget, undefined)
+  assert.equal(input.contextHash, undefined)
+  assert.equal(confirmations, 1)
+})
+
+test('declining a file task estimate does not send or lose the draft', async () => {
+  const fake = fakeDeps()
+  fake.deps.estimatePromptChatMessage = async () => ({
+    modelId: 'gemini', inputTokens: 100, outputTokens: 200, costUsd: .08,
+    requiresConfirmation: true, contextHealth: 'ready',
+    workspaceAgent: { supported: true, maxCalls: 4, estimatedCostUsd: .08, quoteId: 'workspace-quote-cancel' },
+  })
+  fake.deps.confirmCost = async () => false
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.patchDraft('p1', { ...emptyDraft(), text: 'Save my text' })
+  await assert.rejects(store.send('p1', 'Save my text', [], undefined, undefined, true), /cancelled/)
+  assert.equal(fake.calls.some(call => call.name === 'send'), false)
+  assert.equal(store.getSnapshot('p1').active?.meta.draft.text, 'Save my text')
+})
+
+test('agent progress refresh preserves a locally edited draft', async () => {
+  const fake = fakeDeps()
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.patchDraft('p1', { ...emptyDraft(), text: 'Next message still being typed' })
+  fake.conversations.get('c1')!.messages.push({
+    id: 'agent-progress', role: 'assistant', text: '', createdAt: 2,
+    status: 'running', workspaceAgent: true, agentTaskId: 'task-1', progressText: 'Reading brief.md',
+  })
+  await store.refreshConversation('p1', 'c1', true)
+  assert.equal(store.getSnapshot('p1').active?.meta.draft.text, 'Next message still being typed')
+  assert.equal(store.getSnapshot('p1').active?.messages.at(-1)?.progressText, 'Reading brief.md')
+})
+
+test('file task Stop waits for the Host acknowledgement and retains completed operation rows', async () => {
+  const fake = fakeDeps()
+  fake.conversations.get('c1')!.messages.push({
+    id: 'file-running', role: 'assistant', text: '', createdAt: 1, status: 'running',
+    jobId: 'file-job', agentTaskId: 'file-task', workspaceAgent: true,
+  })
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  store.cancel('p1', 'file-running')
+  let message = store.getSnapshot('p1').active?.messages.find(row => row.id === 'file-running')
+  assert.equal(message?.status, 'running')
+  assert.equal(message?.progressText, 'Stopping…')
+  Object.assign(fake.conversations.get('c1')!.messages[0], {
+    status: 'cancelled', workspaceOperations: [{ operationId: 'write-1', tool: 'workspace.write_text', path: 'saved.md', status: 'done' }],
+  })
+  await store.refreshConversation('p1', 'c1', true)
+  message = store.getSnapshot('p1').active?.messages.find(row => row.id === 'file-running')
+  assert.equal(message?.status, 'cancelled')
+  assert.equal(message?.workspaceOperations?.[0]?.path, 'saved.md')
+})
+
+test('project context capability prepares sources once and freezes the hash for sending', async () => {
+  const fake = fakeDeps()
+  const original = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+  const hash = 'a'.repeat(64)
+  let prepared = 0
+  fake.deps.estimatePromptChatMessage = async (_p, _c, text, attachments, boardMemoryEnabled, projectContextEnabled) => {
+    prepared++
+    assert.equal(text, 'Help')
+    assert.deepEqual(attachments, [])
+    assert.equal(boardMemoryEnabled, true)
+    assert.equal(projectContextEnabled, true)
+    return { modelId: 'gemini', inputTokens: 100, outputTokens: 4096, costUsd: 0, requiresConfirmation: false, contextHealth: 'ready', contextHash: hash, contextSources: [] }
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.send('p1', ' Help ', [])
+  assert.equal(prepared, 1)
+  const sent = fake.calls.find(call => call.name === 'send')
+  assert.ok(sent)
+  const input = sent.args.find(value => value && typeof value === 'object' && 'requestId' in value) as BeginTurnInput
+  assert.equal(input.projectContextEnabled, true)
+  assert.equal(input.contextHash, hash)
+})
+
+test('failed source preparation preserves the draft and never submits an unpriced fallback', async () => {
+  const fake = fakeDeps()
+  const original = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+  fake.deps.estimatePromptChatMessage = async () => { throw new Error('source unavailable') }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await assert.rejects(store.send('p1', 'Help', []), /source unavailable/)
+  assert.equal(fake.calls.some(call => call.name === 'send'), false)
+})
+
 test('переключатель памяти доски сохраняется в индексе и замораживает false для оценки и отправки', async () => {
   const fake = fakeDeps()
   const store = createPromptChatStore(fake.deps)
@@ -505,6 +621,20 @@ test('сохраняет вход сценария с референсами б�
   assert.deepEqual(message?.attachments, attachments)
 })
 
+test('recording working context preserves the composer and does not call a model', async () => {
+  const fake = fakeDeps()
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.patchDraft('p1', { text: 'Keep my question', attachments: [], selectionStart: 3, selectionEnd: 3 })
+  await store.recordUserMessage('p1', '[WORKING CONTEXT]\n{"stage":"Storyboard","scope":"All four sheets"}', [])
+  assert.equal(store.getSnapshot('p1').active?.meta.draft.text, 'Keep my question')
+  assert.equal(fake.calls.filter(call => call.name === 'send').length, 0)
+  const reloaded = createPromptChatStore(fake.deps)
+  await store.flush('p1')
+  await reloaded.loadProject('p1')
+  assert.match(reloaded.getSnapshot('p1').active?.messages.at(-1)?.text ?? '', /All four sheets/)
+})
+
 test('сохраняет результаты сценария в истории после перезагрузки страницы', async () => {
   const fake = fakeDeps()
   const store = createPromptChatStore(fake.deps)
@@ -620,6 +750,23 @@ test('готовая фоновая задача обновляет исходн
   assert.equal(store.getSnapshot('p1').list.find((item) => item.id === 'c1')?.attention, 'idle')
 })
 
+test('polling supplies the failure reason when a finished chat message omits it', async () => {
+  for (const savedReason of [undefined, 'The original provider reason']) {
+    const fake = fakeDeps()
+    const store = createPromptChatStore(fake.deps)
+    await store.loadProject('p1')
+    await store.send('p1', 'Study the references', [])
+    const { target, jobId } = fake.tracked.at(-1)!
+    const original = fake.conversations.get('c1')!
+    original.meta.activeJobIds = []
+    original.messages[1] = { ...original.messages[1], status: 'error', error: savedReason }
+    const reason = 'Gemini blocked the request: PROHIBITED_CONTENT'
+    await fake.deliver({ id: jobId, kind: 'text', prompt: '', status: 'error', error: reason }, target)
+    assert.equal(store.getSnapshot('p1').active?.messages.at(-1)?.error, savedReason ?? reason)
+    assert.equal(fake.calls.filter(call => call.name === 'send').length, 1, 'receiving an error never resends the paid request')
+  }
+})
+
 test('повторяет чтение готового ответа после обрыва, без новой отправки вопроса', async () => {
   const fake = fakeDeps()
   const store = createPromptChatStore(fake.deps)
@@ -715,6 +862,25 @@ test('повтор памяти обновляет только активный
     ['c1'],
   )
   assert.equal(store.getSnapshot('p1').active?.contextHealth, 'ready')
+})
+
+test('chat memory retry confirms the selected model price before enqueue and keeps pending status',async()=>{
+  const fake=fakeDeps(), inputs:unknown[]=[]
+  fake.deps.rebuildPromptChatContext=async(_project,conversation,input)=>{
+    inputs.push(input)
+    if(!input)return{status:'confirmation-required',memoryUpdate:{status:'confirmation-required',modelId:'gemini',estimatedCostUsd:.02}}
+    fake.conversations.get(conversation)!.memoryUpdate={status:'queued',jobId:'memory-once',modelId:'gemini'}
+    return{status:'queued'}
+  }
+  const store=createPromptChatStore(fake.deps);await store.loadProject('p1');await store.rebuildContext('p1')
+  assert.deepEqual(inputs,[undefined,{modelId:'gemini',confirmedCostUsd:.02}]);assert.equal(store.getSnapshot('p1').active?.memoryUpdate?.jobId,'memory-once')
+})
+
+test('declining chat memory confirmation sends no paid request',async()=>{
+  const fake=fakeDeps();let calls=0
+  fake.deps.confirmCost=async()=>false
+  fake.deps.rebuildPromptChatContext=async()=>{calls++;return{status:'confirmation-required',memoryUpdate:{status:'confirmation-required',modelId:'gemini',estimatedCostUsd:.02}}}
+  const store=createPromptChatStore(fake.deps);await store.loadProject('p1');await store.rebuildContext('p1');assert.equal(calls,1)
 })
 
 test('подтверждает серверную цену и повторяет тот же requestId', async () => {
@@ -910,6 +1076,24 @@ test('выключатель памяти на сетевой доске — т�
   }
 })
 
+test('automatic shared memory is explicitly requested only after capability acknowledgement and respects the switch', async () => {
+  for (const supported of [false, true]) {
+    const fake = fakeDeps()
+    const list = fake.deps.listPromptChats
+    fake.deps.listPromptChats = async id => ({...await list(id), projectContextSupported: true, automaticProjectMemorySupported: supported})
+    fake.deps.estimatePromptChatMessage = async (_id, _chat, _text, _attachments, _memory, _context, projectMemoryEnabled) => {
+      assert.equal(projectMemoryEnabled, supported ? true : undefined)
+      return { modelId:'gemini', inputTokens:1, outputTokens:1, costUsd:0, requiresConfirmation:false,contextHealth:'ready',contextHash:'prepared' }
+    }
+    const store = createPromptChatStore(fake.deps)
+    await store.loadProject('cloud:prj_1')
+    await store.send('cloud:prj_1','The campaign video must be 15 seconds.',[])
+    const input = fake.calls.find(call => call.name === 'send')?.args[1] as BeginTurnInput
+    assert.equal(input.projectMemoryEnabled,supported ? true : undefined)
+    assert.equal(input.contextHash,'prepared')
+  }
+})
+
 test('сетевая доска: подтверждение сервера команды включает выключатель, и он сохраняется', async () => {
   const fake = fakeDeps()
   const store = createPromptChatStore(fake.deps)
@@ -922,4 +1106,130 @@ test('сетевая доска: подтверждение сервера ко�
   assert.deepEqual(fake.calls.find((call) => call.name === 'preference')?.args[0], { boardMemoryEnabled: false })
   await store.send('cloud:prj_1', 'Без памяти', [])
   assert.equal((fake.calls.find((call) => call.name === 'send')?.args[1] as BeginTurnInput).boardMemoryEnabled, false)
+})
+
+
+test('local and network reply previews have a price without preparing folder sources; send quotes sources once', async () => {
+  for (const projectId of ['local-folder', 'cloud:network-folder']) {
+    const fake = fakeDeps(), original = fake.deps.listPromptChats
+    fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+    const modes: Array<boolean | undefined> = []
+    fake.deps.estimatePromptChatMessage = async (_p, _c, _text, _refs, _memory, contextEnabled) => {
+      modes.push(contextEnabled)
+      return { modelId: 'gemini', inputTokens: 1, outputTokens: 1, costUsd: .02, requiresConfirmation: false, contextHealth: 'ready', ...(contextEnabled ? { contextHash: 'a'.repeat(64) } : {}) }
+    }
+    const store = createPromptChatStore(fake.deps)
+    await store.loadProject(projectId)
+    const hint = await store.estimate(projectId, 'What is next?', [])
+    assert.equal(hint.costUsd, .02)
+    assert.deepEqual(modes, [false], 'preview must explicitly exclude folder preparation')
+    assert.equal(fake.calls.filter(c => c.name === 'send').length, 0)
+    await store.send(projectId, 'Read all files', [])
+    assert.deepEqual(modes, [false, true])
+    assert.equal(fake.calls.filter(c => c.name === 'send').length, 1)
+  }
+})
+
+test('reply preview never grants consent to additional folder analysis on local or network boards', async () => {
+  for (const projectId of ['local-folder', 'cloud:network-folder']) {
+    const fake = fakeDeps(), original = fake.deps.listPromptChats
+    fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+    fake.deps.estimatePromptChatMessage = async (_p, _c, _text, _refs, _memory, contextEnabled) => ({
+      modelId: 'gemini', inputTokens: 100, outputTokens: 4096, costUsd: contextEnabled ? 5 : .02,
+      requiresConfirmation: Boolean(contextEnabled), contextHealth: 'ready',
+      ...(contextEnabled ? { contextHash: 'a'.repeat(64), mediaReview: { files: 2, images: 2, videos: 0, audio: 0, parts: 1, batches: 1, models: ['gemini'], unprocessedFiles: 0 } } : {}),
+    })
+    const confirmations: number[] = []
+    fake.deps.confirmCost = estimate => { confirmations.push(estimate.costUsd!); return false }
+    const store = createPromptChatStore(fake.deps)
+    await store.loadProject(projectId)
+    assert.equal((await store.estimate(projectId, 'Read all files', [])).costUsd, .02)
+    assert.deepEqual(confirmations, [])
+    await assert.rejects(store.send(projectId, 'Read all files', []), /cancelled/)
+    assert.deepEqual(confirmations, [5])
+    assert.equal(fake.calls.filter(c => c.name === 'send').length, 0)
+  }
+})
+
+async function preparationTick(): Promise<void> {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+test('folder progress stays in its local or network chat, updates and clears without a global toast', async () => {
+  const toasts: unknown[] = []
+  const stop = onToast(event => toasts.push(event))
+  try {
+    for (const projectId of ['local-folder', 'cloud:network-folder']) {
+      const fake = fakeDeps(), original = fake.deps.listPromptChats
+      fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+      let calls = 0
+      fake.deps.estimatePromptChatMessage = async () => {
+        if (++calls < 3) throw new ApiError(calls === 1 ? 'Preparing project files (1/80)…' : 'Uploading project files (33/80)…', 'PROMPT_CHAT_SOURCES_PREPARING', 409)
+        return { modelId: 'gemini', inputTokens: 1, outputTokens: 1, costUsd: 0, requiresConfirmation: false, contextHealth: 'ready', contextHash: 'a'.repeat(64) }
+      }
+      const store = createPromptChatStore(fake.deps)
+      await store.loadProject(projectId)
+      const sending = store.send(projectId, 'Review the folder', [])
+      await preparationTick()
+      assert.equal(store.getSnapshot(projectId).preparations?.c1, 'Preparing project files (1/80)…')
+      await store.selectConversation(projectId, 'c2')
+      assert.equal(store.getSnapshot(projectId).preparations?.c2, undefined)
+      assert.equal(store.getSnapshot('another-board').preparations, undefined)
+      await fake.flushTimers()
+      await preparationTick()
+      assert.equal(store.getSnapshot(projectId).preparations?.c1, 'Uploading project files (33/80)…')
+      await store.selectConversation(projectId, 'c1')
+      assert.equal(store.getSnapshot(projectId).preparations?.c1, 'Uploading project files (33/80)…')
+      await fake.flushTimers()
+      await sending
+      assert.equal(store.getSnapshot(projectId).preparations?.c1, undefined)
+    }
+    assert.deepEqual(toasts, [], 'file progress must not escape into canvas notifications')
+  } finally { stop() }
+})
+
+test('failed folder preparation clears inline progress and keeps the draft', async () => {
+  const fake = fakeDeps(), original = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+  let calls = 0
+  fake.deps.estimatePromptChatMessage = async () => {
+    if (++calls === 1) throw new ApiError('Uploading project files (33/80)…', 'PROMPT_CHAT_SOURCES_PREPARING', 409)
+    throw new Error('upload failed')
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.patchDraft('p1', { ...emptyDraft(), text: 'Keep this draft' })
+  const failed = assert.rejects(store.send('p1', 'Keep this draft', []), /upload failed/)
+  await preparationTick()
+  assert.equal(store.getSnapshot('p1').preparations?.c1, 'Uploading project files (33/80)…')
+  await fake.flushTimers()
+  await failed
+  assert.equal(store.getSnapshot('p1').preparations?.c1, undefined)
+  assert.equal(store.getSnapshot('p1').active?.meta.draft.text, 'Keep this draft')
+  assert.equal(fake.calls.some(call => call.name === 'send'), false)
+})
+
+test('an earlier preparation finishing cannot clear a newer request progress', async () => {
+  const fake = fakeDeps(), original = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async id => ({ ...await original(id), projectContextSupported: true })
+  const quote: PromptChatEstimate = { modelId: 'gemini', inputTokens: 1, outputTokens: 1, costUsd: 0, requiresConfirmation: false, contextHealth: 'ready', contextHash: 'a'.repeat(64) }
+  let finishEarlier!: (value: PromptChatEstimate) => void
+  let calls = 0
+  fake.deps.estimatePromptChatMessage = async () => {
+    if (++calls === 1) return new Promise(resolve => { finishEarlier = resolve })
+    if (calls === 2) throw new ApiError('Uploading project files (33/80)…', 'PROMPT_CHAT_SOURCES_PREPARING', 409)
+    return quote
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  const earlier = store.send('p1', 'First request', [])
+  await preparationTick()
+  const newer = store.send('p1', 'Newer request', [])
+  await preparationTick()
+  finishEarlier(quote)
+  await earlier
+  assert.equal(store.getSnapshot('p1').preparations?.c1, 'Uploading project files (33/80)…')
+  await fake.flushTimers()
+  await newer
+  assert.equal(store.getSnapshot('p1').preparations?.c1, undefined)
 })

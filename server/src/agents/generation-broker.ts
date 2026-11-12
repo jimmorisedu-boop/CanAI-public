@@ -1,3 +1,4 @@
+import { generationReviewBinding } from './workspace-series-review.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -207,7 +208,7 @@ const defaultRunner: AgentGenerationJobRunner = {
     // process uses the existing runner's deterministic mock lane so focused
     // broker tests can exercise durable jobs without a provider or key.
     job.generationRoute = config.mockMode ? 'mock' : 'local'
-    job.modelSnapshot = structuredClone(input.model)
+    job.modelSnapshot = { ...structuredClone(input.model), params: structuredClone(input.model.params ?? []) }
     await persistAndEnqueueJob(job)
     return { jobId: job.id }
   },
@@ -589,7 +590,7 @@ export class AgentGenerationBroker {
     if (task.state !== 'running') throw new AgentToolError('TASK_NOT_RUNNING', 'New generation actions are forbidden in the current task state')
     const spec = this.computeGenerationSpec(task, args)
     const model = modelFor(this.options.catalog, spec.modelId, spec.kind)
-    reviewFor(task, spec)
+    generationReviewBinding(task, spec)
     const reservation = await this.reserve(task, operationId, argumentsHash, model, spec.estimateMicros, spec)
     if (!reservation.created) {
       if (reservation.operation.status === 'succeeded' && reservation.operation.result) return { result: structuredClone(reservation.operation.result) }
@@ -675,14 +676,7 @@ export class AgentGenerationBroker {
         result = structuredClone(existing)
         return
       }
-      const consumed = new Set((entry.generationOperations ?? []).map((op) => op.reviewKey).filter(Boolean))
-      const matchingReview = entry.reviews.find((candidate) =>
-        candidate.status === 'approved'
-        && specMatches(candidate.generationSpec, spec)
-        && !consumed.has(`${candidate.reviewId}:${candidate.revision}`)
-      )
-      if (!matchingReview) throw new AgentToolError('GENERATION_REVIEW_REQUIRED', 'generation.request is not linked to an approved Host review')
-      const reviewKey = `${matchingReview.reviewId}:${matchingReview.revision}`
+      const {key:reviewKey} = generationReviewBinding(entry,spec)
 
       const ledger = spend ?? budget
       if (ledger.chargedMicros + ledger.reservedMicros + reservedMicros > ledger.maxCostMicros) throw new AgentToolError('BUDGET_EXCEEDED', 'Generation cost estimate exceeds the remaining limit')

@@ -26,6 +26,8 @@ import { ensureMediaDir } from './storage.js'
 import { sortMediaByBoards } from './mediaLayout.js'
 import { catalogLibrary, applyCatalogLibrary } from './catalogLibrary.js'
 import { loadSettings } from './settings.js'
+import { workspaceFolderService } from './workspaceFolder.js'
+import { workspaceDocuments } from './workspaceDocuments.js'
 import { agentHost, startAgentRuntime } from './agents/runtime.js'
 import { createDesktopUpdateService } from './desktopUpdate.js'
 
@@ -67,6 +69,8 @@ async function main(): Promise<void> {
     logError('Could not initialize onboarding', error)
   })
   await ensureProjects()
+  await workspaceFolderService.start().catch((error) => logError('project-folders', error))
+  void workspaceDocuments.start().catch((error) => logError('project-documents', error))
   await startAgentRuntime()
   // Раскладка media по доскам: чтобы материал доски можно было найти руками.
   // Ссылки при этом не меняются — где лежит файл, помнит индекс (mediaLayout).
@@ -143,8 +147,9 @@ async function main(): Promise<void> {
     // просто ВЕРИТ, что открытый им адрес браузер открыл. Chrome с несколькими
     // профилями показывает выбор профиля и адрес при этом теряет — приложение
     // работает, а человек смотрит на чужой экран (см. uiOpened.ts).
-    app.get(['/', '/index.html'], (_req, _res, next) => {
+    app.get(['/', '/index.html'], (_req, res, next) => {
       markUiOpened()
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
       next()
     })
     app.use(express.static(clientDist))
@@ -185,6 +190,8 @@ async function main(): Promise<void> {
     try {
     } catch (error) {
     }
+    workspaceFolderService.dispose()
+    workspaceDocuments.dispose()
     try {
       await agentHost.close()
     } catch (error) {

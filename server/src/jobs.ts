@@ -6,6 +6,7 @@ import { DurableFileMissingError, markRecoveryApplied, readDurableJson } from '.
 import type { IncomingRef } from './refs.js'
 import type { GenerationRoute } from './generationGate.js'
 import type { CatalogModel } from './catalog.js'
+import { MAX_REVIEW_BATCHES } from '../../packages/project-context/media.js'
 
 export type JobKind = 'image' | 'video' | 'text' | 'audio' | 'other'
 export type JobStatus = 'queued' | 'running' | 'done' | 'error'
@@ -18,6 +19,7 @@ export interface JobResult {
   mime?: string
   text?: string
   seed?: number
+  workspaceOperations?: Array<Record<string, unknown>>
 }
 
 /** Зарезервированная перед submit quote и уже загруженные cloud-референсы. */
@@ -57,6 +59,9 @@ export type JobTarget =
       requestId: string
       /** Frozen per-turn preference; omitted on legacy jobs means enabled. */
       boardMemoryEnabled?: boolean
+      preparation?: import('./promptChatPreparation.js').FrozenChatPreparation
+      /** Companion AgentHost task for local workspace chat mode. */
+      workspaceAgentTaskId?: string
     }
   | {
       kind: 'prompt-chat-compaction'
@@ -117,6 +122,12 @@ export interface Job {
   paidResult?: { url: string; width?: number; height?: number; seed?: number }
   target?: JobTarget
   internal?: boolean
+  /** Durable child analysis jobs; internal refs/results never enter board metadata. */
+  mediaReviewJobs?: string[]
+  mediaReviewParent?: string
+  mediaReviewPhase?: 'analysis' | 'final'
+  /** AgentHost task linked to a prompt-chat job (local workspace mode). */
+  workspaceAgentTaskId?: string
   deliveredAt?: number
   /** Сколько раз доставка результата уже не удалась. ⚠️ Живёт В ЗАДАЧЕ, а не в
    *  памяти процесса: счётчик в памяти обнулялся при каждом запуске, и
@@ -130,7 +141,7 @@ export interface Job {
   recoveryAttempts?: number
   /** Задача восстановлена из старого backup без доказательства постановки. */
   recoveryNeedsReview?: boolean
-  /** Неизменяемая схема неопубликованной модели для платного теста. */
+  /** Immutable model pinned by an agent generation or an unpublished model test. */
   modelSnapshot?: CatalogModel
   catalogDraftTest?: {
     draftId: string
@@ -186,7 +197,7 @@ function isShortId(value: unknown): value is string {
 
 function isCatalogModelSnapshot(value: unknown): value is CatalogModel {
   if (!isRecord(value) || JSON.stringify(value).length > 64_000) return false
-  return isShortId(value.id)
+  return typeof value.id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u.test(value.id)
     && typeof value.name === 'string'
     && value.name.length > 0
     && ['image', 'video', 'text', 'audio', 'other'].includes(String(value.kind))
@@ -229,6 +240,7 @@ function isJobTarget(value: unknown): value is JobTarget {
       && isShortId(value.responseMessageId)
       && isShortId(value.requestId)
       && (value.boardMemoryEnabled === undefined || typeof value.boardMemoryEnabled === 'boolean')
+      && (value.workspaceAgentTaskId === undefined || isShortId(value.workspaceAgentTaskId))
   }
   if (value.kind === 'prompt-chat-compaction') {
     return (value.fromMessageId === null || isShortId(value.fromMessageId))
@@ -263,13 +275,30 @@ function parseJob(value: unknown): Job | null {
   if (value.chargedAmountUsd !== undefined && !isFiniteNumber(value.chargedAmountUsd)) return null
   if (value.target !== undefined && !isJobTarget(value.target)) return null
   if (value.internal !== undefined && typeof value.internal !== 'boolean') return null
+  if (value.mediaReviewJobs !== undefined && (!Array.isArray(value.mediaReviewJobs) || value.mediaReviewJobs.length > MAX_REVIEW_BATCHES || !value.mediaReviewJobs.every(isShortId))) return null
+  if (value.mediaReviewParent !== undefined && !isShortId(value.mediaReviewParent)) return null
+  if (value.mediaReviewPhase !== undefined && value.mediaReviewPhase !== 'analysis' && value.mediaReviewPhase !== 'final') return null
+  if (value.workspaceAgentTaskId !== undefined && !isShortId(value.workspaceAgentTaskId)) return null
   if (value.deliveredAt !== undefined && !isFiniteNumber(value.deliveredAt)) return null
   if (value.deliveryFailures !== undefined && !isFiniteNumber(value.deliveryFailures)) return null
   if (value.recoveryAttempts !== undefined && !isFiniteNumber(value.recoveryAttempts)) return null
   if (value.recoveryNeedsReview !== undefined && typeof value.recoveryNeedsReview !== 'boolean') return null
   if (value.modelSnapshot !== undefined && !isCatalogModelSnapshot(value.modelSnapshot)) return null
   if (value.catalogDraftTest !== undefined && !isCatalogDraftTest(value.catalogDraftTest)) return null
-  if ((value.modelSnapshot === undefined) !== (value.catalogDraftTest === undefined)) return null
+  // Agent generation pins the approved model too, without being a catalog
+  // draft test. Keep this exception limited to the broker's durable job lane.
+  const agentSnapshot = /^agent-job-[A-Za-z0-9_-]+$/u.test(value.id)
+    && value.target === undefined
+    && (value.generationRoute === 'local' || value.generationRoute === 'mock')
+    && isRecord(value.modelSnapshot)
+    && value.modelSnapshot.id === value.model
+    && value.modelSnapshot.kind === value.kind
+  const memorySnapshot = value.internal === true && value.kind === 'text'
+    && isRecord(value.target) && value.target.kind === 'prompt-chat-compaction'
+    && isRecord(value.modelSnapshot) && value.modelSnapshot.kind === 'text'
+    && value.modelSnapshot.id === value.model
+  if (value.catalogDraftTest !== undefined && value.modelSnapshot === undefined
+    || value.modelSnapshot !== undefined && value.catalogDraftTest === undefined && !agentSnapshot && !memorySnapshot) return null
   if (value.canvasActionPrompt !== undefined
     && (typeof value.canvasActionPrompt !== 'string'
       || value.canvasActionPrompt.length > 40_000

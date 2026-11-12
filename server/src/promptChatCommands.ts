@@ -1,4 +1,5 @@
 import { CATALOG } from './catalog.js'
+import { SHAPE_ID_RE } from './promptChatTypes.js'
 import type {
   AppendHistoryMessagesInput,
   AppendHistoryMessagesResult,
@@ -14,6 +15,7 @@ import type {
   RecordUserMessageResult,
 } from './promptChatTypes.js'
 import { PromptChatRepository } from './promptChatStorage.js'
+import { CHAT_PREPARATION, type FrozenChatPreparation, type WithChatPreparation } from './promptChatPreparation.js'
 
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/
 
@@ -28,6 +30,13 @@ export interface PromptChatJobDescriptor {
   requestId: string
   modelId: string
   boardMemoryEnabled: boolean
+  preparation?: FrozenChatPreparation
+  workspaceAgent?: boolean
+  workspaceAgentQuoteId?: string
+  workspaceAgentRequestText?: string
+  packageRefinement?:BeginTurnInput['packageRefinement']
+  workspaceAgentAttachments?: PromptChatAttachment[]
+  workspaceAgentBudget?: NonNullable<PromptChatEstimate['workspaceAgent']>
 }
 
 export interface PromptChatCommandsDeps {
@@ -41,10 +50,32 @@ export interface PromptChatCommandsDeps {
     text: string,
     attachments: PromptChatAttachment[],
     boardMemoryEnabled?: boolean,
+    projectContextEnabled?: boolean,
+    contextHash?: string,
+    projectMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent?: boolean,
   ) => Promise<PromptChatEstimate>
+  estimateWorkspaceAgent?: (
+    projectId: string,
+    conversationId: string,
+    modelId: string,
+    text: string,
+    attachments: PromptChatAttachment[],
+  ) => Promise<NonNullable<PromptChatEstimate['workspaceAgent']>>
+  resolveWorkspaceAgentQuote?: (
+    projectId: string,
+    conversationId: string,
+    modelId: string,
+    text: string,
+    attachments: PromptChatAttachment[],
+    quoteId: string,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
+  ) => Promise<NonNullable<PromptChatEstimate['workspaceAgent']>>
   getBoardMemoryEnabled?: (projectId: string) => Promise<boolean>
   getConfirmCostAboveUsd: () => Promise<number>
-  createJob: (descriptor: PromptChatJobDescriptor) => Promise<void>
+  createJob: (descriptor: PromptChatJobDescriptor) => Promise<void | { agentTaskId?: string }>
+  onJobCreationError?: (error: unknown) => void
 }
 
 export class PromptChatCommandError extends Error {
@@ -78,7 +109,7 @@ function validateAttachments(attachments: PromptChatAttachment[]): void {
   for (const attachment of attachments) {
     if (
       !attachment
-      || !ID_RE.test(attachment.shapeId)
+      || !SHAPE_ID_RE.test(attachment.shapeId)
       || !['image', 'video', 'text'].includes(attachment.kind)
       || typeof attachment.label !== 'string'
       || attachment.label.length > 500
@@ -223,7 +254,7 @@ export class PromptChatCommands {
             selectionStart: 0,
             selectionEnd: 0,
           },
-          ...(firstTurn && (meta.title === 'New chat' || meta.title === 'Новый диалог')
+          ...(firstTurn && !input.text.startsWith('[WORKING CONTEXT]\n') && (meta.title === 'New chat' || meta.title === 'Новый диалог')
             ? { title: userMessage.text.replace(/\s+/g, ' ').slice(0, 60) }
             : {}),
         })
@@ -279,6 +310,14 @@ export class PromptChatCommands {
     if (input.boardMemoryEnabled !== undefined && typeof input.boardMemoryEnabled !== 'boolean') {
       throw new PromptChatCommandError('Invalid boardMemoryEnabled value', 'PROMPT_CHAT_INVALID')
     }
+    if ((input.projectMemoryEnabled !== undefined && typeof input.projectMemoryEnabled !== 'boolean')
+      || (input.projectContextEnabled !== undefined && typeof input.projectContextEnabled !== 'boolean')
+      || (input.contextHash !== undefined && (input.projectContextEnabled !== true || !/^[a-f0-9]{64}$/u.test(input.contextHash)))) {
+      throw new PromptChatCommandError('Invalid prepared context', 'PROMPT_CHAT_INVALID')
+    }
+    if (input.workspaceAgent !== undefined && typeof input.workspaceAgent !== 'boolean') {
+      throw new PromptChatCommandError('Invalid workspaceAgent value', 'PROMPT_CHAT_INVALID')
+    }
 
     return this.deps.repository.withIdempotency(
       projectId,
@@ -308,6 +347,7 @@ export class PromptChatCommands {
               modelId: typeof recoveredAssistant.modelId === 'string'
                 ? recoveredAssistant.modelId
                 : meta.selectedModelId,
+              ...(recoveredAssistant.agentTaskId ? { agentTaskId: recoveredAssistant.agentTaskId } : {}),
             }
           }
         }
@@ -317,26 +357,62 @@ export class PromptChatCommands {
             'PROMPT_CHAT_ACTIVE_RESPONSE',
           )
         }
+        // Do this after the idempotent replay check: once a paid AgentHost
+        // task exists, replay must return its durable result even if the
+        // short-lived browser quote has expired or the process restarted.
+        if (input.workspaceAgentQuoteId !== undefined
+          && (typeof input.workspaceAgentQuoteId !== 'string' || input.workspaceAgentQuoteId.length < 1 || input.workspaceAgentQuoteId.length > 200)) {
+          throw new PromptChatCommandError('Invalid workspace assistant quote', 'PROMPT_CHAT_INVALID')
+        }
+        if (input.workspaceAgent !== true && input.workspaceAgentQuoteId !== undefined) {
+          throw new PromptChatCommandError('Workspace assistant quote requires workspaceAgent', 'PROMPT_CHAT_INVALID')
+        }
+        if(input.packageRefinement!==undefined&&input.workspaceAgent!==true)throw new PromptChatCommandError('Material revision requires project files mode','PROMPT_CHAT_INVALID')
+        if (input.workspaceAgent === true && !input.workspaceAgentQuoteId) {
+          throw new PromptChatCommandError('Confirm a current workspace assistant estimate before sending', 'PROMPT_CHAT_WORKSPACE_QUOTE_REQUIRED')
+        }
         textModel(meta.selectedModelId)
         const boardMemoryEnabled = input.boardMemoryEnabled
           ?? await this.deps.getBoardMemoryEnabled?.(projectId)
           ?? true
-        const estimate = {
+        let estimate = {
           ...(await this.deps.estimateTurn(
             projectId,
             conversationId,
             meta.selectedModelId,
             input.text,
             input.attachments,
-          boardMemoryEnabled,
+            boardMemoryEnabled,
+            input.projectContextEnabled === true,
+            input.contextHash,
+            input.projectMemoryEnabled,
+            input.generationTarget,
+            input.workspaceAgent,
           )),
           boardMemoryEnabled,
+        }
+        if (input.workspaceAgent) {
+          if (!this.deps.resolveWorkspaceAgentQuote) {
+            throw new PromptChatCommandError('Workspace assistant estimate is unavailable; request a new estimate', 'PROMPT_CHAT_WORKSPACE_QUOTE_REQUIRED')
+          }
+          const workspaceEstimate = await this.deps.resolveWorkspaceAgentQuote(
+            projectId,
+            conversationId,
+            meta.selectedModelId,
+            input.text,
+            input.attachments,
+            input.workspaceAgentQuoteId!,
+            input.packageRefinement,
+          )
+          estimate = { ...estimate, workspaceAgent: workspaceEstimate }
+          if (workspaceEstimate.estimatedCostUsd === null) throw new PromptChatCommandError('Workspace assistant price is unavailable', 'PROMPT_CHAT_COST_UNAVAILABLE')
+          estimate = { ...estimate, costUsd: workspaceEstimate.estimatedCostUsd }
         }
         const threshold = await this.deps.getConfirmCostAboveUsd()
         if (
           estimate.costUsd !== null
           && estimate.costUsd > 0
-          && estimate.costUsd >= threshold
+          && (estimate.requiresConfirmation || estimate.costUsd >= threshold)
           && (input.confirmedCostUsd === undefined || input.confirmedCostUsd + 1e-9 < estimate.costUsd)
         ) {
           throw new PromptChatCommandError(
@@ -354,7 +430,10 @@ export class PromptChatCommands {
           text: input.text.trim(),
           createdAt: now,
           attachments: structuredClone(input.attachments),
+          ...(input.generationTarget ? { generationTarget: structuredClone(input.generationTarget) } : {}),
           boardMemoryEnabled,
+          ...(input.workspaceAgent ? { workspaceAgent: true } : {}),
+          ...(estimate.contextSources ? { contextSources: estimate.contextSources, contextHash: estimate.contextHash } : {}),
         }
         const jobId = this.deps.id()
         const assistantMessage: PromptChatMessageV2 = {
@@ -366,8 +445,11 @@ export class PromptChatCommands {
           jobId,
           requestMessageId: userMessage.id,
           requestId: input.requestId,
-          modelId: meta.selectedModelId,
+          modelId: estimate.modelId,
+          ...(input.generationTarget ? { generationTarget: structuredClone(input.generationTarget) } : {}),
           boardMemoryEnabled,
+          ...(input.workspaceAgent ? { workspaceAgent: true } : {}),
+          ...(estimate.contextSources ? { contextSources: estimate.contextSources, contextHash: estimate.contextHash } : {}),
         }
         await this.deps.repository.appendMessages(
           projectId,
@@ -390,8 +472,9 @@ export class PromptChatCommands {
               : {}),
           },
         )
+        let created: void | { agentTaskId?: string }
         try {
-          await this.deps.createJob({
+          created = await this.deps.createJob({
             id: jobId,
             kind: 'prompt-chat',
             prompt: userMessage.text,
@@ -400,10 +483,16 @@ export class PromptChatCommands {
             requestMessageId: userMessage.id,
             responseMessageId: assistantMessage.id,
             requestId: input.requestId,
-            modelId: meta.selectedModelId,
+            modelId: estimate.modelId,
             boardMemoryEnabled,
+            preparation: (estimate as WithChatPreparation)[CHAT_PREPARATION],
+            ...(input.workspaceAgent ? { workspaceAgent: true } : {}),
+            ...(input.workspaceAgent ? { workspaceAgentQuoteId: input.workspaceAgentQuoteId } : {}),
+            ...(input.workspaceAgent ? { workspaceAgentRequestText: input.text, workspaceAgentAttachments: structuredClone(input.attachments),...(input.packageRefinement?{packageRefinement:structuredClone(input.packageRefinement)}:{}) } : {}),
+            ...(input.workspaceAgent && estimate.workspaceAgent ? { workspaceAgentBudget: estimate.workspaceAgent } : {}),
           })
         } catch (error) {
+          try { this.deps.onJobCreationError?.(error) } catch { /* Logging must not prevent durable error delivery. */ }
           await this.deps.repository.replaceMessage(projectId, conversationId, {
             ...assistantMessage,
             status: 'error',
@@ -421,12 +510,21 @@ export class PromptChatCommands {
             'PROMPT_CHAT_JOB_CREATE_FAILED',
           )
         }
+        const agentTaskId = created && typeof created === 'object' && typeof created.agentTaskId === 'string'
+          ? created.agentTaskId
+          : undefined
+        if (agentTaskId) {
+          assistantMessage.agentTaskId = agentTaskId
+          assistantMessage.workspaceAgent = true
+          await this.deps.repository.replaceMessage(projectId, conversationId, assistantMessage)
+        }
         return {
           revision: durableMeta.revision,
           jobId,
           userMessage,
           assistantMessage,
-          modelId: meta.selectedModelId,
+          modelId: estimate.modelId,
+          ...(agentTaskId ? { agentTaskId } : {}),
         }
       },
     )

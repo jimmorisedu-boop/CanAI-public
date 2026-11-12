@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+<rect width="960" height="540" rx="16" fill="#0e0f12"/><rect x="40" y="32" width="880" height="476" rx="12" fill="#1d1f24" stroke="#42464f"/>
+<text x="64" y="76" fill="#f4f4f5" font-family="sans-serif" font-size="24">Project materials</text><text x="64" y="104" fill="#afb3bf" font-family="sans-serif" font-size="16">Keep briefs and notes with this board.</text>
+<rect x="64" y="124" width="124" height="36" rx="6" fill="#30343d"/><text x="78" y="148" fill="#f4f4f5" font-family="sans-serif" font-size="16">+ New note</text><rect x="200" y="124" width="170" height="36" rx="6" fill="#30343d"/><text x="214" y="148" fill="#f4f4f5" font-family="sans-serif" font-size="16">Import text files</text>
+<rect x="568" y="133" width="16" height="14" rx="3" fill="none" stroke="#afb3bf"/><path d="M572 133v-4a4 4 0 0 1 8 0v4" fill="none" stroke="#afb3bf"/><text x="596" y="146" fill="#afb3bf" font-family="sans-serif" font-size="14">Live updates · access checked</text>
+<path d="M288 180v304" stroke="#42464f"/><rect x="56" y="192" width="216" height="72" rx="6" fill="#30343d"/><path d="M56 192v72" stroke="#d33f21" stroke-width="3"/><text x="72" y="220" fill="#f4f4f5" font-family="sans-serif" font-size="17">Samsung brief</text><text x="72" y="247" fill="#afb3bf" font-family="sans-serif" font-size="14">Version 2</text>
+<text x="312" y="222" fill="#f4f4f5" font-family="sans-serif" font-size="21">Samsung brief</text><text x="312" y="254" fill="#afb3bf" font-family="sans-serif" font-size="15">Type: Brief</text><rect x="312" y="276" width="584" height="146" rx="6" fill="#17191e"/>
+<text x="328" y="308" fill="#f4f4f5" font-family="sans-serif" font-size="17">Keep the product name unchanged.</text><text x="328" y="342" fill="#f4f4f5" font-family="sans-serif" font-size="17">Use the approved reference.</text><text x="312" y="466" fill="#afb3bf" font-family="sans-serif" font-size="15">Unsaved changes</text>
+<rect x="788" y="438" width="108" height="40" rx="6" fill="#d33f21"/><text x="820" y="465" fill="white" font-family="sans-serif" font-size="17">Save</text>
+</svg>

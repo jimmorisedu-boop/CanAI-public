@@ -27,6 +27,9 @@ export function resolvePromptInputHeight({
   previewHeight?: number
 }): number {
   const limit = Math.max(100, Math.min(preferredHeight, availableHeight))
+  // A draft remains readable when focus moves to references, model settings or
+  // the conversation. Only the generation prompt uses the two-line preview.
+  if (panel === 'chat') return Math.min(Math.max(restingHeight, contentHeight), limit)
   if (panel === 'prompt' && (isResizing || manuallySized)) return limit
   if (!isFocused) return promptIsEmpty ? restingHeight : Math.min(contentHeight, Math.max(restingHeight, previewHeight))
   return Math.min(contentHeight, limit)

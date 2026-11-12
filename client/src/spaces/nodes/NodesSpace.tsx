@@ -48,6 +48,10 @@ import {
   placementScreenArea,
   visibleFlowViewportForPlacement,
 } from './nodePlacement'
+import {
+  placeNodeAddMenu,
+  type NodeAddMenuPlacement,
+} from './nodeAddMenuPlacement'
 import { NodeActionsContext } from './nodeActions'
 import { canConnect, NODE_META, PORT_COLORS, portType } from './ports'
 import {
@@ -147,6 +151,13 @@ function Flow({
   const addButtons = ADD_BUTTONS
   const rf = useReactFlow()
   const [addMenu, setAddMenu] = useState<AddMenuState | null>(null)
+  const addMenuRef = useRef<HTMLDivElement>(null)
+  const [addMenuPlacement, setAddMenuPlacement] = useState<
+    (NodeAddMenuPlacement & { key: string }) | null
+  >(null)
+  const addMenuKey = addMenu ? `${addMenu.screenX}:${addMenu.screenY}` : ''
+  const activeAddMenuPlacement =
+    addMenuPlacement?.key === addMenuKey ? addMenuPlacement : null
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [connectionError, setConnectionError] = useState<string | null>(null)
   const diagnostics = useMemo(() => validateGraph(nodes, edges, scope), [nodes, edges, scope])
@@ -157,6 +168,74 @@ function Flow({
   const hasDiagnostics = diagnostics.length > 0
   const edgesRef = useRef(edges)
   edgesRef.current = edges
+
+  useLayoutEffect(() => {
+    if (!addMenu) {
+      setAddMenuPlacement(null)
+      return
+    }
+    const menu = addMenuRef.current
+    if (!menu) return
+
+    const measure = () => {
+      const rect = menu.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const owner = menu.closest<HTMLElement>('.nodes-space')?.getBoundingClientRect()
+      const styleLeft = Number.parseFloat(menu.style.left)
+      const styleTop = Number.parseFloat(menu.style.top)
+      const viewportWidth = viewport && viewport.width > 0 ? viewport.width : window.innerWidth
+      const viewportHeight = viewport && viewport.height > 0 ? viewport.height : window.innerHeight
+      const visibleLeft = viewport?.offsetLeft ?? 0
+      const visibleTop = viewport?.offsetTop ?? 0
+      const visibleRight = visibleLeft + viewportWidth
+      const visibleBottom = visibleTop + viewportHeight
+      const ownerLeft = owner ? Math.max(visibleLeft, owner.left) : visibleLeft
+      const ownerTop = owner ? Math.max(visibleTop, owner.top) : visibleTop
+      const ownerRight = owner ? Math.min(visibleRight, owner.right) : visibleRight
+      const ownerBottom = owner ? Math.min(visibleBottom, owner.bottom) : visibleBottom
+      const next = placeNodeAddMenu(
+        {
+          left: ownerLeft,
+          top: ownerTop,
+          width: Math.max(0, ownerRight - ownerLeft),
+          height: Math.max(0, ownerBottom - ownerTop),
+        },
+        {
+          left: Number.isFinite(styleLeft) ? styleLeft : rect.left,
+          top: Number.isFinite(styleTop) ? styleTop : rect.top,
+          width: menu.offsetWidth || rect.width,
+          height: menu.offsetHeight || rect.height,
+        },
+      )
+      setAddMenuPlacement((previous) => {
+        if (
+          previous?.key === addMenuKey &&
+          previous.left === next.left &&
+          previous.top === next.top &&
+          previous.maxWidth === next.maxWidth &&
+          previous.maxHeight === next.maxHeight
+        ) {
+          return previous
+        }
+        return { ...next, key: addMenuKey }
+      })
+    }
+
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(menu)
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure, true)
+    window.visualViewport?.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('scroll', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('scroll', measure)
+    }
+  }, [addMenu, addMenuKey])
 
   useEffect(() => {
     if (!hasDiagnostics) setDiagnosticsOpen(false)
@@ -837,7 +916,19 @@ function Flow({
       )}
 
       {addMenu && (
-        <div className="add-menu" style={{ left: addMenu.screenX, top: addMenu.screenY }}>
+        <div
+          ref={addMenuRef}
+          className="add-menu"
+          style={{
+            left: activeAddMenuPlacement?.left ?? addMenu.screenX,
+            top: activeAddMenuPlacement?.top ?? addMenu.screenY,
+            maxWidth: activeAddMenuPlacement?.maxWidth,
+            maxHeight: activeAddMenuPlacement?.maxHeight,
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+          }}
+          onWheel={(event) => event.stopPropagation()}
+        >
           <div className="add-menu-title">{translate('Add node')}</div>
           {addButtons.map((b, index) => {
             const NodeIcon = NODE_META[b.kind].icon
@@ -862,14 +953,14 @@ function Flow({
             <h3>{`Build a macro for slot ${slot + 1}`}</h3>
             <p>
 
-              {translate('Start with the')} <b>📥 {translate('Input')}</b>  {translate('— it receives what you select on the board. Finish with the')}
-              <b>📤 Output</b>  {translate('— its result appears on the board. Wires are highlighted by type:')}{' '}
+              {translate('Start with the')} <b>{translate('Input')}</b>  {translate('— it receives what you select on the board. Finish with the')}
+              <b>{translate('Output')}</b>  {translate('— its result appears on the board. Wires are highlighted by type:')}{' '}
               <b style={{ color: PORT_COLORS.text }}>{translate('text')}</b>,{' '}
               <b style={{ color: PORT_COLORS.image }}>{translate('image')}</b>,{' '}
               <b style={{ color: PORT_COLORS.video }}>{translate('video')}</b>.
             </p>
             <p className="nodes-empty-example">
-              Example: 📥 Input → 🖼 Image → 🎬 Video → 📤 Output
+              Example: {translate('Input')} → {translate('Image')} → {translate('Video')} → {translate('Output')}
             </p>
             <p className="nodes-empty-hint">
               Drag a node from the top palette to where you want it. Right-click or Ctrl+Space opens an

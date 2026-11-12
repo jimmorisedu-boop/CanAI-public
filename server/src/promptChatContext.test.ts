@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CATALOG, type CatalogModel } from './catalog.js'
+import { attachedItemNote } from './promptChatContext.js'
 import {
   buildPromptChatContext,
   estimateChatRequestCost,
@@ -8,6 +9,20 @@ import {
   rankRelevantMessages,
 } from './promptChatContext.js'
 import type { PromptChatContextV1, PromptChatMessageV2 } from './promptChatTypes.js'
+import { conversationContinuity } from '../../packages/prompt-chat/continuity.js'
+
+test('continuity preserves exact human evidence and reference IDs across compaction, never assistant guesses', () => {
+  const approved = { ...user('approved', 'Утверждён этот лист. Подготовь сразу все четыре без запуска.'), attachments: [{ shapeId: 'style-card', kind: 'image' as const, label: 'Style', src: '/media/style.png' }] }
+  const messages = [approved, assistant('guess', 'Утверждён другой лист'), ...makeNoiseTurns(200), user('now', 'дальше', 1000)]
+  const result = buildPromptChatContext({ messages, checkpoint, throughMessageId: 'now', model: textModel('gemini') })
+  assert.match(result.prompt, /CONVERSATION CONTINUITY/)
+  assert.match(result.prompt, /style-card/)
+  assert.match(result.prompt, /Подготовь сразу все четыре без запуска/)
+  const context = conversationContinuity(messages)
+  assert.equal(context.decisions.length, 1)
+  assert.equal(context.references[0]?.messageId, 'approved')
+  assert.equal(conversationContinuity([{ ...approved, role: 'assistant' }]).references.length, 0)
+})
 
 function user(id: string, text: string, createdAt = Number(id.replace(/\D/g, '')) || 1): PromptChatMessageV2 {
   return { id, role: 'user', text, createdAt }
@@ -140,4 +155,11 @@ test('считает токенные тарифы и сохраняет офи�
   const historical = { ...textModel('gemini'), textPricing: undefined, pricing: { unit: 'call' as const, usd: 0.07 } }
   assert.equal(estimateChatRequestCost(historical, 8_000, 1_000), 0.07)
   assert.equal(estimateChatRequestCost(historical, 20_000, 4_000), 0.07, 'оценка за вызов не выдаётся за выдуманные токенные ставки')
+})
+
+test('номер объекта есть только у того, что можно предложить карточкой', () => {
+  assert.equal(attachedItemNote('image', 'shape-1'), ', itemId shape-1')
+  assert.equal(attachedItemNote('image', 'asset:3'), '')
+  assert.equal(attachedItemNote('image', 'shape-1:frame'), '')
+  assert.equal(attachedItemNote('text', 'shape-2'), '')
 })

@@ -91,7 +91,9 @@ test('помощник, удалённый перед порчей, возвра
   const state = await assistants.listAssistants()
   assert.deepEqual(state.presets.map((item) => item.name), EVERYONE, 'удаление в копию не попало — помощник вернулся')
   assert.deepEqual(state.presets[0]?.docs, [], 'а файлы его документов стёрты — в списке их нет')
-  assert.deepEqual(await assistants.activeAssistantContext(), { modelId: 'gemini', systemPrompt: 'Проверяй композицию' })
+  const context = await assistants.activeAssistantContext()
+  assert.equal(context?.modelId, 'gemini')
+  assert.match(context!.systemPrompt, /"instructions":"Проверяй композицию"/)
   // Строка журнала обозрима: десять названий, остальные — числом.
   assert.match(await journal(), /assistant “Арт-директор” — «бренд\.txt», «глава-1\.txt», .*«глава-9\.txt» and 2$/mu)
 })

@@ -1,9 +1,11 @@
 import type { CatalogModel } from './catalog.js'
+import { quoteAssistantData } from '../../packages/assistant-rules/contract.js'
 import type {
   PromptChatContextV1,
   PromptChatMessageV2,
 } from './promptChatTypes.js'
 
+import { continuityContext } from '../../packages/prompt-chat/continuity.js'
 const BASE_CONTEXT_TOKENS = 8_000
 const RELEVANCE_CONTEXT_TOKENS = 12_000
 const HARD_CONTEXT_TOKENS = 20_000
@@ -46,8 +48,18 @@ function assistantContent(message: PromptChatMessageV2): string {
   return [
     message.reply?.trim(),
     ...(message.prompts ?? []).map((suggestion) => suggestion.prompt.trim()),
+    message.actions?.length ? quoteAssistantData({ previousProposals: message.actions.slice(0, 3).map(action => action.kind === 'reply'
+      ? { kind: action.kind, title: action.title, text: action.text.slice(0, 500) }
+      : action.kind === 'inspect-board' || action.kind === 'import-folder' ? { kind: action.kind, title: action.title, references: action.references }
+      : { kind: action.kind, title: action.title, mediaKind: action.mediaKind, aspectRatio: action.aspectRatio, durationSeconds: action.durationSeconds,
+        settings: action.settings, references: action.references }), state: 'Proposals only; not proof of approval or execution.' }) : '',
     !message.reply && (message.prompts?.length ?? 0) === 0 ? message.text.trim() : '',
   ].filter(Boolean).join('\n')
+}
+
+/** Shelf assets, text chips and video frames are not board cards: a card cannot nominate them. */
+export function attachedItemNote(kind: string, shapeId: string): string {
+  return kind === 'text' || /^(?:asset|text):|:frame$/u.test(shapeId) ? '' : `, itemId ${shapeId}`
 }
 
 function messageContent(message: PromptChatMessageV2): string {
@@ -56,7 +68,7 @@ function messageContent(message: PromptChatMessageV2): string {
     if (attachment.kind === 'text' && attachment.text?.trim()) {
       return `Reference ${index + 1} (${attachment.label}): ${attachment.text.trim()}`
     }
-    return `Reference ${index + 1}: ${attachment.label} [${attachment.kind}]`
+    return `Reference ${index + 1}: ${attachment.label} [${attachment.kind}${attachedItemNote(attachment.kind, attachment.shapeId)}]`
   })
   return [main, ...attachmentLines].filter(Boolean).join('\n')
 }
@@ -136,11 +148,13 @@ function assemblePrompt(
   recent: PromptChatMessageV2[],
   current: PromptChatMessageV2,
   boardMemory?: string,
+  continuity = '',
 ): string {
   const rendered = renderMemory(checkpoint)
   return [
     boardMemory ? `[CANVAS MEMORY AND BOARD ACTIVITY LOG]\n${boardMemory}\n` : '',
     '[MEMORY CHAT]',
+    continuity,
     rendered.memory,
     '',
     '[SUMMARY OLD HISTORY]',
@@ -170,6 +184,7 @@ export function buildPromptChatContext(input: BuildContextInput): BuiltPromptCha
     ? bounded.findIndex((message) => message.id === input.checkpoint!.summaryThroughMessageId)
     : -1
   const history = bounded.slice(0, -1).filter(usableMessage)
+  const continuity = continuityContext(bounded)
   const recentCandidates = bounded
     .slice(Math.max(0, summaryIndex + 1), -1)
     .filter(usableMessage)
@@ -181,7 +196,7 @@ export function buildPromptChatContext(input: BuildContextInput): BuiltPromptCha
   const recent: PromptChatMessageV2[] = []
   for (let index = recentCandidates.length - 1; index >= 0; index -= 1) {
     const candidate = [recentCandidates[index], ...recent]
-    if (estimateChatTokens(assemblePrompt(input.checkpoint, [], candidate, current, input.boardMemory)) > BASE_CONTEXT_TOKENS) break
+    if (estimateChatTokens(assemblePrompt(input.checkpoint, [], candidate, current, input.boardMemory, continuity)) > BASE_CONTEXT_TOKENS) break
     recent.unshift(recentCandidates[index])
   }
 
@@ -191,7 +206,7 @@ export function buildPromptChatContext(input: BuildContextInput): BuiltPromptCha
     if (ranked.score < 2) continue
     const candidate = [...relevant, ranked.message]
       .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id))
-    const estimated = estimateChatTokens(assemblePrompt(input.checkpoint, candidate, recent, current, input.boardMemory))
+    const estimated = estimateChatTokens(assemblePrompt(input.checkpoint, candidate, recent, current, input.boardMemory, continuity))
     const allowed = estimated <= RELEVANCE_CONTEXT_TOKENS
       || (ranked.score >= 2 && estimated <= hardBudget)
     if (!allowed) continue
@@ -199,7 +214,7 @@ export function buildPromptChatContext(input: BuildContextInput): BuiltPromptCha
     selectedIds.add(ranked.message.id)
   }
 
-  const prompt = assemblePrompt(input.checkpoint, relevant, recent, current, input.boardMemory)
+  const prompt = assemblePrompt(input.checkpoint, relevant, recent, current, input.boardMemory, continuity)
   const estimatedInputTokens = estimateChatTokens(prompt)
   if (estimatedInputTokens > hardBudget) {
     throw new Error('prompt-chat: current request and memory exceed the context window')

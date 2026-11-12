@@ -15,6 +15,7 @@
 @import './styles/billing.css';
 @import './styles/assistant.css';
 @import './styles/assistant-chat.css';
+@import './styles/assistant-preparation.css';
 @import './styles/canvas-ui.css';
 @import './styles/onboarding.css';
 @import './styles/help.css';
@@ -48,3 +49,4 @@
 @import './styles/controls.css';
 @import './styles/assistant-reading.css';
 @import './styles/assistant-reading-responsive.css';
+@import './styles/stageshow-design.css';

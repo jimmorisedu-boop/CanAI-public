@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { IconCombine, IconComments, IconCopy, IconGenerate, IconLLM } from '../../ui/icons'
+import { IconCombine, IconComments, IconCopy, IconLLM } from '../../ui/icons'
 import type { ActionBatchMode } from './actionDockBatch'
 import { useT } from '../../i18n/context.js'
 
@@ -42,7 +42,7 @@ export function ActionDockModeTabs({
           className={mode === 'make' ? 'on' : ''}
           onClick={() => onChange('make')}
         >
-          <IconGenerate size={14} /><span>{t('Prompt')}</span>
+          <span>{t('Prompt')}</span>
         </button>
       )}
       {available?.discuss !== false && (

@@ -18,18 +18,18 @@
   width: 56px;
   height: 56px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-strong);
-  background: var(--material-regular);
-  backdrop-filter: blur(18px) saturate(1.3);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
-  box-shadow: var(--shadow-md);
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
   color: var(--text-2);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out),
-    color 0.15s var(--ease-out), transform 0.32s var(--spring-ui);
+  transition: border-color 0.15s var(--ease-out), background 0.15s var(--ease-out),
+    color 0.15s var(--ease-out);
 }
 
 .archive-tile.empty {
@@ -38,9 +38,9 @@
 }
 
 .archive-tile:hover {
-  border-color: var(--accent-soft-border);
+  border-color: var(--border-strong);
+  background: var(--surface-3);
   color: var(--text);
-  box-shadow: var(--shadow-lg);
 }
 
 /* объект тащат над плиткой — показываем, что отпускать можно здесь */
@@ -49,7 +49,7 @@
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent-text);
-  transform: scale(1.06);
+  box-shadow: inset 0 0 0 2px var(--accent-soft-border);
 }
 
 .archive-tile-count {
@@ -57,7 +57,6 @@
   right: -5px;
   bottom: -5px;
   text-align: center;
-  box-shadow: var(--shadow-sm);
 }
 
 /* ── панель архива ── */
@@ -554,8 +553,9 @@
 
 .asset-bar-title {
   font-size: var(--text-micro);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
   color: var(--text-3);
   padding: 0 0 2px;
   width: 56px;
@@ -591,17 +591,17 @@
   width: 56px;
   height: 56px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border-strong);
-  background: var(--material-regular);
-  backdrop-filter: blur(18px) saturate(1.3);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
-  box-shadow: var(--shadow-md);
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
   cursor: pointer;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 0.15s var(--ease-out), box-shadow 0.15s var(--ease-out), transform 0.08s var(--ease-out);
+  transition: border-color 0.15s var(--ease-out), background 0.15s var(--ease-out), color 0.15s var(--ease-out);
   pointer-events: auto;
 }
 
@@ -610,14 +610,14 @@
 }
 
 .asset-slot.filled:hover {
-  border-color: var(--accent-soft-border);
-  box-shadow: var(--shadow-lg);
-  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  background: var(--surface-3);
 }
 
 .asset-slot.empty:hover {
   border-style: solid;
-  background: var(--material-thick);
+  border-color: var(--border-strong);
+  background: var(--surface-3);
 }
 
 .asset-slot.busy {

@@ -3,9 +3,18 @@ import test from 'node:test'
 import { detectGenerationIntent } from './assistantIntent'
 import { claimAssistantDispatch, collectHistoricalAssistantMessageIds } from './AssistantShelf'
 import type { PromptChatMessage } from './promptChatTypes'
-import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch } from './assistantCanvasLaunch'
+import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch, targetForAssistant } from './assistantCanvasLaunch'
 import { dockState, imageRef, videoRef, LOCAL_DOCK_MODELS } from './localDockCatalogTestKit'
 import { refsForAssistantMessage } from './assistantAsk'
+
+test('Assistant preparation uses the same resolved model and parameters as its future launch', () => {
+  const state = { ...dockState({ refs: [imageRef('source')] }), kind: 'image' as const, items: [] }
+  const launch = planAssistantCanvasLaunch(state).batch.requests[0]!.plan
+  const target = targetForAssistant(state)!
+  assert.equal(target.modelId, launch.model!.id)
+  assert.deepEqual(target.params, launch.params)
+  assert.throws(() => targetForAssistant({ ...state, modelId: 'removed-model' }))
+})
 import { shouldAskLocalCostConfirmation } from './generationEstimate'
 
 test('detectGenerationIntent: identifies "сделай 10 фото" and extracts mediaKind image and count 10', () => {

@@ -44,6 +44,19 @@ const RULES: readonly Rule[] = [
   { methods: ['PATCH', 'DELETE'], pattern: new RegExp(`^/projects/${ID}$`) },
   { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/versions$`) },
   { methods: ['POST'], pattern: new RegExp(`^/projects/${ID}/versions/${ID}/restore$`) },
+  // Board workspace documents are ordinary local project material. Cloud
+  // keys are rejected by the bridge when a request comes through this LAN
+  // door; scan/reveal stay desktop-only because they touch the filesystem.
+  { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/workspace$`) },
+  { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/workspace/(events|search)$`) },
+  { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/workspace/materials/${ID}/versions$`) },
+  { methods: ['GET', 'POST'], pattern: new RegExp(`^/projects/${ID}/workspace/documents$`) },
+  { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/workspace/documents/${ID}/original$`) },
+  { methods: ['POST'], pattern: new RegExp(`^/projects/${ID}/workspace/documents/${ID}/retry$`) },
+  { methods: ['GET', 'PATCH'], pattern: new RegExp(`^/projects/${ID}/workspace/personal-memory$`) },
+  { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/workspace/personal-memory/${ID}$`) },
+  { methods: ['POST'], pattern: new RegExp(`^/projects/${ID}/workspace/materials$`) },
+  { methods: ['PATCH'], pattern: new RegExp(`^/projects/${ID}/workspace/materials/${ID}$`) },
   { methods: ['GET', 'POST'], pattern: /^\/project$/ },
   { methods: ['GET', 'DELETE'], pattern: /^\/project-trash$/ },
   { methods: ['POST'], pattern: new RegExp(`^/project-trash/${ID}/restore$`) },

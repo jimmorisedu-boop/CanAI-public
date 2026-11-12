@@ -33,6 +33,14 @@ test('экспорт кратко объясняет горячие клавиш
   assert.doesNotMatch(html, /title="/)
 })
 
+test('Escape closes the export popover and returns focus without touching canvas state', () => {
+  assert.match(exportButtonSource, /if \(e\.key !== 'Escape'\) return/)
+  assert.match(exportButtonSource, /e\.preventDefault\(\)/)
+  assert.match(exportButtonSource, /e\.stopPropagation\(\)/)
+  assert.match(exportButtonSource, /setOpen\(false\)/)
+  assert.match(exportButtonSource, /buttonRef\.current\?\.focus\(\{ preventScroll: true \}\)/)
+})
+
 test('справка показывает полный диапазон групп', () => {
   assert.match(shortcutsSource, /Numbers 1–999/)
   assert.match(shortcutsSource, /0 removes the marker/)

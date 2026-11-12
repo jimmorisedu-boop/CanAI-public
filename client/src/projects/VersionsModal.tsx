@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api, isLocalServiceUnavailable, type ProjectMeta, type ProjectVersion } from '../api'
-import { IconClose, IconRefresh } from '../ui/icons'
+import { IconClose, IconRestore } from '../ui/icons'
 import { useDialogFocus } from '../ui/dialogFocus'
 import { InlineNotice } from '../ui/InlineNotice'
 import { OBJECTS, pluralWithCount } from '../ui/plural'
@@ -73,7 +73,7 @@ export function VersionsList({
               </small>
             </div>
             <button className="version-action" disabled={busyId !== null} onClick={() => onRestore(version)}>
-              <IconRefresh size={15} /> {busyId === version.id ? t('Restoring…') : t('Restore')}
+              <IconRestore size={15} /> {busyId === version.id ? t('Restoring…') : t('Restore')}
             </button>
           </article>
         )

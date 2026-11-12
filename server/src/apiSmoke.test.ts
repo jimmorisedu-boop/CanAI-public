@@ -527,7 +527,19 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
       body: JSON.stringify({ requestId: 'model-1', selectedModelId: 'claude' }),
     }),
   )
+  // Shelf images keep their asset:<slot> identity through draft, quote and send.
+  // Exercise the reported mix using real uploaded files and the normal HTTP API.
+  const sharp = (await import('sharp')).default
+  const chatImage = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#f1e5d5' } }).png().toBuffer()
+  const chatAttachments = []
+  for (let index = 0; index < 8; index++) {
+    const uploaded = await json<{ url: string }>(await fetch(`${base}/api/assets/upload`, {
+      method: 'POST', headers: { 'Content-Type': 'image/png' }, body: chatImage,
+    }))
+    chatAttachments.push({ shapeId: index < 5 ? `canvas-image-${index + 1}` : `asset:${index - 4}`, kind: 'image' as const, label: `Image ${index + 1}`, src: uploaded.url, width: 16, height: 16 })
+  }
   const estimate = await json<{
+    contextHash: string
     modelId: string
     inputTokens: number
     costUsd: number | null
@@ -535,17 +547,21 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
     await fetch(`${base}/api/prompt-chats/${conversationId}/estimate?project=${encodeURIComponent(projectId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: 'Составь промпт', attachments: [] }),
+      body: JSON.stringify({ text: 'Составь промпт', attachments: chatAttachments, projectContextEnabled: true, projectMemoryEnabled: true }),
     }),
   )
   assert.equal(estimate.modelId, 'claude')
   assert.ok(estimate.inputTokens > 0)
+  assert.equal(estimate.contextHash.length, 64)
   assert.ok((estimate.costUsd ?? 0) > 0)
 
   const sendPayload = {
     requestId: 'send-chat-1',
+    projectContextEnabled: true,
+    projectMemoryEnabled: true,
+    contextHash: estimate.contextHash,
     text: 'Составь промпт',
-    attachments: [],
+    attachments: chatAttachments,
   }
   const sent = await json<{ jobId: string }>(
     await fetch(`${base}/api/prompt-chats/${conversationId}/messages?project=${encodeURIComponent(projectId)}`, {
@@ -568,7 +584,7 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
     await sleep(250)
   }
   type SmokeChatPage = {
-    messages: Array<{ status?: string; modelId?: string | null }>
+    messages: Array<{ role: string; status?: string; modelId?: string | null; attachments?: unknown }>
   }
   let chatPage: SmokeChatPage = { messages: [] }
   // Completing the job and delivering its answer are separate durable steps.
@@ -580,6 +596,7 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
   }
   assert.equal(chatPage.messages.at(-1)?.status, 'done')
   assert.equal(chatPage.messages.at(-1)?.modelId, 'claude')
+  assert.deepEqual(chatPage.messages.find(message => message.role === 'user')?.attachments, chatAttachments)
   let persistedJobs: { jobs: Array<{ id: string; deliveredAt?: number }> } = { jobs: [] }
   for (let index = 0; index < 40; index += 1) {
     persistedJobs = JSON.parse(

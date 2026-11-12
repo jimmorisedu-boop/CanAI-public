@@ -3,6 +3,7 @@ import { IconDice } from './icons'
 import { ExpandableTextarea } from './ExpandableTextarea'
 import { parameterActive, changeParameter } from '../../../packages/model-catalog/parameterRules'
 import { useT } from '../i18n/context.js'
+import { paramDisplayLabel, paramOptionLabel, paramPresentationKey } from './paramPresentation'
 
 
 // Рендер настроек модели по её схеме параметров (подход WaveSpeed FormField:
@@ -31,12 +32,16 @@ function TextareaField({
   value: unknown
   onChange: (v: unknown) => void
 }) {
+  const t = useT()
+  const short = paramPresentationKey(spec) === 'negative_prompt'
   return (
     <ExpandableTextarea
       label={label}
       value={String(value ?? spec.default ?? '')}
       onChange={onChange}
-      rows={3}
+      rows={short ? 1 : 3}
+      compact={short}
+      placeholder={short ? t('What to exclude') : undefined}
       className="param-input nodrag nowheel"
       wrapClassName="param-textarea"
       autoGrow
@@ -60,7 +65,7 @@ function Field({
   dense?: boolean
 }) {
   const t = useT()
-  const label = t(spec.label)
+  const label = t(paramDisplayLabel(spec))
   const common = { className: 'param-input nodrag', 'aria-label': label, onKeyDownCapture: (e: React.KeyboardEvent) => e.stopPropagation() }
 
   if (spec.widget === 'select') {
@@ -68,7 +73,7 @@ function Field({
       <select {...common} value={String(value ?? spec.default ?? '')} onChange={(e) => onChange(e.target.value)}>
         {spec.options?.map((o) => (
           <option key={o.value} value={o.value}>
-            {t(o.label)}
+            {t(paramOptionLabel(spec, o))}
           </option>
         ))}
       </select>
@@ -222,7 +227,7 @@ export function ParamControls({
         const sliderIsSelect = spec.widget === 'slider'
           && (compactSliderSelect || compactSliderSelectNames?.includes(spec.name))
         const hideLabel = compact && !comfortable && !compactLabels && (spec.widget === 'select' || sliderIsSelect)
-        const visibleLabel = dense && spec.name === 'enable_safety_checker' ? t('Filter') : t(spec.label)
+        const visibleLabel = dense && spec.name === 'enable_safety_checker' ? t('Filter') : t(paramDisplayLabel(spec))
         // текст занимает всю ширину: подпись сверху, поле под ней — в две
         // колонки длинному промпту оставалась половина и без того узкой ноды
         const wide = !compact && spec.widget === 'textarea'
@@ -231,7 +236,7 @@ export function ParamControls({
             className={`param-row widget-${spec.widget}${wide ? ' wide' : ''}`}
             key={spec.name}
             data-param-name={spec.name}
-            title={compact ? (spec.widget === 'seed' ? t('Seed: -1 = random') : t(spec.label)) : undefined}
+            title={compact ? (spec.widget === 'seed' ? t('Seed: -1 = random') : t(paramDisplayLabel(spec))) : undefined}
           >
             {!hideLabel && <span className="param-label">{visibleLabel}</span>}
             <Field

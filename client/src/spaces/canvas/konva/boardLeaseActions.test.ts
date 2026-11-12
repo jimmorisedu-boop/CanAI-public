@@ -109,7 +109,7 @@ test('планшет удаляет и архивирует через арен�
 test('отмена и возврат не спрашивают свою аренду', async () => {
   const store = await readFile(new URL('./canvasStore.ts', import.meta.url), 'utf8')
   assert.match(store, /undo\(\): boolean \{[\s\S]*?this\.looksEditable\(\[\.\.\.this\.selected\]\)/)
-  assert.match(store, /redo\(\): void \{\s*(?:this\.finalizeArrangePreview\(\)\s*)?if \(this\.collaboration && !this\.looksEditable\(\[\.\.\.this\.selected\]\)\) return/)
+  assert.match(store, /redo\(\): void \{\s*(?:if \(this\.taskChangeLocks > 0\) return\s*)?(?:this\.finalizeArrangePreview\(\)\s*)?if \(this\.collaboration && !this\.looksEditable\(\[\.\.\.this\.selected\]\)\) return/)
   assert.ok(
     !/this\.collaboration && !this\.canMutateItems\(\[\.\.\.this\.selected\]\)/.test(store),
     'прежней проверки по своей аренде не осталось',

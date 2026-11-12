@@ -10,7 +10,7 @@ Keep reusable media on the current board without removing it from the Canvas.
 
 Drag a Canvas card or a file into an empty Assets slot. The original Canvas item stays where it is.
 
-![Use the Assets shelf: Pin a card](../../client/public/help/assets-1.svg)
+![Assets shelf with an empty slot for a reusable reference](../../client/public/help/assets-1.svg)
 
 ### 2. Use an asset
 

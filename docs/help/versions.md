@@ -14,9 +14,9 @@ Open the board's Actions menu (⋮) and choose Versions to inspect saved snapsho
 
 ### 2. Restore a snapshot
 
-Choose a snapshot and confirm Restore. CanAI creates a new board from it.
+Choose a snapshot and select Restore. CanAI creates a new board and leaves the current board unchanged.
 
-![Use board Versions: Restore a snapshot](../../client/public/help/versions-2.svg)
+![Versions dialog with fixed preview thumbnails, object counts, and Restore actions](../../client/public/help/versions-2.svg)
 
 ### 3. Continue safely
 

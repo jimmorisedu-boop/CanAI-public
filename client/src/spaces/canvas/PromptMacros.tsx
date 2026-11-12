@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { IconMenu } from '../../ui/icons'
 import { api, type Macro } from '../../api'
 import {
   bindMacroRunToBoard,
@@ -125,7 +126,7 @@ export function PromptMacros({
         const bound = new Set<string>()
         const accept = (state: typeof initial) => {
           const fresh = bindMacroRunToBoard(state, store, bound, localSource)
-          trackMacroJobs(fresh, projectId)
+          trackMacroJobs(fresh, projectId, state)
           if (isMacroRunFinished(state)) dismissUnusedSlots(state, store, localSource)
         }
         accept(initial)
@@ -369,7 +370,7 @@ export function PromptMacros({
                 // на карандаш и ставит результат сама — а если её закроют,
                 // это сделает сервер.
                 const fresh = bindMacroRunToBoard(state, store, bound, localSource)
-                trackMacroJobs(fresh, projectId ?? '')
+                trackMacroJobs(fresh, projectId ?? '', state)
                 const note = macroRunSummary(state)
                 publishStatus(macro.id, 'progress', runCount > 1 ? `${note} (${runIdx + 1}/${runCount})` : note)
                 updateMacroRun(launchToken, { progress: note })
@@ -498,7 +499,7 @@ export function PromptMacros({
           aria-label={t('All macros')}
           onClick={() => setLibraryOpen(true)}
         >
-          ⋯
+          <IconMenu size={16} aria-hidden="true" />
         </button>
       )}
       {libraryOpen && (

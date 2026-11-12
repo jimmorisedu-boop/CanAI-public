@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Read the Assistant failure reason</title>
+  <desc id="desc">A content-filter refusal is explained below the request. The model selector and Retry let you send the same request again. The project folder remains connected.</desc>
+  <rect width="960" height="540" rx="24" fill="#f5f6f7"/>
+  <rect x="40" y="28" width="880" height="484" rx="16" fill="#fff" stroke="#d8dde1"/>
+  <text x="72" y="74" font-family="Arial,sans-serif" font-size="20" font-weight="700" fill="#17181a">Assistant</text>
+  <rect x="598" y="46" width="282" height="40" rx="8" fill="#f5f6f7" stroke="#cfd4d8"/>
+  <text x="616" y="72" font-family="Arial,sans-serif" font-size="15" fill="#30363b">Choose a compatible model</text>
+  <path d="m858 62 6 6 6-6" fill="none" stroke="#596168" stroke-width="2"/>
+  <line x1="72" y1="106" x2="888" y2="106" stroke="#e1e4e6"/>
+  <rect x="234" y="132" width="646" height="98" rx="12" fill="#f5f6f7"/>
+  <text x="258" y="167" font-family="Arial,sans-serif" font-size="16" fill="#30363b">Study the project brief and reference images.</text>
+  <rect x="258" y="186" width="106" height="26" rx="6" fill="#fff" stroke="#d8dde1"/>
+  <text x="271" y="204" font-family="Arial,sans-serif" font-size="12" fill="#596168">refs / style.jpg</text>
+  <rect x="72" y="258" width="808" height="122" rx="10" fill="#fff5f1" stroke="#d33f21"/>
+  <text x="94" y="290" font-family="Arial,sans-serif" font-size="16" font-weight="700" fill="#9f321c">The model's content filter blocked the request.</text>
+  <text x="94" y="319" font-family="Arial,sans-serif" font-size="14" fill="#9f321c">PROHIBITED_CONTENT</text>
+  <text x="94" y="348" font-family="Arial,sans-serif" font-size="14" fill="#30363b">Review the message and reference files, or choose another Assistant model.</text>
+  <rect x="760" y="400" width="120" height="42" rx="8" fill="#fff" stroke="#9da5ab"/>
+  <text x="820" y="427" text-anchor="middle" font-family="Arial,sans-serif" font-size="15" font-weight="700" fill="#30363b">Retry</text>
+  <circle cx="83" cy="475" r="5" fill="#3b7b54"/>
+  <text x="98" y="480" font-family="Arial,sans-serif" font-size="13" fill="#596168">Project folder connected · original files stay in place</text>
+</svg>

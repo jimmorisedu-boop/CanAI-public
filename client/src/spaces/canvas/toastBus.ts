@@ -9,6 +9,8 @@ export interface ToastMessage {
   // ключом, а не встаёт под ним. Удержанный Ctrl+Z иначе навалил бы стопку
   // почти одинаковых реплик — шум вместо ответа на вопрос «что отменилось».
   replaceKey?: string
+  /** Application-owned ongoing work; only its owner or the user dismisses it. */
+  persistent?: boolean
 }
 
 export type ToastEvent =

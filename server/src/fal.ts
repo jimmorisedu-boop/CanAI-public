@@ -342,6 +342,14 @@ function parseTextOutput(data: unknown): string {
   return text.trim()
 }
 
+/** A completed empty Agent reply still has an exact usage receipt. The child can
+ * request a JSON repair as a NEW bounded turn; the saved request is never resubmitted. */
+export function parseAgentTextResult(data: unknown): FalTextResult {
+  const row=data as {output?:unknown;text?:unknown;response?:unknown;partial?:unknown;error?:unknown},text=row?.output??row?.text??row?.response
+  const completedEmpty=typeof text==='string'&&!text.trim()&&row.partial===false&&row.error==null
+  return {text:completedEmpty?'':parseTextOutput(data),usage:parseFalTextUsage(data)}
+}
+
 export function parseFalTextUsage(data: unknown): FalTextUsage {
   const raw = (data as { usage?: Record<string, unknown> })?.usage
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('fal.ai did not return the required LLM usage data')
@@ -475,7 +483,12 @@ export function buildAgentTextInput(
       prompt: prompt.prompt,
       model: pinnedProviderModel,
       max_tokens: maxTokens,
-      reasoning: false,
+      // AgentLlmBroker admits the catalog model before it reaches this
+      // closed adapter.  Preserve the pinned catalog default for the trusted
+      // workspace assistant (Gemini currently requires reasoning), while
+      // keeping the parameter set explicit and refusing any tool-supplied
+      // options/defaults.
+      reasoning: model.defaults.reasoning === true,
       enable_web_search: false,
       ...(prompt.systemPrompt ? { system_prompt: prompt.systemPrompt } : {}),
     },
@@ -491,7 +504,7 @@ export async function generateTextForAgent(
 ): Promise<FalTextResult> {
   const request = buildAgentTextInput(model, messages, maxTokens)
   const data = await subscribe(request.endpoint, request.input, () => {}, timeoutFor(model), onEnqueued)
-  return { text: parseTextOutput(data), usage: parseFalTextUsage(data) }
+  return parseAgentTextResult(data)
 }
 
 export async function resumeTextForAgent(
@@ -500,7 +513,22 @@ export async function resumeTextForAgent(
 ): Promise<FalTextResult> {
   if (model.kind !== 'text' || model.endpoint !== 'openrouter/router') throw new Error('LLM endpoint not allowed for Agent Host')
   const data = await resumeSubscription(model.endpoint, requestId, () => {}, timeoutFor(model))
-  return { text: parseTextOutput(data), usage: parseFalTextUsage(data) }
+  return parseAgentTextResult(data)
+}
+
+/** Dedicated, consented package inspection. The workspace agent stays text-only. */
+export function buildPackageQualityInput(model: ResolvedModel, prompt: string, images: string[]) {
+  if(model.kind!=='text'||model.endpoint!=='openrouter/router'||images.length!==2||images.some(url=>!/^https:\/\//u.test(url)))throw new Error('Package quality requires two approved image inputs')
+  if(typeof model.defaults.model!=='string'||!model.defaults.model.trim())throw new Error('Missing pinned visual model')
+  return buildTextRequest(model.endpoint,prompt,images,{model:model.defaults.model,max_tokens:2048,reasoning:model.defaults.reasoning===true,enable_web_search:false})
+}
+export async function generateVisionForPackageQuality(model:ResolvedModel,prompt:string,images:string[],onEnqueued?:OnEnqueued):Promise<FalTextResult>{
+  const request=buildPackageQualityInput(model,prompt,images)
+  return parseAgentTextResult(await subscribe(request.endpoint,request.input,()=>{},timeoutFor(model),onEnqueued))
+}
+export async function resumeVisionForPackageQuality(model:ResolvedModel,requestId:string):Promise<FalTextResult>{
+  if(model.kind!=='text'||model.endpoint!=='openrouter/router')throw new Error('Package quality endpoint is not allowed')
+  return parseAgentTextResult(await resumeSubscription('openrouter/router/vision',requestId,()=>{},timeoutFor(model)))
 }
 
 export function buildImageInput(

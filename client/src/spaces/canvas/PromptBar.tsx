@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { api, type Macro } from '../../api'
 import type { GenRef, Job, JobKind, ProjectSource, ServerStatus } from '../../types'
-import { IconCombine, IconCopy, IconEdit, IconGenerate, IconImage, IconLLM, IconSound, IconStop, IconVideo, IconTrash, IconCollapse, IconMinus, IconMemory } from '../../ui/icons'
+import { IconArchive, IconCombine, IconCopy, IconEdit, IconFolder, IconImage, IconLLM, IconSound, IconStop, IconVideo, IconTrash, IconCollapse, IconMemory, IconPlus } from '../../ui/icons'
+import { openArchive } from './archive/archiveBus'
 import { usePromptCollapse } from './usePromptCollapse'
 import { useT } from '../../i18n/context.js'
 import { PriceBadge } from '../../ui/PriceBadge'
@@ -30,6 +31,9 @@ import { onAddPromptAsset } from './promptAssetBus'
 import { onPromptFill } from './promptFillBus'
 import { PromptMacros } from './PromptMacros'
 import { AssistantShelf, AssistantShelfResizeGrip } from './AssistantShelf'
+import { AssistantPreparationProgress } from './AssistantPreparationProgress'
+import { sameGenerationTarget } from '../../../../packages/assistant-generation/contract.js'
+import { ProjectMemoryNotice } from '../../projects/workspace/ProjectMemoryNotice'
 import { AssistantPresets } from './AssistantPresets'
 import { askAssistant, recordAssistantScenarioInput } from './assistantAsk'
 import { assistantScenarioInput } from './assistantScenarioInput'
@@ -62,13 +66,15 @@ import {
 } from './referenceComposer'
 import type { CanvasStore } from './konva/canvasStore'
 import { isGifReference, toGenRefs, type SelectionRef } from './konva/selection'
-import type { PinnedAsset, Placeholder } from './konva/types'
+import type { Placeholder } from './konva/types'
+import { assetToRef } from './konva/assetRef'
 import { exportImageWithSketch } from './konva/sketchExport'
 import { useSelectionRefs } from './konva/useStore'
 import { getSketchTarget, onSketchTarget, setSketchTarget } from './sketchBus'
 import { useExternalEdit } from './useExternalEdit'
 import { useGeneration, type GenerationPreparation } from './useGeneration'
 import { useAssistantPanel } from './useAssistantPanel'
+import { useAssistantWorkspace } from './useAssistantWorkspace'
 import { useModelSelection } from './useModelSelection'
 import { usePromptInputSize } from './usePromptInputSize'
 import { usePromptTextHistory } from './usePromptTextHistory'
@@ -88,7 +94,7 @@ import {
   planDockLaunch,
   type DockLaunchState,
 } from './actionDockLaunch'
-import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch } from './assistantCanvasLaunch'
+import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch, targetForAssistant } from './assistantCanvasLaunch'
 import { zoomToBounds } from './konva/cameraOps'
 import { animateCamera } from './konva/cameraAnimation'
 import { useDockHelperRuns } from './useDockHelperRuns'
@@ -105,6 +111,7 @@ import {
 import { executeDockHelperRun } from './dockHelperRun'
 import { canvasActionTransport } from './canvasActionTransport'
 import type { AssistantSelectionInfo } from './AssistantPresets'
+import { ASSISTANT_PRESET_TASK, assistantPresetRequest } from './assistantPresetRun'
 
 
 // Типы генерации на канвасе: картинка, видео и звук. Текста здесь нет — он
@@ -135,11 +142,6 @@ interface ReferenceReplacementSession {
   baselineSelectionKey: string
 }
 
-function assetToRef(a: PinnedAsset): SelectionRef {
-  if (a.kind === 'text') return { shapeId: `asset:${a.slot}`, kind: 'text', label: a.text || "text", text: a.text }
-  return { shapeId: `asset:${a.slot}`, kind: a.kind, label: a.name || (a.kind === 'video' ? "video" : "image"), src: a.src, ...(a.mime ? { mime: a.mime } : {}), w: a.width, h: a.height }
-}
-
 export function PromptBar({
   store,
   projectId,
@@ -148,6 +150,7 @@ export function PromptBar({
   ready,
   chatOpen,
   onChatOpenChange,
+  onBeforeWorkspaceTask,
 }: {
   store: CanvasStore
   projectId: string
@@ -157,6 +160,7 @@ export function PromptBar({
   ready: boolean
   chatOpen: boolean
   onChatOpenChange(open: boolean): void
+  onBeforeWorkspaceTask?(): Promise<unknown>
 }) {
   const t = useT()
   const promptChatProjectId = projectKey({ source: projectSource, id: projectId })
@@ -205,10 +209,22 @@ export function PromptBar({
     getPromptChatSnapshot,
     getPromptChatSnapshot,
   )
+  const preparationMessage = promptChatSnapshot.activeId
+    ? promptChatSnapshot.preparations?.[promptChatSnapshot.activeId]
+    : undefined
 
   // опции генерации: модель, размер/пропорции, количество (как в Krea/Mixboard)
-  const { models, defaults, catalogError, retryCatalog } = useCatalogModels(projectSource)
-  const generationReady = canStartGeneration(serverStatus, models.length > 0, projectSource)
+  const {
+    models,
+    defaults,
+    catalogError,
+    catalogErrorReason,
+    catalogLoading,
+    retryCatalog,
+  } = useCatalogModels(projectSource)
+  // Never launch against an empty or source-stale catalogue. The prompt and
+  // references remain untouched while the selector recovers.
+  const generationReady = !catalogLoading && canStartGeneration(serverStatus, models.length > 0, projectSource)
   const [count, setCount] = useState(1)
   const [batchMode, setBatchMode] = useState<ActionBatchMode>('together')
   const [confirmCostAboveUsd, setConfirmCostAboveUsd] = useState(1)
@@ -610,6 +626,12 @@ export function PromptBar({
 
   // помощник: поле ввода одно на всё приложение, поэтому вопрос уходит отсюда же.
   // discussOpen === окно «Обсудить» вместо строки генерации.
+  const assistantWorkspace = useAssistantWorkspace({
+    projectId,
+    source: projectSource,
+    supported: promptChatSnapshot.workspaceAgentSupported === true,
+    open: discussOpen,
+  })
   const {
     shelfHeight,
     setShelfHeight,
@@ -626,9 +648,11 @@ export function PromptBar({
     composerRefs,
     composerRefsKey,
     activeConversationId: promptChatSnapshot.activeId,
+    selectedModelId: promptChatSnapshot.active?.meta.selectedModelId,
     hasConversation: Boolean(promptChatSnapshot.active),
     boardMemoryEnabled: promptChatSnapshot.boardMemoryEnabled,
     boardMemorySaving: promptChatSnapshot.boardMemorySaving,
+    workspaceAgent: assistantWorkspace.enabled,
     textareaRef,
   })
 
@@ -1223,7 +1247,7 @@ export function PromptBar({
   // не блокирует поле и «Сгенерировать»: пока идёт ответ, она просто становится
   // «Стоп» (инвариант — серия платных запусков не должна страдать).
 
-  async function ask(): Promise<void> {
+  async function ask(textOverride?: string, refsOverride?: SelectionRef[]): Promise<void> {
     if (modeRef.current !== 'discuss') return
     if (!generationAvailable) {
       setLocalError(projectSource === 'cloud'
@@ -1235,7 +1259,7 @@ export function PromptBar({
       setLocalError("The assistant is not available: wait for the model catalog or click “Retry”.")
       return
     }
-    const text = prompt.trim()
+    const text = (textOverride ?? prompt).trim()
     if (!text) return
     // GIF, звук и видео для помощника сетевой доски решает askAssistant
     // (assistantCloudRefs) — одно правило на компьютер и планшет.
@@ -1253,10 +1277,17 @@ export function PromptBar({
     setLocalError(null)
     onChatOpenChange(true)
     const sentConversationId = promptChatSnapshot.activeId
-    const sentRefs = composerRefs.map((ref) => ({ ...ref }))
+    const sentRefs = (refsOverride ?? composerRefs).map((ref) => ({ ...ref }))
     const sentRefsKey = JSON.stringify(sentRefs)
     try {
-      await askAssistant(promptChatProjectId, text, sentRefs)
+      if (assistantWorkspace.enabled) await onBeforeWorkspaceTask?.()
+      await askAssistant(promptChatProjectId, text, sentRefs, (prepared) => targetForAssistant({
+        projectRef: { source: projectSource, id: projectId },
+        kind: /видео|ролик|motion|video|клип|анимац/iu.test(text) ? 'video' : kind === 'video' ? 'video' : 'image',
+        models, defaults, modelId, params, refs: prepared, prompt: text, count: 1, batchMode: 'together',
+        sketchTarget: null, itemById: id => store.getItem(id), items: store.getItems(),
+        boardMemoryEnabled: promptChatSnapshot.boardMemoryEnabled,
+      }), () => store.getItems(), assistantWorkspace.enabled)
       if (
         promptChatStore.getSnapshot(promptChatProjectId).activeId === sentConversationId
         && promptRef.current.trim() === text
@@ -1313,6 +1344,7 @@ export function PromptBar({
     requestedKind?: 'image' | 'video',
     sourceRefs: SelectionRef[] = [],
     requestBoardMemoryEnabled?: boolean,
+    requestedTarget?: import('../../../../packages/assistant-generation/contract.js').GenerationTarget,
   ): Promise<string[]> => {
     if (!ready) return []
     setLocalError(null)
@@ -1327,9 +1359,13 @@ export function PromptBar({
       return []
     }
     if (promptsToRun.length === 0) return []
+    if (requestedTarget && requestedKind && requestedTarget.kind !== requestedKind) {
+      setLocalError(t('The model or settings changed. Ask Assistant to review this prompt again, or use Use prompt to restore its setup.'))
+      return []
+    }
 
     // 1. Определение типа медиа: видео или картинка
-    const effKind: 'image' | 'video' = requestedKind ?? (
+    const effKind: 'image' | 'video' = requestedTarget?.kind ?? requestedKind ?? (
       promptsToRun.some((p) => /видео|ролик|motion|video|клип|анимац/i.test(p.prompt)) ? 'video' : 'image'
     )
 
@@ -1347,6 +1383,13 @@ export function PromptBar({
       boardMemoryEnabled: useBoardMemory,
     }))
     const invalid = launches.find(launch => launch.batch.admission.error || !launch.batch.requests[0])
+    if (requestedTarget && launches.some(launch => !sameGenerationTarget(requestedTarget, {
+      kind: effKind, modelId: launch.batch.requests[0]?.plan.model?.id ?? '',
+      params: launch.batch.requests[0]?.plan.params ?? {},
+    }))) {
+      setLocalError(t('The model or settings changed. Ask Assistant to review this prompt again, or use Use prompt to restore its setup.'))
+      return []
+    }
     if (invalid) {
       setLocalError(invalid.batch.admission.error || "Failed to prepare generation from helper response")
       return []
@@ -1509,6 +1552,8 @@ export function PromptBar({
   // объект с канваса, брошенный на промпт-бар, становится ручным референсом.
   // Регистрируем обработчик только пока открыто окно помощника — при закрытом
   // бар не должен перехватывать перетаскивание по холсту.
+  const askRef = useRef(ask)
+  askRef.current = ask
   useEffect(() => {
     if (!discussOpen) return
     return registerPromptChatDropHandler({
@@ -1520,6 +1565,19 @@ export function PromptBar({
           return
         }
         setLocalError(null)
+        if (event.kind === 'send') {
+          void askRef.current(event.text, event.refs)
+          return
+        }
+        if (event.kind === 'text') {
+          if (event.deduplicate && promptRef.current.includes(event.text.trim())) return
+          const next = [promptRef.current.trim(), event.text.trim()].filter(Boolean).join('\n')
+          setPrompt(next)
+          promptRef.current = next
+          persistChatDraft(next, manualRefsRef.current, next.length, next.length)
+          requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(next.length, next.length) })
+          return
+        }
         const current = manualRefsRef.current
         const incoming = event.kind === 'references' ? event.refs : [event.ref]
         const known = new Set(current.map((ref) => ref.shapeId))
@@ -1573,12 +1631,20 @@ export function PromptBar({
   useEffect(() => {
     return registerGenerationComposer({
       fill(request) {
+        if (request.generationTarget) {
+          const target = request.generationTarget
+          const restoredId = selectableModelId(models, target.modelId)
+          if (!restoredId) { setLocalError(t('The prepared model is unavailable. Ask Assistant to review the prompt for another model.')); return }
+          setLocalError(null)
+          setKind(target.kind)
+          chooseModel(restoredId, target.params, target.kind)
+        }
         // Референсы забираем ТОЛЬКО если подсказка их принесла. Иначе «В строку»
         // молча стирало то, что пользователь выделил на холсте: подсказка без
         // вложений сбрасывала выделение и обнуляла ручные чипы. Сохранённый
         // набор канваса лежит в canvasComposerRef с момента открытия чата —
         // его и оставляем, чтобы возврат на вкладку «Промпт» ничего не потерял.
-        const takeOverRefs = request.refs.length > 0
+        const takeOverRefs = request.refs.length > 0 || Boolean(request.generationTarget)
         canvasComposerRef.current = {
           projectId,
           prompt: request.prompt,
@@ -1586,6 +1652,7 @@ export function PromptBar({
             ? request.refs.map((ref) => ({ ...ref }))
             : canvasComposerRef.current.refs.map((ref) => ({ ...ref })),
         }
+        if (request.singleResult) { setCount(1); setBatchMode('together') }
         setPrompt(request.prompt)
         pushPromptHistory(request.prompt, true)
         if (takeOverRefs) {
@@ -1613,7 +1680,7 @@ export function PromptBar({
         return submitRef.current(request)
       },
     })
-  }, [store])
+  }, [store, models, chooseModel])
 
   // ── автокомплит @-ссылок на референсы ──
   const mentionList = mention
@@ -1711,6 +1778,11 @@ export function PromptBar({
         data-canvas-safe-edge="bottom"
         {...(discussOpen ? { 'data-prompt-chat-dropzone': true } : {})}
       >
+        {discussOpen && dropActive && (
+          <div className="assistant-reference-drop-hint" role="status">
+            <span><IconPlus size={20} />{t('Release to attach references')}</span>
+          </div>
+        )}
         {discussOpen ? (
           <AssistantShelfResizeGrip
             height={shelfHeight}
@@ -1747,8 +1819,12 @@ export function PromptBar({
           onFocusSlots={focusOnPendingSlots}
           onCanvasAction={() => closeChatRef.current()}
         />
+        {discussOpen && <AssistantPreparationProgress message={preparationMessage} />}
 
         <div className="prompt-header-actions">
+          <button type="button" className="prompt-archive-btn prompt-collapse-btn" aria-label={t('Archive')} title={t('Archive')} data-archive-dropzone="" onClick={openArchive}>
+            <IconArchive size={16} />
+          </button>
           {!discussOpen && (prompt.trim() || composerRefs.length > 0 || sketchTarget) && (
             <button
               className="prompt-clear-btn"
@@ -1786,6 +1862,29 @@ export function PromptBar({
               </button>
             </div>
           )}
+          {discussOpen && projectSource === 'local' && promptChatSnapshot.workspaceAgentSupported && (
+            <button
+              type="button"
+              role="switch"
+              className="ui-btn quiet assistant-files-toggle"
+              aria-label={t('Project files')}
+              aria-checked={assistantWorkspace.enabled}
+              disabled={!assistantWorkspace.available || Boolean(activeAssistantId)}
+              title={assistantWorkspace.available
+                ? t('Assistant can find, read and save text files in {0}.', { 0: assistantWorkspace.displayName })
+                : t('Choose a project folder in Materials to enable file tasks.')}
+              onClick={assistantWorkspace.toggle}
+            >
+              <IconFolder size={16} weight={assistantWorkspace.enabled ? 'fill' : 'regular'} />
+              {t('Files')}
+            </button>
+          )}
+          {discussOpen && assistantWorkspace.enabled && <button type="button" className="ui-btn quiet" disabled={!selRefs.length || Boolean(activeAssistantId)} onClick={async () => {
+            try {
+              await onBeforeWorkspaceTask?.()
+              setManualRefs(current => [...new Map([...current, ...selRefs.map(ref => ({ ...ref }))].map(ref => [ref.shapeId, ref])).values()].slice(0, 8))
+            } catch (reason) { setLocalError(reason instanceof Error ? reason.message : t('Could not attach selection')) }
+          }}>{t('Use selection')}</button>}
           {discussOpen && boardMemoryToggleShown(projectSource, promptChatSnapshot.boardMemoryControlSupported) && (
             <button
               type="button"
@@ -1796,7 +1895,9 @@ export function PromptBar({
               aria-busy={promptChatSnapshot.boardMemorySaving}
               disabled={!promptChatSnapshot.boardMemoryControlSupported || promptChatSnapshot.loadState !== 'ready' || promptChatSnapshot.boardMemorySaving}
               title={promptChatSnapshot.boardMemoryControlSupported
-                ? t('Board memory {0}. Uses board context for replies and model selection. Chat history and attached references stay available.', { 0: promptChatSnapshot.boardMemoryEnabled ? t('on') : t('off') })
+                ? promptChatSnapshot.projectContextSupported
+                  ? t('Board memory {0}. Includes project materials and memory notes. Chat history and attached references stay available.', { 0: promptChatSnapshot.boardMemoryEnabled ? t('on') : t('off') })
+                  : t('Board memory {0}. Uses board context for replies and model selection. Chat history and attached references stay available.', { 0: promptChatSnapshot.boardMemoryEnabled ? t('on') : t('off') })
                 : t('The board memory cannot be changed: the server has not confirmed support for this setting.')}
               onClick={() => {
                 setLocalError(null)
@@ -1809,10 +1910,13 @@ export function PromptBar({
             </button>
           )}
           <button type="button" className="prompt-collapse-btn" aria-label={t('Collapse prompt panel')} aria-expanded={true} title={t('Collapse prompt panel · S')} onClick={togglePanel}>
-            {discussOpen ? <IconMinus size={16} /> : <IconCollapse size={16} />}
+            <IconCollapse size={16} />
           </button>
         </div>
         <div className="assistant-composer" style={discussOpen ? undefined : { display: 'contents' }}>
+          {discussOpen && promptChatSnapshot.automaticProjectMemorySupported && promptChatSnapshot.boardMemoryEnabled && (
+            <ProjectMemoryNotice shared={projectSource === 'cloud'} />
+          )}
         <div ref={referenceChipsRef} className="onboarding-reference-target">
           <ReferenceChips
             refs={composerRefs}
@@ -1930,6 +2034,9 @@ export function PromptBar({
                 models={models}
                 variant="shelf"
                 projectSource={projectSource}
+                onRun={() => ask(assistantPresetRequest(prompt, t(ASSISTANT_PRESET_TASK)))}
+                runScope={`${promptChatProjectId}:${promptChatSnapshot.activeId ?? ''}`}
+                runDisabled={!ready || !generationReady || promptChatSnapshot.boardMemorySaving || Boolean(activeAssistantId)}
                 onCloudAssistantChanged={() => {
                   const activeId = promptChatStore.getSnapshot(promptChatProjectId).activeId
                   if (activeId) void promptChatStore.refreshConversation(promptChatProjectId, activeId).catch(() => {})
@@ -1950,18 +2057,18 @@ export function PromptBar({
                 <button
                   className="ask paid-action"
                   type="button"
-                  disabled={!ready || !generationReady || promptChatSnapshot.boardMemorySaving || !prompt.trim()}
+                  disabled={!ready || !generationReady || promptChatSnapshot.boardMemorySaving || Boolean(preparationMessage) || !prompt.trim()}
                   title={t('Send to assistant: it returns ready prompts; explicit commands create a board result and ask for confirmation before an expensive batch (Shift+↵)')}
                   onClick={() => void ask()}
                 >
                   <IconLLM size={16} />
                   <span className="paid-action-label">{t('Send')}</span>
-                  <PriceBadge
+                  {Boolean(prompt.trim()) && <PriceBadge
                     amount={chatEstimate?.costUsd ?? null}
                     precision={3}
                     title={t('Approximate cost of response')}
                     variant="action"
-                  />
+                  />}
                 </button>
             )}
             {mode === 'make' && (
@@ -1973,8 +2080,7 @@ export function PromptBar({
                 : t('Generate (Shift+Enter). Click again to run another generation in parallel')}
               onClick={() => void submit()}
             >
-              <IconGenerate size={17} weight="fill" />
-                  <span className="paid-action-label">{createLabel === 'Generate' ? t('Generate') : createLabel}</span>
+              <span className="paid-action-label">{createLabel === 'Generate' ? t('Generate') : createLabel}</span>
               {displayedGenerationPrice != null && (
                 <PriceBadge
                   amount={displayedGenerationPrice}
@@ -2049,6 +2155,8 @@ export function PromptBar({
         serverStatusReady={serverStatusReady}
         catalogEmpty={models.length === 0}
         catalogError={catalogError}
+        catalogErrorReason={catalogErrorReason}
+        catalogLoading={catalogLoading}
         onRetryCatalog={retryCatalog}
         replacementNumber={
           replacementSession && replacementTarget ? replacementMediaNumber : undefined

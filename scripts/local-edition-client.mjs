@@ -326,7 +326,7 @@ function transformApiSource(source) {
     .replace(/^[ \t]*import \{ localCopyForCloudReveal \} from ['"]\.\/spaces\/canvas\/cloudExternalEdit['"];?\r?\n/gmu, '')
     .replace(/\bboardSource\?: 'local' \| 'cloud'/gu, "boardSource?: 'local'")
     .replace(/\bboardSource\?: 'cloud'/gu, "boardSource?: 'local'")
-    .replace(/const cloudPromptBase[\s\S]*?export const cloudPromptChatApi = \{/u, 'export const cloudPromptChatApi = {')
+    .replace(/const cloudPromptBase = \(projectId: string\): string => \([\s\S]*?\r?\n\)\r?\n/u, '')
   output = removeBalancedBlock(output, /export const cloudPromptChatApi = \{/u)
   output = output.replace(/function mediaToolUrl\(src: string, tool: string\): string \{[\s\S]*?\n\}/u, "function mediaToolUrl(_src: string, tool: string): string { return `/api/media/${tool}` }")
   output = output.replace(/const cloudTarget = target\?\.projectRef\.source === 'cloud'[\s\S]*?const submitOptions = cloudTarget\n      \? \{ \[\.\.\.\(options \?\? \{\}\), idempotencyKey \} : options/u, "const cloudTarget = false\n    const idempotencyKey = options?.idempotencyKey\n    const submitOptions = options")
@@ -537,7 +537,7 @@ function transformAssistantAskSource(source) {
     .replace(/^import \{ dismissToast, notify \} from ['"]\.\/toastBus['"]\r?\n/mu, '')
     .replace(/^const FRAME_NOTICE = 'assistant-video-frame'\r?\n/mu, '')
     // Keep the frozen target conversation and original references in the local edition.
-    .replace(/  \/\/ сетевой доске вместо ролика[^\n]*\r?\n  const framing = assistantRefsNeedFrames\(projectId, frozen\)[\s\S]*?    if \(framing\) dismissToast\(FRAME_NOTICE\)\r?\n  \}/u, '  const prepared = frozen')
+    .replace(/  \/\/ сетевой доске вместо ролика[^\n]*\r?\n  const framing = (?:!workspaceAgent && )?assistantRefsNeedFrames\(projectId, asked\)[\s\S]*?    if \(framing\) dismissToast\(FRAME_NOTICE\)\r?\n  \}/u, '  const prepared = asked')
 }
 
 function transformBoardCanvasSource(source) {

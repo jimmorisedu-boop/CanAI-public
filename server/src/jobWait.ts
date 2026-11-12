@@ -10,6 +10,7 @@ export function publicLocalJob(job: Job): Record<string, unknown> {
   delete publicJob.falRequestId
   delete publicJob.paidResult
   const target = job.target
+  if (target?.kind === 'prompt-chat') delete publicJob.target
   if (target?.kind === 'canvas-action') {
     delete publicJob.target
     delete publicJob.params

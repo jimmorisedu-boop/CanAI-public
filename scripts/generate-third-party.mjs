@@ -18,6 +18,14 @@ const licenseOverrides = new Map([
 
 function licenseOverrideFor(packageName, version) {
   if (packageName.startsWith('@esbuild/')) return 'esbuild.txt'
+  // These exact language-data packages omit the upstream Apache license.
+  if (version === '1.0.0' && ['@tesseract.js-data/eng', '@tesseract.js-data/rus'].includes(packageName)) {
+    return 'tesseract-traineddata.txt'
+  }
+  if (packageName.startsWith('@napi-rs/canvas-') && version === '1.0.13') {
+    return 'napi-rs-canvas.txt'
+  }
+  if (packageName === 'tr46' && version === '0.0.3') return 'tr46.txt'
   // Платформенные keyring-бинарники публикуются отдельно и не включают
   // LICENSE, хотя родительский upstream-пакет и весь репозиторий имеют MIT.
   if (packageName.startsWith('@napi-rs/keyring-') && version === '1.2.0') {

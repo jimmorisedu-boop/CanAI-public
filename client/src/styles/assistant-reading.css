@@ -1,10 +1,17 @@
-/* Hallmark · pre-emit critique: P5 H4 E4 S4 R5 V4 · scope: assistant component · theme: existing Graphite + Vermilion */
 /* Assistant reading surface.  The regular prompt remains the same dock; these
    rules only opt in through the assistant state classes added by PromptBar. */
 
+/* A tall conversation can reach the selection controls. Keep its tabs usable. */
+.canvas-main:has(.prompt-dock.has-assistant:not(.is-collapsed)) .selection-toolbar {
+  z-index: 399;
+}
+
 .prompt-dock.has-assistant:not(.is-collapsed) {
+  --assistant-text-size: var(--text-panel-title);
+  --assistant-line-height: 1.6;
+  --assistant-reading-width: min(68ch, 640px);
   box-sizing: border-box;
-  width: min(960px, calc(100% - 32px));
+  width: min(880px, calc(100% - 32px));
   max-width: calc(100% - 32px);
   min-width: 0;
 }
@@ -15,10 +22,47 @@
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 88px);
   overflow: hidden;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
   background: var(--surface-solid);
 }
+
+/* Keep the drag state above the reading surface's more specific theme rules. */
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar.is-assistant.is-drop-target {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-lg), 0 0 0 2px var(--accent-soft-border);
+}
+
+.assistant-reference-drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  padding: var(--space-4);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--surface-solid) 88%, transparent);
+  pointer-events: none;
+}
+
+.assistant-reference-drop-hint > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--accent-soft-border);
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--text-control);
+  font-weight: 600;
+  text-align: center;
+}
+
+.assistant-reference-drop-hint svg { flex: none; }
 
 /* Reserve room for memory and collapse in the top row. */
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar > .pane-tabs,
@@ -81,7 +125,7 @@
   max-width: none;
   min-width: 0;
   flex: 0 1 auto;
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head {
@@ -90,31 +134,149 @@
   min-width: 0;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-2) 0;
+  min-height: 40px;
+  padding: var(--space-1) 0;
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head strong {
   min-width: 0;
   flex: 1 1 160px;
+  font-weight: 600;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head .icon-btn,
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head select {
+  min-height: var(--control-h-compact);
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head select {
   flex: 0 1 auto;
+  max-width: 200px;
+  font-size: var(--text-secondary);
+  font-weight: 500;
 }
 
-/* Keep the history readable without adding a second surface. The horizontal
-   padding creates a centred reading column while the messages remain the only
-   scrolling region. */
+/* Header, history and composer share the same horizontal rails. */
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-messages {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding-inline: max(var(--space-4), calc((100% - 760px) / 2));
+  padding: var(--space-3) var(--space-4);
+  font-family: var(--font-sans);
+  font-size: var(--assistant-text-size);
+  font-weight: 400;
+  line-height: var(--assistant-line-height);
+  scrollbar-gutter: stable;
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-assistant-turn {
   width: 100%;
-  max-width: 760px;
+  max-width: var(--assistant-reading-width);
+  margin-bottom: var(--space-4);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-assistant-turn:not(:last-child) {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-assistant-turn:last-child {
+  margin-bottom: 0;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-message {
+  font-size: inherit;
+  font-weight: 400;
+  line-height: var(--assistant-line-height);
+  overflow-wrap: anywhere;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-message.user:not(.system-action) {
+  max-width: min(86%, var(--assistant-reading-width));
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-message.assistant {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-message.user.system-action {
+  max-width: 100%;
+  font-size: var(--text-secondary);
+  color: var(--text-2);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-model-marker,
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-result-title {
+  font-size: var(--text-secondary);
+  color: var(--text-2);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-reply {
+  max-width: 100%;
+  line-height: inherit;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-paragraph {
+  line-height: inherit;
+  text-wrap: pretty;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-header {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--assistant-text-size);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-list {
+  margin-block: var(--space-3);
+  padding-inline-start: var(--space-5);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-list li {
+  margin-bottom: var(--space-2);
+  line-height: inherit;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-link {
+  color: var(--accent-text);
+  text-underline-offset: 3px;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-code-block,
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-inline-code {
+  font-size: var(--text-control);
+  font-weight: 400;
+  line-height: 1.6;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-code-block {
+  max-width: 100%;
+  padding: var(--space-3);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .chat-code-block code {
+  color: inherit;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-result p {
+  font-size: var(--assistant-text-size);
+  font-weight: 400;
+  line-height: var(--assistant-line-height);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources {
+  margin-top: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-empty {
@@ -130,7 +292,7 @@
   flex: none;
   flex-direction: column;
   gap: var(--space-2);
-  width: min(760px, 100%);
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   margin-inline: auto;
@@ -155,14 +317,18 @@
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .prompt-input-wrap textarea {
   box-sizing: border-box;
   min-height: var(--control-h-emphasis);
-  max-height: clamp(96px, 18vh, 176px);
+  max-height: clamp(96px, 26dvh, 240px);
   overflow-x: hidden;
   overflow-y: auto;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-2);
-  line-height: 1.5;
+  font-family: var(--font-sans);
+  font-size: var(--assistant-text-size);
+  font-weight: 400;
+  line-height: var(--assistant-line-height);
+  caret-color: var(--text);
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .prompt-input-wrap textarea:focus {
@@ -202,6 +368,94 @@
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .assistant-macros {
   flex: 0 1 auto;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .assistant-macros .macros-inline-btn:not(.more):not(.add) {
+  width: auto;
+  min-width: var(--control-h-emphasis);
+  max-width: 180px;
+  padding: 0 var(--space-3);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .assistant-macros .macro-slot-name {
+  text-overflow: ellipsis;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-memory-notice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--text-3);
+  font-size: var(--text-micro);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-memory-notice summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-mini);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-memory-notice summary:hover {
+  border-color: var(--border-strong);
+  color: var(--text-2);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources {
+  gap: var(--space-1) var(--space-2);
+  color: var(--text-3);
+  font-size: var(--text-micro);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources details[open] {
+  width: 100%;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-compact);
+  background: var(--surface-2);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources details[open] > summary {
+  display: flex;
+  width: fit-content;
+  margin-bottom: var(--space-2);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources details > button {
+  margin: 0 var(--space-1) var(--space-1) 0;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources section {
+  width: 100%;
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-mini);
+  margin-bottom: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-compact);
+  color: var(--text-3);
+  font-size: var(--text-micro);
+  line-height: 1;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources summary:hover {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 /* The assistant action is still a semantic emphasis control, but it should not

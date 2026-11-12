@@ -44,6 +44,31 @@ export type AgentTool =
   | 'llm.request'
   | 'generation.request'
   | 'generation.quote'
+  | 'workspace.list'
+  | 'workspace.search'
+  | 'workspace.read_text'
+  | 'workspace.create_directory'
+  | 'workspace.write_text'
+  | 'workspace.patch_text'
+  | 'workspace.edit_canvas_text'
+  | 'workspace.edit_canvas_image'
+  | 'workspace.edit_image_series'
+  | 'workspace.stage_image_edit'
+  | 'workspace.prepare_content_package'
+  | 'workspace.stage_content_package'
+  | 'workspace.inspect_path'
+  | 'workspace.move_path'
+  | 'workspace.delete_path'
+  | 'workspace.list_checks'
+  | 'workspace.run_check'
+  | 'workspace.project_context'
+  | 'workspace.update_plan'
+  | 'workspace.import_canvas'
+  | 'workspace.stage_files'
+  | 'workspace.run_command'
+  | 'workspace.read_output'
+  | 'workspace.publish_output'
+  | 'workspace.extend_budget'
   | 'knowledge.propose_update'
 
 export type AgentMessageType =
@@ -263,6 +288,9 @@ export interface AgentInputItem {
   kind: 'image' | 'video' | 'audio' | 'text' | 'document' | 'plan'
   caption: string
   text?: string
+  /** Host-frozen original; only explicitly attached local text is editable. */
+  canvasTextSource?: Record<string, unknown>
+  canvasImageSource?: Record<string, unknown>
   width?: number
   height?: number
   durationMs?: number
@@ -323,6 +351,8 @@ export interface AgentReviewPayload {
   /** Exact pre-payment binding for a generation.request review. */
   requestedGrant?: AgentRequestedGrant
   generationSpec?: AgentGenerationReviewSpec
+  /** Exact bounded batch approved together; each spec may be consumed once. */
+  generationSpecs?: AgentGenerationReviewSpec[]
 }
 
 export interface AgentRequestedGrant {
@@ -448,6 +478,9 @@ export interface AgentTaskView {
   canvasItems: Array<{ slotId: string; itemId: string; revision: number; artifactId: string }>
   /** Results waiting for an attached local canvas to persist its own snapshot. */
   pendingCanvasItems?: Array<{
+    snapshot?: Record<string, unknown>
+    x?: number
+    y?: number
     operationId: string
     waitId: string
     workspaceId: string
@@ -456,6 +489,8 @@ export interface AgentTaskView {
     revision: number
     artifactId: string
   }>
+  /** Final structured output from a task, when the package returned one. */
+  output?: Record<string, unknown>
   error?: AgentError
   createdAt: number
   updatedAt: number

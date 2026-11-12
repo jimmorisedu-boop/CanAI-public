@@ -6,7 +6,7 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import { CanvasStore } from '../konva/canvasStore'
 import { compareLayout, visibleSlice, wrapCursor } from './compareLayout'
-import { panelLabel, panelSubLabel } from './compareLabels'
+import { comparisonName, panelLabel, panelSubLabel } from './compareLabels'
 import { isMarkDigit } from '../konva/markInput'
 import { faceBoxFraction } from './faceMath'
 import { handleCompareFrameKey } from './compareFrameStep'
@@ -106,7 +106,7 @@ function fixture(kind = 'video', empty = false, candidateIds = ['candidate']) {
     '../konva/markInput':{isMarkDigit},
     './compareBus':{closeCompare:()=>closeCalls++},
     './compareLayout':{compareLayout,visibleSlice,wrapCursor},
-    './compareLabels':{panelLabel,panelSubLabel},
+    './compareLabels':{comparisonName,panelLabel,panelSubLabel},
     './FaceSimilarityChip':{useFaceSimilarity:()=>({kind:'off'})},
     './faceMath':{DEFAULT_FACE_THRESHOLD:0.5,faceBoxFraction},
     '../../../i18n/context.js':{useT:()=>identityTranslate},
@@ -168,6 +168,11 @@ function fixture(kind = 'video', empty = false, candidateIds = ['candidate']) {
     get modal(){return modal},
     // Who the header calls the candidate right now — the second role name.
     shownCandidate(){return textsOf(modal,'compare-role-name')[1] ?? null},
+    pairPositions(){return textsOf(modal,'compare-pair-position')},
+    pairMaterials(){
+      const collect = node => [...(node.props?.['data-compare-side'] ? [{side:node.props['data-compare-side'],src:node.children[0].props.src,active:Boolean(node.props['data-active'])}] : []), ...node.children.flatMap(collect)]
+      return collect(modal)
+    },
     close(){unmount?.();modal?.remove()},
     mountFace(onCancel) {
       const origin=document.activeElement
@@ -185,7 +190,7 @@ for(const [kind,empty] of [['video',false],['image',false],['image',true]]) {
       assert.ok(f.modal.contains(f.document.activeElement),'opening comparison must move focus inside')
       assert.equal(f.modal.getAttribute('aria-modal'),'true')
       assert.equal(f.background.inert,true)
-      const nodes=f.modal.querySelectorAll('button, [tabindex]').filter(node=>node.tabIndex>=0)
+      const nodes=f.modal.querySelectorAll('button, [tabindex]').filter(node=>node.tabIndex>=0 && !node.closest('[hidden]'))
       const first=nodes[0],last=nodes.at(-1)
       last.focus();assert.equal(f.key('Tab').defaultPrevented,true);assert.equal(f.document.activeElement,first)
       assert.equal(f.key('Tab',true).defaultPrevented,true);assert.equal(f.document.activeElement,last)
@@ -261,4 +266,54 @@ test('archiving one of two candidates moves on to the next one', () => {
     assert.deepEqual(f.store.getItems().map(item => item.id), ['source'], 'baseline stays on the board')
     assert.equal(f.closeCalls(), 1, 'the last candidate archived closes the comparison')
   } finally { f.close() }
+})
+
+test('comparison details start closed and disclosure preserves candidate navigation', () => {
+  const f = fixture('image', false, ['candidate', 'rival'])
+  const find = (node, predicate) => predicate(node) ? node : node.children.map(child => find(child, predicate)).find(Boolean)
+  const details = () => find(f.modal, node => node.props?.id === 'compare-details')
+  const toggle = () => find(f.modal, node => node.props?.['aria-controls']?.split(' ').includes('compare-details'))
+  try {
+    assert.equal(details().hidden, true, 'secondary controls do not occupy the image at entry')
+    assert.equal(toggle().props['aria-expanded'], false)
+    toggle().props.onClick(); f.render()
+    assert.equal(details().hidden, false)
+    assert.equal(toggle().props['aria-expanded'], true)
+    const before = f.shownCandidate()
+    f.key('ArrowRight'); f.render()
+    assert.notEqual(f.shownCandidate(), before, 'arrow navigation works while details are open')
+    assert.equal(details().hidden, false)
+    toggle().props.onClick(); f.render()
+    assert.equal(details().hidden, true)
+    assert.equal(f.key('Escape').defaultPrevented, true)
+    assert.equal(f.closeCalls(), 1)
+  } finally { f.close() }
+})
+
+test('visible comparison pair identifies both materials and follows Space and candidate arrows', () => {
+  const f = fixture('image', false, ['candidate', 'rival'])
+  try {
+    assert.deepEqual(f.pairMaterials(), [
+      {side:'a',src:'/media/source.mp4',active:false},
+      {side:'b',src:'/media/candidate.mp4',active:true},
+    ])
+    assert.deepEqual(f.pairPositions(), ['On screen'])
+    f.key(' ',false,{code:'Space'}); f.render()
+    assert.equal(f.pairMaterials()[0].active,true,'holding Space identifies the actual source on screen')
+    for(const listener of f.document.windowListeners.get('keyup') ?? []) listener({code:'Space'})
+    f.render()
+    assert.equal(f.pairMaterials()[1].active,true,'releasing Space identifies the candidate again')
+    f.modal.querySelectorAll('button').find(node => node.props?.children === 'Curtain').props.onClick(); f.render()
+    assert.deepEqual(f.pairPositions(), ['Left','Right'],'curtain labels match the visible layer sides')
+    f.key('ArrowRight'); f.render()
+    assert.equal(f.pairMaterials()[0].src,'/media/source.mp4','source remains fixed')
+    assert.equal(f.pairMaterials()[1].src,'/media/rival.mp4','candidate thumbnail follows the displayed result')
+  } finally { f.close() }
+})
+
+test('comparison material names distinguish files and prompts before falling back to a model', () => {
+  const item = {kind:'image',modelId:'same-model',name:'  take-02.png  ',prompt:'Warm light study'}
+  assert.equal(comparisonName(item,[]),'take-02.png')
+  assert.equal(comparisonName({...item,name:''},[]),'Warm light study')
+  assert.equal(comparisonName({...item,name:'',prompt:''},[]),'same-model')
 })

@@ -122,12 +122,14 @@ test('включённый помощник отвечает своей моде
 
   const context = await assistants.activeAssistantContext()
   assert.equal(context?.modelId, 'claude')
-  assert.equal(context?.systemPrompt, [
-    'Отвечай по документам.',
-    `Document “первый.txt”:\n${'я'.repeat(30_000)}`,
+  assert.match(context!.systemPrompt, /\[PROFILE PREFERENCES\]/)
+  assert.match(context!.systemPrompt, /"instructions":"Отвечай по документам\."/)
+  const documents = context!.systemPrompt.split('\n').filter(line => line.startsWith('{"title":')).map(line => JSON.parse(line))
+  assert.deepEqual(documents, [
+    { title: 'первый.txt', text: 'я'.repeat(30_000) },
     // Остаток бюджета — 10 000 знаков: эмодзи на границе входит целиком.
-    `Document “второй.txt”:\n${'ю'.repeat(9_999)}😀`,
-  ].join('\n\n'))
+    { title: 'второй.txt', text: `${'ю'.repeat(9_999)}😀` },
+  ])
 
   const bare = await assistants.saveAssistant({ name: 'Без всего', instructions: '   ', modelId: 'gemini' })
   await assistants.setActiveAssistant(bare.id)

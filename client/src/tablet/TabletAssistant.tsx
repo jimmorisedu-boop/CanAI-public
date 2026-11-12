@@ -2,15 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { InlineNotice } from '../ui/InlineNotice'
 import { IconCopy, IconMagic, IconToCanvas } from '../ui/icons'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
-import { useActiveAssistantMessageId, useAssistantMessages } from '../spaces/canvas/assistantAsk'
+import { useActiveAssistantMessageId, useAssistantMessages, refsForAssistantMessage } from '../spaces/canvas/assistantAsk'
 import { promptChatStore } from '../spaces/canvas/promptChatStore'
 import type { PromptChatMessage, PromptChatSuggestion } from '../spaces/canvas/promptChatTypes'
 import { notify } from '../spaces/canvas/notifications'
 import { copyText } from '../ui/ids'
 import { isReadingLatest } from './assistantReading'
 import { assistantPromptVariants } from './assistantPromptVariants'
+import { isWorkspaceReport } from '../../../packages/prompt-chat/fileTask'
 import { tabletSystemMessage } from './tabletSystemMessage'
+import { AssistantProjectSources } from '../projects/workspace/AssistantProjectSources'
+import { ProjectMemoryNotice } from '../projects/workspace/ProjectMemoryNotice'
 import { useT } from '../i18n/context.js'
+import { AssistantPreparationProgress } from '../spaces/canvas/AssistantPreparationProgress'
 
 
 // Лента разговора с помощником.
@@ -28,7 +32,7 @@ export function TabletAssistant({
   store: CanvasStore
   projectId: string
   /** Подставить готовый промпт в поле ввода (вкладка «Промпт»). */
-  onUsePrompt(text: string): void
+  onUsePrompt(text: string, target?: import('../../../packages/assistant-generation/contract.js').GenerationTarget, refs?: import('../spaces/canvas/konva/selection').SelectionRef[]): void
 }) {
   const t = useT()
   const messages = useAssistantMessages(projectId)
@@ -92,36 +96,41 @@ export function TabletAssistant({
     }}>
       <div className="tablet-assistant-messages" ref={contentRef}>
       {errorNotice}
+      {chat.automaticProjectMemorySupported && chat.boardMemoryEnabled && <ProjectMemoryNotice shared={projectId.startsWith('cloud:')} />}
       {messages.length === 0 && <><IconMagic size={22} /><p>{t('Ask about lighting, angle, or composition. The assistant answers in words and suggests ready prompts only when asked.')}</p></>}
       {messages.map((message) => (
         <Message
           key={message.id}
           message={message}
+          projectId={projectId}
           store={store}
-          onUsePrompt={onUsePrompt}
+          onUsePrompt={(text, target) => onUsePrompt(text, target ?? message.generationTarget, refsForAssistantMessage(messages, message))}
         />
       ))}
       </div>
     </div>
     {unread && <button className="ui-btn tablet-assistant-unread" type="button" onClick={showLatest}>{t('New response ↓')}</button>}
+    <AssistantPreparationProgress message={chat.activeId ? chat.preparations?.[chat.activeId] : undefined} />
     </div>
   )
 }
 
 function Message({
   message,
+  projectId,
   store,
   onUsePrompt,
 }: {
   message: PromptChatMessage
+  projectId: string
   store: CanvasStore
-  onUsePrompt(text: string): void
+  onUsePrompt(text: string, target?: import('../../../packages/assistant-generation/contract.js').GenerationTarget, refs?: import('../spaces/canvas/konva/selection').SelectionRef[]): void
 }) {
   const t = useT()
   const mine = message.role === 'user'
   const working = message.status === 'submitting' || message.status === 'queued' || message.status === 'running'
   const answer = [message.text, message.reply].filter(Boolean).join('\n\n')
-  const suggestions = message.prompts?.length ? message.prompts : assistantPromptVariants(answer)
+  const suggestions = isWorkspaceReport(message) ? [] : message.prompts?.length ? message.prompts : assistantPromptVariants(answer)
 
   return (
     <div className={`tablet-msg ${mine ? 'me' : 'ai'}`}>
@@ -129,6 +138,7 @@ function Message({
       <div className="tablet-msg-body">
         {message.text && <p>{message.text}</p>}
         {message.reply && <p>{message.reply}</p>}
+        {!mine && <AssistantProjectSources projectId={projectId} message={message} />}
         {working && <p className="tablet-msg-status">{t('Formulating…')}</p>}
         {message.status === 'error' && (
           <p className="tablet-msg-error">{tabletSystemMessage(message.error, t('Could not get a response'))}</p>
@@ -138,7 +148,7 @@ function Message({
             key={index}
             suggestion={suggestion}
             store={store}
-            onUsePrompt={onUsePrompt}
+            onUsePrompt={(text) => onUsePrompt(text, message.generationTarget)}
           />
         ))}
         {!mine && !working && answer && <div className="tablet-prompt-card-actions">
@@ -160,7 +170,7 @@ function PromptCard({
 }: {
   suggestion: PromptChatSuggestion
   store: CanvasStore
-  onUsePrompt(text: string): void
+  onUsePrompt(text: string, target?: import('../../../packages/assistant-generation/contract.js').GenerationTarget, refs?: import('../spaces/canvas/konva/selection').SelectionRef[]): void
 }) {
   const t = useT()
   return (

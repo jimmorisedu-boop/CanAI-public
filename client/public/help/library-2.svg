@@ -1,10 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
-<title id="title">Archive objects</title><desc id="desc">Archived objects stay with the board after reopening. Preview them or return them to the canvas.</desc>
-<rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="24" y="24" width="592" height="312" rx="18" fill="#fff" stroke="#d8dce0"/>
-<text x="46" y="59" font-family="Arial,sans-serif" font-size="20" font-weight="700" fill="#17181a">Archive</text><rect x="135" y="40" width="74" height="25" rx="12" fill="#eef1f3"/><text x="172" y="57" text-anchor="middle" font-family="Arial,sans-serif" font-size="12" fill="#525b65">3 objects</text>
-<rect x="388" y="38" width="204" height="32" rx="8" fill="#d33f21"/><text x="490" y="59" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="700" fill="#fff">Return to canvas</text><path d="M24 88H616" stroke="#e9ecef"/>
-<g fill="#f6f8fa" stroke="#d8dce0"><rect x="46" y="112" width="170" height="155" rx="10"/><rect x="235" y="112" width="170" height="155" rx="10"/><rect x="424" y="112" width="170" height="155" rx="10"/></g>
-<rect x="58" y="124" width="146" height="90" rx="6" fill="#d8e8ed"/><path d="M58 195L106 153L140 179L173 149L204 185V214H58Z" fill="#83a8b5"/>
-<rect x="247" y="124" width="146" height="90" rx="6" fill="#e7deed"/><path d="M308 149L339 169L308 189Z" fill="#9b7ca9"/>
-<rect x="436" y="124" width="146" height="90" rx="6" fill="#e7ebdf"/><path d="M474 169H481L487 148L495 191L502 158L510 182L517 148L524 169H544" fill="none" stroke="#8a9d68" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-<g font-family="Arial,sans-serif" font-size="14" fill="#17181a"><text x="58" y="240">Image</text><text x="247" y="240">Video</text><text x="436" y="240">Audio</text></g><text x="320" y="307" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" fill="#525b65">Saved with this board · Available after reopening</text></svg>
+  <title id="title">Archive on desktop and small screens</title>
+  <desc id="desc">Drag selected objects to Archive on desktop, or open Archive from the expanded Prompt header on a small screen.</desc>
+  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+  <text x="28" y="42" font-family="Arial, sans-serif" font-size="22" font-weight="500" fill="#17181a">Archive stays with the board</text>
+  <rect x="28" y="68" width="278" height="260" rx="14" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="50" y="100" font-family="Arial, sans-serif" font-size="16" font-weight="500" fill="#17181a">Desktop</text>
+  <rect x="50" y="120" width="178" height="94" rx="10" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="139" y="166" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#525b65">selected objects</text>
+  <path d="M138 216 V238" fill="none" stroke="#d33f21" stroke-width="3" stroke-linecap="round"/>
+  <path d="M130 230 L138 240 L146 230" fill="none" stroke="#d33f21" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="112" y="248" width="110" height="52" rx="10" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="167" y="279" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#17181a">Archive</text>
+  <rect x="330" y="68" width="282" height="260" rx="14" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="352" y="100" font-family="Arial, sans-serif" font-size="16" font-weight="500" fill="#17181a">Small screen</text>
+  <text x="352" y="124" font-family="Arial, sans-serif" font-size="12" fill="#6b625b">Prompt header</text>
+  <rect x="352" y="142" width="238" height="132" rx="12" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="368" y="170" font-family="Arial, sans-serif" font-size="14" fill="#17181a">Prompt   Assistant</text>
+  <rect x="368" y="190" width="92" height="36" rx="9" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="414" y="213" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" fill="#17181a">Archive</text>
+  <text x="368" y="252" font-family="Arial, sans-serif" font-size="12" fill="#6b625b">Open the list here.</text>
+</svg>

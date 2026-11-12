@@ -206,7 +206,7 @@ export function GenerationTaskCenter({ currentProjectId }: { currentProjectId?: 
               ? t('Operations in progress: {0}. You can review or stop them here.', { 0: activeCount })
               : hasFailed
                 ? t('Some generations failed; review and retry them.')
-                : t('See active tasks and external edits in the editor here.')
+                : t('See active and completed tasks here.')
           }
         >
         <button

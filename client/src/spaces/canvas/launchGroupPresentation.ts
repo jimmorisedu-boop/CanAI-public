@@ -1,6 +1,7 @@
 import type { GenerationLaunchGroup } from './generationLaunches'
 import { generationConnectionLabel, type GenerationTaskState } from './generationRegistry'
 import { systemErrorMessage } from '../../ui/systemMessage'
+import { t } from '../../i18n/translate.js'
 
 /**
  * Что и как показывает строка центра задач.
@@ -62,17 +63,17 @@ export function launchGroupSummary(group: GenerationLaunchGroup): string {
     if (connection) return single.connection === 'delivery-error' && single.error
       ? `${connection}: ${systemErrorMessage(single.error)}`
       : connection
-    const label = SINGLE_LABELS[single.state]
+    const label = t(SINGLE_LABELS[single.state])
     return single.state === 'error' && single.error ? `${label}: ${systemErrorMessage(single.error)}` : label
   }
   const { done, active, cancelling, errors, cancelled, reconnecting, deliveryErrors } = counts(group)
-  const parts = [`${done} of ${group.variantCount} ready`]
-  if (active > 0) parts.push(`${active} creating`)
-  if (reconnecting > 0) parts.push(`${reconnecting} reconnecting`)
-  if (cancelling > 0) parts.push(`${cancelling} stopping`)
-  if (errors > 0) parts.push(`${errors} with errors`)
-  if (deliveryErrors > 0) parts.push(`${deliveryErrors} with delivery errors`)
-  if (cancelled > 0) parts.push(`${cancelled} cancelled`)
+  const parts = [t('{0} of {1} ready', { 0: done, 1: group.variantCount })]
+  if (active > 0) parts.push(t('{0} creating', { 0: active }))
+  if (reconnecting > 0) parts.push(t('{0} reconnecting', { 0: reconnecting }))
+  if (cancelling > 0) parts.push(t('{0} stopping', { 0: cancelling }))
+  if (errors > 0) parts.push(t('{0} with errors', { 0: errors }))
+  if (deliveryErrors > 0) parts.push(t('{0} with delivery errors', { 0: deliveryErrors }))
+  if (cancelled > 0) parts.push(t('{0} cancelled', { 0: cancelled }))
   return parts.join(' · ')
 }
 
@@ -90,7 +91,7 @@ export function launchGroupView(
   const meta: string[] = []
   // Модель уходит в подпись, только если заголовок занят промптом: иначе она
   // же и есть заголовок, и повторять её вторым рядом незачем.
-  if (prompt && model) meta.push(model)
+  if (prompt && model) meta.push(model === 'Macro' ? t('Macro') : model)
   // Про свою доску молчим — человек и так на ней. Называем только чужую.
   if (!ownBoard) meta.push(boardName || "another board")
   // ⚠️ Списанное перебивает оценку. У моделей с тарифом «по факту» (GPT Image
@@ -114,7 +115,7 @@ export function launchGroupView(
 
   const settled = group.variants.every((variant) => TERMINAL_STATES.includes(variant.state))
   return {
-    title: prompt || model || "Generation",
+    title: prompt || model || t('Generation'),
     meta: meta.join(' · '),
     summary: launchGroupSummary(group),
     showProgress: group.variantCount > 1 && !settled,

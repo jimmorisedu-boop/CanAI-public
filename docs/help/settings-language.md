@@ -10,13 +10,13 @@ Switch CanAI between English and Russian for this device without reopening your 
 
 Open Settings and stay on the General section. Your board remains open while the setting changes.
 
-![Choose the interface language: Open Settings](../../client/public/help/settings-language-1.svg)
+![General Settings with neutral selected navigation and the Language section visible](../../client/public/help/settings-language-1.svg)
 
 ### 2. Choose English or Russian
 
 In Language, select English or Russian. Labels and system notices update immediately, while board names, prompts, and generated content keep their original language.
 
-![Choose the interface language: Choose English or Russian](../../client/public/help/settings-language-2.svg)
+![General Language choices with English selected and Russian available](../../client/public/help/settings-language-2.svg)
 
 ### 3. Use another window
 

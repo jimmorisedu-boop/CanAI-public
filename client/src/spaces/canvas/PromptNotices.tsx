@@ -4,6 +4,7 @@ import { InlineNotice } from '../../ui/InlineNotice'
 import { AUTO_DISMISS_MS } from '../../ui/noticeTiming'
 import { openSettings } from '../../settings/settingsBus'
 import { useT } from '../../i18n/context.js'
+import type { CatalogErrorReason } from './genOptions'
 
 
 // Стопка сообщений под промпт-баром. Вынесена из PromptBar: это чистая
@@ -15,6 +16,8 @@ export function PromptNotices({
   serverStatusReady = false,
   catalogEmpty,
   catalogError,
+  catalogErrorReason,
+  catalogLoading = false,
   onRetryCatalog,
   replacementNumber,
   onCancelReplacement,
@@ -29,6 +32,8 @@ export function PromptNotices({
   serverStatusReady?: boolean
   catalogEmpty: boolean
   catalogError: boolean
+  catalogErrorReason?: CatalogErrorReason | null
+  catalogLoading?: boolean
   onRetryCatalog(): void
   // номер заменяемого медиа-референса; null — текстовый; undefined — замены нет
   replacementNumber: number | null | undefined
@@ -61,13 +66,35 @@ export function PromptNotices({
           detail={t('We check the connection automatically. If the server is closed, launch CanAI with “Run CanAI.bat”.')}
         />
       )}
-      {serverStatusReady && catalogError && catalogEmpty && (
+      {catalogEmpty && (catalogLoading || catalogError) && (
         <InlineNotice
           className="prompt-inline-notice"
-          tone="error"
-          title={t('The model catalog did not load')}
-          detail={t('The model selection is currently empty.')}
-          action={{ label: t('Retry'), onClick: onRetryCatalog }}
+          tone={catalogLoading ? 'info' : 'error'}
+          title={catalogLoading
+            ? t('Loading models…')
+            : projectSource === 'cloud'
+              ? t('Team server model catalog unavailable')
+              : t('CanAI model catalog unavailable')}
+          detail={catalogLoading
+            ? (projectSource === 'cloud'
+              ? t('Loading team server models…')
+              : t('Loading CanAI models…')) + ' ' + t('Generation waits for the model list. Your prompt and references stay here.')
+            : catalogErrorReason === 'auth'
+              ? projectSource === 'cloud'
+                ? t('Sign in to the team server to load its models.')
+                : t('The CanAI server requires authorization to load models.')
+              : catalogErrorReason === 'permission'
+                ? projectSource === 'cloud'
+                  ? t('Your team account cannot access the model catalog.')
+                  : t('The CanAI server denied access to the model list.')
+                : projectSource === 'cloud'
+                  ? t('The team server did not return its model list. Retry models to enable generation. Your prompt and references stay here.')
+                  : t('CanAI did not return its model list. Retry models to enable generation. Your prompt and references stay here.')}
+          action={{
+            label: catalogLoading ? t('Loading models…') : t('Retry models'),
+            onClick: onRetryCatalog,
+            disabled: catalogLoading,
+          }}
         />
       )}
 

@@ -14,9 +14,9 @@ Select a video and open its Timeline controls.
 
 ### 2. Split, trim, and zoom
 
-Press T to open the editor. Drag the top ruler to scrub, press C to split, X to remove or restore a segment, Q or W to trim its start or end, and F to crop. Hold Alt and scroll to zoom the timeline in time.
+Press T for Edit clip. Scrub the ruler, C to split, X to remove or restore a segment, Q/W to trim, and F to crop (9:16 or 16:9). Alt+scroll zooms time. Small frames unsupported by the GPU use software H.264 without resizing.
 
-![Two-level video timeline with top scrubbing ruler, filmstrip, speech waveform, and grouped montage buttons](../../client/public/help/timeline-2.svg)
+![Crop presets 9:16 and 16:9, segment timeline, and Apply edits](../../client/public/help/timeline-2.svg)
 
 ### 3. Apply or continue editing
 

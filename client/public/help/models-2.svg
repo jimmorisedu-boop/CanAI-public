@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc"><title id="title">Pick Auto or a model</title><desc id="desc">Pick Auto or a model</desc><rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/><circle cx="46" cy="44" r="7" fill="#d33f21"/><text x="64" y="50" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text><rect x="42" y="104" width="554" height="140" rx="12" fill="#ffffff" stroke="#d8d0c8"/><text x="64" y="136" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Image references</text><rect x="64" y="158" width="120" height="48" rx="8" fill="#d9eef4" stroke="#79aebd"/><text x="124" y="189" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#17181a">Together</text><rect x="206" y="158" width="120" height="48" rx="8" fill="#f8dfd4" stroke="#d33f21"/><text x="266" y="189" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#d33f21">Each</text><text x="64" y="225" text-anchor="start" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#6b625b">images only</text><rect x="418" y="166" width="132" height="32" rx="8" fill="#d33f21" stroke="#d33f21"/><text x="484" y="188" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Review price</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Model generation settings</title>
+  <desc id="desc">GPT Image 2.6 has separate Quality and Reasoning controls and accepts up to 16 reference images. The displayed cost is an estimate of actual token usage.</desc>
+  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+  <g font-family="Arial, sans-serif" fill="#17181a">
+    <text x="32" y="48" font-size="20" font-weight="700">Choose format, size, and quality</text>
+    <rect x="24" y="76" width="592" height="250" rx="12" fill="#fff" stroke="#d8d0c8"/>
+    <text x="42" y="108" font-size="16" font-weight="700">GPT Image 2.6 Flare · by reference</text>
+    <g fill="#f6f7f8" stroke="#d8d0c8">
+      <rect x="42" y="124" width="258" height="36" rx="8"/>
+      <rect x="308" y="124" width="282" height="36" rx="8"/>
+      <rect x="42" y="172" width="258" height="36" rx="8"/>
+      <rect x="308" y="172" width="72" height="36" rx="8"/>
+    </g>
+    <g font-size="14">
+      <text x="54" y="147">Size  16:9 · 1024×576</text>
+      <text x="320" y="147">Quality  High</text>
+      <text x="54" y="195">Reasoning  High</text>
+      <text x="322" y="195" fill="#d33f21">More</text>
+      <text x="42" y="242" font-weight="700">Up to 16 reference images</text>
+      <rect x="42" y="254" width="448" height="36" rx="8" fill="#f6f7f8" stroke="#d8d0c8"/>
+      <text x="54" y="277" fill="#6b625b">Estimated cost · actual token usage is charged</text>
+    </g>
+  </g>
+</svg>

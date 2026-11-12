@@ -18,3 +18,13 @@ const IN_PROGRESS: readonly string[] = ['queued', 'running', 'submitting']
 export function isOrphanedAnswer(status: unknown, turnId: unknown): boolean {
   return typeof status === 'string' && IN_PROGRESS.includes(status) && !turnId
 }
+
+/** Read application-owned failure fields consistently on desktop and tablet. */
+export function firstAssistantError(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value !== 'string') continue
+    const text = value.replace(/data:[^\s"'<>]+/giu, '[inline data removed]').trim().slice(0, 2_000)
+    if (text) return text
+  }
+  return undefined
+}

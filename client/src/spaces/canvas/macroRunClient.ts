@@ -30,6 +30,14 @@ export interface MacroRunState {
 
 export const MACRO_POLL_MS = 1200
 
+export function macroGenerationLaunch(run: MacroRunState): GenerationLaunchBase {
+  return {
+    launchId: `macro_${run.id}`, projectId: run.projectId,
+    promptPreview: run.macroName, modelName: 'Macro', createdAt: run.startedAt,
+    variantCount: Math.max(1, Object.values(run.nodes).filter(node => node.jobId).length),
+  }
+}
+
 export function formatMacroQuoteUsd(amountMicro: number): string {
   return formatExactUsd(amountMicro / 1_000_000)
 }
@@ -63,7 +71,8 @@ export function bindMacroRunToBoard(
     if (!slot) continue
     if (node.jobId && !alreadyBound.has(node.jobId)) {
       alreadyBound.add(node.jobId)
-      store.setPendingJob(slot, node.jobId)
+      const index = Object.values(run.nodes).filter(entry => entry.jobId).findIndex(entry => entry.jobId === node.jobId)
+      store.setPendingJob(slot, node.jobId, { ...macroGenerationLaunch(run), variantIndex: index + 1 })
       fresh.push(node.jobId)
     }
     if (node.status === 'error' && node.error) store.failPendingById(slot, node.error)
@@ -165,10 +174,12 @@ export async function watchMacroRun(
   }
 }
 
-export function trackMacroJobs(jobIds: string[], projectId: string, launch?: GenerationLaunchBase): void {
+export function trackMacroJobs(jobIds: string[], projectId: string, run?: MacroRunState): void {
+  const launch = run ? macroGenerationLaunch(run) : undefined
+  const allJobs = run ? Object.values(run.nodes).flatMap(node => node.jobId ? [node.jobId] : []) : []
   for (const jobId of jobIds) {
     trackGeneration({ kind: 'canvas', projectId }, jobId, 'image', undefined, launch
-      ? { ...launch, variantIndex: 1 }
+      ? { ...launch, variantIndex: Math.max(0, allJobs.indexOf(jobId)) + 1 }
       : undefined)
   }
 }

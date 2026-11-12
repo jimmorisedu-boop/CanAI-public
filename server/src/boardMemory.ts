@@ -17,6 +17,7 @@ export interface BoardPromptHistoryItem {
 }
 
 export interface BoardMemory {
+  inventory?: { items: unknown[]; pending: number }
   totalItems: number
   imageCount: number
   videoCount: number
@@ -260,8 +261,10 @@ export async function loadBoardMemoryForProject(projectId: string): Promise<Boar
   try {
     const loaded = await loadProjectSnapshot(projectId)
     if (!loaded || !loaded.snapshot || typeof loaded.snapshot !== 'object') return null
-    const snapshotObj = loaded.snapshot as { items?: unknown[] }
-    return extractBoardMemory(snapshotObj.items ?? [])
+    const snapshotObj = loaded.snapshot as { items?: unknown[]; pending?: unknown[] }
+    const items = Array.isArray(snapshotObj.items) ? snapshotObj.items : []
+    const pending = Array.isArray(snapshotObj.pending) ? snapshotObj.pending.filter(value => value && typeof value === 'object' && (value as { status?: string }).status !== 'error').length : 0
+    return { ...extractBoardMemory(items), inventory: { items, pending } }
   } catch {
     return null
   }

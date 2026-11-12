@@ -387,10 +387,18 @@
   box-shadow: var(--shadow-md);
 }
 
-/* The Arrange panel is a board-level popover. Keep this toolbar above the
-   prompt dock (z-index 400) while staying below topbar/modal layers. The
-   selector is scoped to multi-selection controls so single-item actions keep
-   their existing canvas stacking order. */
+/* Selection chrome stays legible over media without tinting the canvas. The
+   higher-specificity paint rule beats the late focus material while leaving
+   the anchor, pill shape and control geometry untouched. */
+.canvas-main .konva-item-toolbar {
+  background: var(--surface-solid);
+  border-color: var(--border);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Keep the compact selection controls above the prompt dock and below modals. */
 .selection-toolbar {
   z-index: calc(var(--z-overlay, 400) + 1);
 }
@@ -411,139 +419,23 @@
   color: var(--text);
 }
 
-.selection-arrange {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
 
-.selection-arrange-trigger {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  min-height: 32px;
-  padding-inline: 10px;
-  font-size: var(--text-control);
-  font-weight: 650;
-}
-
-.selection-arrange-panel {
-  position: absolute;
-  z-index: 3;
-  top: calc(100% + 8px);
-  left: 50%;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(350px, calc(100vw - 24px));
-  max-height: min(62vh, calc(100dvh - 24px));
-  overflow-y: auto;
-  box-sizing: border-box;
-  padding: 14px;
-  transform: translateX(-50%);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-panel);
-  background: var(--surface-solid, var(--surface));
-  box-shadow: var(--shadow-lg);
-  text-align: left;
-}
-
-/* Portalled to body so the board's overflow clipping and prompt-dock stacking
-   context cannot hide a tall panel. Its measured fixed coordinates come from
-   arrangePlacement.ts and stay pinned while draft inputs preview. */
-.selection-arrange-panel-portal {
-  position: fixed;
-  z-index: calc(var(--z-overlay, 400) + 1);
-  transform: none;
-}
-
-@media (max-width: 900px) {
-  .selection-arrange-panel {
-    width: min(280px, calc(100vw - 24px));
-    padding: 12px;
-  }
-}
-
-.selection-arrange-panel.is-above {
-  top: auto;
-  bottom: calc(100% + 8px);
-}
-
-.selection-arrange-section {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.selection-arrange-section h3 {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--text-secondary);
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.selection-arrange-options {
-  display: grid;
-  gap: 6px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.selection-arrange-layout {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.selection-arrange-option {
-  min-height: 34px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-control);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.selection-arrange-option:hover,
-.selection-arrange-option.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
-  color: var(--text);
-}
-
-.selection-arrange-option:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
-.selection-arrange-fields {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: 1fr 1fr;
-}
-
-.selection-arrange-fields label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  color: var(--text-2);
-  font-size: var(--text-secondary);
-  font-weight: 600;
-}
-
-.selection-arrange-fields input {
-  width: 100%;
-  min-height: 34px;
-  box-sizing: border-box;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
-  color: var(--text);
-  font: 600 12px/1 var(--font-mono);
-}
+/* One compact selection surface in a single row: controls never open a second panel. */
+.selection-toolbar { flex-wrap: nowrap; align-items: center; gap: 2px; }
+.selection-tool-group { display: flex; align-items: center; gap: 2px; }
+.selection-toolbar .konva-tool-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border-radius: var(--radius-control); }
+.selection-toolbar [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.selection-toolbar-divider { align-self: stretch; width: 1px; margin: 6px 4px; background: var(--border); }
+.selection-toolbar button:disabled { opacity: .45; cursor: default; }
+/* Number reads as text in the row: no box until it is hovered or edited. */
+.selection-number { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border-radius: var(--radius-control); color: var(--text-3); font-size: var(--text-secondary); cursor: text; white-space: nowrap; }
+.selection-number:hover, .selection-number:focus-within { background: var(--surface-3); }
+.selection-number:has(input:disabled) { opacity: .45; cursor: default; }
+.selection-number:has(input:disabled):hover { background: transparent; }
+/* Keep the native step arrows visible and leave room beside a three-digit value. */
+.selection-number input { width: calc(3ch + 16px); min-height: 24px; padding: 0; border: 0; background: transparent; color: var(--text); font-family: var(--font-mono); font-size: var(--text-secondary); font-weight: 600; font-variant-numeric: tabular-nums; appearance: auto; -moz-appearance: auto; }
+.selection-number input::-webkit-inner-spin-button, .selection-number input::-webkit-outer-spin-button { -webkit-appearance: auto; opacity: 1; margin: 0; }
+@media (max-width: 480px) { .selection-toolbar { flex-wrap: wrap; justify-content: center; } }
 
 /* палитра кистей в режиме скетча */
 .sketch-palette {
@@ -791,13 +683,13 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  background: var(--material-regular);
+  background: var(--surface-solid);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   padding: 3px 6px;
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(18px) saturate(1.3);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   transition: var(--transition-smooth);
 }
 
@@ -822,8 +714,10 @@
 .zoom-bar-pct {
   min-width: 42px;
   text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-secondary);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-2);
 }
 
@@ -903,12 +797,12 @@
   box-sizing: border-box;
   width: 224px;
   padding: 7px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: var(--material-thick);
-  box-shadow: var(--shadow-md);
-  backdrop-filter: blur(18px) saturate(1.3);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  background: var(--surface-solid);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: var(--text-2);
 }
 
@@ -925,7 +819,7 @@
   min-height: 30px;
   padding-left: 5px;
   font-size: var(--text-secondary);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .board-navigator-header span {
@@ -952,7 +846,7 @@
   cursor: pointer;
 }
 
-.board-navigator-restore { width: 32px; height: 32px; padding: 4px; font-weight: 700; }
+.board-navigator-restore { width: 32px; height: 32px; padding: 4px; font-weight: 600; }
 .board-navigator-header button:hover,
 .board-navigator-restore:hover { background: var(--surface-3); color: var(--text); }
 
@@ -996,11 +890,34 @@
   min-width: 220px;
 }
 
+/* Context actions use an opaque, quiet surface; the menu's existing pop-in
+   remains the only entrance motion. */
+.add-menu.canvas-context-menu {
+  background: var(--surface-solid);
+  border-color: var(--border);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 .canvas-context-menu .add-menu-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+}
+
+.add-menu.canvas-context-menu .add-menu-item {
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 8px;
+  line-height: 1;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.add-menu.canvas-context-menu .add-menu-item:not(.danger):hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .canvas-context-menu .add-menu-item:disabled {
@@ -1017,18 +934,27 @@
 }
 
 .canvas-context-menu kbd {
-  font-family: inherit;
+  font-family: var(--font-mono);
   font-size: var(--text-micro);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--text-3);
   background: var(--surface-3);
+  border: 1px solid var(--border);
   border-radius: var(--radius-compact);
   padding: 2px 6px;
+  margin-left: auto;
+  line-height: 1;
 }
 
 .add-menu-divider {
   height: 1px;
   background: var(--border);
   margin: 4px 6px;
+}
+
+.add-menu.canvas-context-menu .add-menu-divider {
+  margin: 4px 8px;
 }
 
 /* ── инлайн-редактирование текста на холсте ─────────────── */

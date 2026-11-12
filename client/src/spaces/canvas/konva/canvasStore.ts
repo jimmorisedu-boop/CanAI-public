@@ -1,4 +1,5 @@
 import type { JobResult } from '../../../types'
+import type { GenerationLaunchMeta } from '../generationLaunches'
 import {
   computeAdaptiveTextDimensions,
   DEFAULT_FONT_SIZE,
@@ -102,6 +103,7 @@ interface ArrangePreviewState {
   ids: string[]
   /** Geometry captured before the first preview change. */
   source: CanvasItem[]
+  pendingHeights: Map<string, number>
   positions: Map<string, { x: number; y: number }>
   /** A peer changed this object's position while the session was open. */
   conflictedIds: Set<string>
@@ -163,6 +165,13 @@ export class CanvasStore implements CanvasMutationPort {
   private pending: Placeholder[] = []
   private handledGenerationLaunchIds: string[] = []
   private history = new History()
+  private taskChangeLocks = 0
+  /** Brief gate while a flushed board participates in a combined commit. */
+  lockTaskChanges(): () => void {
+    this.taskChangeLocks++
+    let released = false
+    return () => { if (!released) { released = true; this.taskChangeLocks-- } }
+  }
   /** Ephemeral arrange coordinates. They are rendered, but never serialized or published. */
   private arrangePreview: ArrangePreviewState | null = null
 
@@ -271,6 +280,7 @@ export class CanvasStore implements CanvasMutationPort {
   getCollaboration = (): BoardCollaborationPort | null => this.collaboration
 
   canMutateItems(ids: readonly string[]): boolean {
+    if (this.taskChangeLocks > 0) return false
     const unique = [...new Set(ids)].filter(Boolean)
     return unique.length === 0 || !this.collaboration || this.collaboration.canMutate(unique)
   }
@@ -623,13 +633,31 @@ export class CanvasStore implements CanvasMutationPort {
     if (!preview) return this.items
     let changed = false
     const renderable = this.items.map((item) => {
-      const position = preview.positions.get(item.id)
+      const position = this.arrangeRenderPosition(item)
       if (!position || preview.conflictedIds.has(item.id)) return item
       if (item.x === position.x && item.y === position.y) return item
       changed = true
       return { ...item, ...position }
     })
     return changed ? renderable : this.items
+  }
+  private arrangeRenderPosition(item: CanvasItem): { x: number; y: number } | undefined {
+    const preview = this.arrangePreview
+    const position = preview?.positions.get(item.id)
+    if (!position || preview?.conflictedIds.has(item.id)) return undefined
+    const height = preview?.pendingHeights.get(item.id)
+    return height === undefined ? position : { x: position.x, y: position.y + height - item.h }
+  }
+  getRenderablePending = (): Placeholder[] => {
+    if (!this.arrangePreview) return this.pending
+    return this.pending.map(item => {
+      const position = this.arrangeRenderPosition(item)
+      return position ? { ...item, ...position } : item
+    })
+  }
+  getRenderableSelectedEntries = (): CanvasItem[] => {
+    const byId = new Map<string, CanvasItem>([...this.getRenderableItems(), ...this.getRenderablePending()].map(item => [item.id, item]))
+    return [...this.selected].flatMap(id => { const item = byId.get(id); return item ? [item] : [] })
   }
   getSelectableItems = (): Array<CanvasItem | Placeholder> => [...this.items, ...this.pending]
   getItem = (id: string): CanvasItem | undefined => this.items.find((i) => i.id === id)
@@ -907,6 +935,7 @@ export class CanvasStore implements CanvasMutationPort {
     item: Omit<CanvasItem, 'id'> & { id?: string },
     opts: { select?: boolean; fresh?: boolean; captureHistory?: boolean } = {},
   ): string {
+    if (this.taskChangeLocks > 0) return ''
     if (opts.captureHistory !== false) this.capture()
     const id = item.id ?? uid()
     const added = { ...item, id } as CanvasItem
@@ -933,7 +962,7 @@ export class CanvasStore implements CanvasMutationPort {
    */
   placeAgentResults(
     taskId: string,
-    results: ReadonlyArray<{ slotId: string; itemId: string; revision: number; artifactId: string }>,
+    results: ReadonlyArray<{ slotId: string; itemId: string; revision: number; artifactId: string; x?: number; y?: number; snapshot?: Record<string, unknown> }>,
     artifacts: ReadonlyArray<{
       artifactId: string
       revision: number
@@ -980,7 +1009,9 @@ export class CanvasStore implements CanvasMutationPort {
           duration = (artifact.kind === 'video' && artifact.durationMs) ? artifact.durationMs / 1000 : undefined
         }
 
-        const position = this.nextPosition(width, height)
+        const position = typeof result.x === 'number' && Number.isFinite(result.x) && Math.abs(result.x) <= 10_000_000
+          && typeof result.y === 'number' && Number.isFinite(result.y) && Math.abs(result.y) <= 10_000_000
+          ? { x: result.x, y: result.y } : this.nextPosition(width, height)
         const item = textResult
           ? {
               id: result.itemId,
@@ -1009,7 +1040,7 @@ export class CanvasStore implements CanvasMutationPort {
               ...(duration !== undefined ? { duration } : {}),
               prompt: `Agent ${taskId}`,
             }
-        this.addItem(item, { captureHistory: false, fresh: true, select: false })
+        this.addItem(result.snapshot ? result.snapshot as unknown as CanvasItem : item, { captureHistory: false, fresh: true, select: false })
         this.deliveredAgentResultIds.add(result.itemId)
         addedIds.push(result.itemId)
       }
@@ -1197,20 +1228,35 @@ export class CanvasStore implements CanvasMutationPort {
   // Снапшот = холст + архив: отправка в архив переносит объект между ними,
   // и оба состояния обязаны откатываться одним Ctrl+Z (см. history.ts).
   private snapshot(): CanvasSnapshot {
-    return { items: this.items, archive: this.archive }
+    return { items: this.items, archive: this.archive,
+      pendingPositions: this.pending.map(({ id, x, y, h, transient }) => ({ id, x, y, h, retainResult: !transient })) }
   }
 
-  private capture(): void {
-    this.history.capture(this.snapshot())
+  private capture(pendingIds: readonly string[] = []): void {
+    const snapshot = this.snapshot()
+    const wanted = new Set(pendingIds)
+    snapshot.pendingPositions = snapshot.pendingPositions?.filter(position => wanted.has(position.id))
+    this.history.capture(snapshot)
   }
 
   private applySnapshot(state: CanvasSnapshot): void {
     this.arrangePreview = null
     const mutationBefore = this.mutationState()
     const beforeImports = this.activeLinkImportIds(this.items)
-    this.items = state.items
+    const positions = new Map(state.pendingPositions?.map(position => [position.id, position]) ?? [])
+    const results = this.items.filter(item => positions.get(item.id)?.retainResult
+      && !state.items.some(source => source.id === item.id) && !state.archive.some(source => source.id === item.id))
+    this.items = [...state.items, ...results.map(item => {
+      const position = positions.get(item.id)!
+      return { ...item, x: position.x, y: position.y + position.h - item.h }
+    })]
+    this.pending = this.pending.map(item => {
+      const position = positions.get(item.id)
+      return position ? { ...item, x: position.x, y: position.y + position.h - item.h } : item
+    })
     this.archive = state.archive
-    this.selected = new Set([...this.selected].filter((id) => state.items.some((i) => i.id === id)))
+    const selectable = new Set([...this.items, ...this.pending].map(item => item.id))
+    this.selected = new Set([...this.selected].filter(id => selectable.has(id)))
     this.cancelRemovedLinkImports(beforeImports, this.activeLinkImportIds(this.items))
     this.notifyContent()
     this.commitMutationStateDiff(mutationBefore)
@@ -1239,12 +1285,15 @@ export class CanvasStore implements CanvasMutationPort {
       : mutation.objectId
     if (!id || !preview.ids.includes(id)) return
     const positionChanged = mutation.type === 'item.add'
+      || mutation.type === 'pending.add' || mutation.type === 'pending.delete'
       || mutation.type === 'item.delete'
       || mutation.type === 'archive.add'
       || mutation.type === 'archive.restore'
-      || (mutation.type === 'item.patch' && (
+      || ((mutation.type === 'item.patch' || mutation.type === 'pending.patch') && (
         Object.prototype.hasOwnProperty.call(mutation.payload.values, 'x')
         || Object.prototype.hasOwnProperty.call(mutation.payload.values, 'y')
+        || Object.prototype.hasOwnProperty.call(mutation.payload.values, 'w')
+        || Object.prototype.hasOwnProperty.call(mutation.payload.values, 'h')
         || mutation.payload.unset.includes('x')
         || mutation.payload.unset.includes('y')
       ))
@@ -1261,6 +1310,7 @@ export class CanvasStore implements CanvasMutationPort {
   // оказаться за кадром, и было не понять, случилось ли вообще что-нибудь —
   // а на пустой истории тем более. Теперь шаг называется вслух.
   undo(): boolean {
+    if (this.taskChangeLocks > 0) return false
     this.finalizeArrangePreview()
     // ⚠️ Спрашиваем looksEditable, а не canMutateItems: своя аренда истекает
     // молча, и по ней Ctrl+Z переставал работать вовсе (см. boardLeaseActions).
@@ -1283,6 +1333,7 @@ export class CanvasStore implements CanvasMutationPort {
   }
 
   redo(): void {
+    if (this.taskChangeLocks > 0) return
     this.finalizeArrangePreview()
     if (this.collaboration && !this.looksEditable([...this.selected])) return
     const current = this.snapshot()
@@ -1549,7 +1600,7 @@ export class CanvasStore implements CanvasMutationPort {
 
   private orderedSelectionItems(ids: readonly string[]): CanvasItem[] {
     const order = new Map(ids.map((id, index) => [id, index]))
-    return this.items
+    return this.getSelectableItems()
       .filter((item) => order.has(item.id))
       .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
   }
@@ -1560,38 +1611,44 @@ export class CanvasStore implements CanvasMutationPort {
     inversePositions?: ReadonlyMap<string, { x: number; y: number }>,
   ): boolean {
     const present = positions.filter((position) => {
-      const item = this.getItem(position.id)
+      const item = this.getItem(position.id) ?? this.pending.find(item => item.id === position.id)
       return !!item && (item.x !== position.x || item.y !== position.y)
     })
     if (present.length === 0 || !this.canMutateItems(present.map(({ id }) => id))) return false
-    const before = new Map(this.items.map((item) => [item.id, item]))
-    this.capture()
+    const before = new Map<string, CanvasItem>(this.getSelectableItems().map((item) => [item.id, item]))
+    const pending = new Map(this.pending.map(item => [item.id, item]))
+    this.capture(present.filter(position => pending.has(position.id)).map(position => position.id))
     const changes = present.map(({ id, x, y }) => ({ id, patch: { x, y } }))
     const changesById = new Map(changes.map((change) => [change.id, change.patch]))
     this.items = this.items.map((item) => {
       const patch = changesById.get(item.id)
       return patch ? { ...item, ...patch } : item
     })
+    this.pending = this.pending.map(item => {
+      const patch = changesById.get(item.id)
+      return patch ? { ...item, ...patch } : item
+    })
     this.notifyContent()
-    this.commitMutationBatch(changes.map(({ id, patch }) => {
+    this.commitMutationBatch(changes.flatMap(({ id, patch }) => {
       const current = before.get(id)!
-      const patches = patchWithInverse(current, patch)
+      const placeholder = pending.get(id)
+      if (placeholder?.transient) return []
+      // Keep the original height in geometry history so pending → result can
+      // rebase its bottom anchor without resizing the completed media.
+      const patches = patchWithInverse(current, placeholder ? { ...patch, h: placeholder.h } : patch)
       const inverse = inversePositions?.get(id)
       const inversePatch = inverse
-        ? { values: { x: inverse.x, y: inverse.y }, unset: [] }
+        ? { values: { x: inverse.x, y: inverse.y, ...(placeholder ? { h: placeholder.h } : {}) }, unset: [] }
         : patches.inverse
-      return {
-        mutation: { type: 'item.patch', objectId: id, payload: patches.forward } as CanvasMutation,
-        inverse: { type: 'item.patch', objectId: id, payload: inversePatch } as CanvasMutation,
-      }
+      const type = placeholder ? 'pending.patch' : 'item.patch'
+      return [{ mutation: { type, objectId: id, payload: patches.forward } as CanvasMutation,
+        inverse: { type, objectId: id, payload: inversePatch } as CanvasMutation }]
     }))
     return true
   }
 
   private arrangeSource(ids: readonly string[]): CanvasItem[] {
-    return ids
-      .map((id) => this.getItem(id))
-      .filter((item): item is CanvasItem => !!item)
+    return this.orderedSelectionItems(ids)
   }
 
   private updateArrangePreview(
@@ -1608,6 +1665,7 @@ export class CanvasStore implements CanvasMutationPort {
       preview = {
         ids: source.map((item) => item.id),
         source: source.map((item) => ({ ...item })),
+        pendingHeights: new Map(this.pending.filter(item => orderedIds.includes(item.id)).map(item => [item.id, item.h])),
         positions: new Map(),
         conflictedIds: new Set(),
       }
@@ -1615,7 +1673,7 @@ export class CanvasStore implements CanvasMutationPort {
     }
     const input = useCurrentPreview
       ? preview.source.map((source) => {
-        const current = this.getItem(source.id)
+        const current = this.getItem(source.id) ?? this.pending.find(item => item.id === source.id)
         const position = preview.positions.get(source.id)
         if (!current || preview.conflictedIds.has(source.id) || !position) return current ?? source
         return { ...source, x: position.x, y: position.y }
@@ -1650,8 +1708,16 @@ export class CanvasStore implements CanvasMutationPort {
     this.arrangePreview = null
     const positions = [...preview.positions.entries()]
       .filter(([id]) => !preview.conflictedIds.has(id))
-      .map(([id, position]) => ({ id, ...position }))
-    const inversePositions = new Map(preview.source.map((item) => [item.id, { x: item.x, y: item.y }]))
+      .flatMap(([id, position]) => {
+        const item = this.getItem(id) ?? this.pending.find(item => item.id === id)
+        const height = preview.pendingHeights.get(id)
+        return item ? [{ id, x: position.x, y: position.y + (height === undefined ? 0 : height - item.h) }] : []
+      })
+    const inversePositions = new Map(preview.source.map(item => {
+      const current = this.getItem(item.id) ?? this.pending.find(p => p.id === item.id)
+      const height = preview.pendingHeights.get(item.id)
+      return [item.id, { x: item.x, y: item.y + (height === undefined || !current ? 0 : height - current.h) }]
+    }))
     if (positions.length === 0 || !this.canMutateItems(positions.map(({ id }) => id))) {
       this.notifyContent(false)
       return false
@@ -2107,13 +2173,14 @@ export class CanvasStore implements CanvasMutationPort {
     return completed ? cardId : null
   }
 
-  setPendingJob(pendingId: string, jobId: string): void {
+  setPendingJob(pendingId: string, jobId: string, launch?: GenerationLaunchMeta): void {
     const current = this.pending.find((pending) => pending.id === pendingId)
     if (!current) return
-    this.pending = this.pending.map((p) => (p.id === pendingId ? { ...p, jobId } : p))
+    const patch = { jobId, ...(launch ? { launch } : {}) }
+    this.pending = this.pending.map((p) => (p.id === pendingId ? { ...p, ...patch } : p))
     this.notifyContent()
     if (current.transient) return
-    const patches = patchWithInverse(current, { jobId })
+    const patches = patchWithInverse(current, patch)
     this.commitMutation(
       { type: 'pending.patch', objectId: pendingId, payload: patches.forward },
       { type: 'pending.patch', objectId: pendingId, payload: patches.inverse },

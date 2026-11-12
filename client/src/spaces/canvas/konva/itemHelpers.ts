@@ -100,6 +100,7 @@ export function cancelPendingCanvasDrag(store: CanvasStore): void {
 /** Blur/unmount отменяет и уже подтверждённый жест без записи в документ. */
 export function cancelActiveCanvasDrag(store: CanvasStore): void {
   publishCanvasDrag(null)
+  notifyPromptChatDropHover(false)
   cancelPendingCanvasDrag(store)
   cancelActiveDrag(store)
 }

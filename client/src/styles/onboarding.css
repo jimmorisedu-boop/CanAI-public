@@ -227,12 +227,20 @@
   font-weight: 500;
 }
 .onboarding-tour {
+  z-index: 410;
+  background: var(--material-thick);
+  display: flex;
+  flex-direction: column;
   width: min(380px, calc(100vw - 32px));
-  max-height: min(360px, calc(100dvh - 88px));
+  max-height: min(360px, max(180px, calc(var(--canvas-dock-top, 100dvh) - 32px)));
   overflow: hidden;
   padding: 12px;
 }
 .onboarding-tour .onboarding-heading { gap: 8px; margin-bottom: 8px; }
+.onboarding-tour .onboarding-heading,
+.onboarding-tour-progress,
+.onboarding-tour-actions { flex-shrink: 0; }
+.onboarding-tour-main { overflow-y: auto; }
 .onboarding-tour .onboarding-heading-actions { gap: 4px; }
 .onboarding-tour .onboarding-icon-action { width: 32px; min-height: 32px; }
 .onboarding-tour-progress { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: var(--text-3); font-size: var(--text-secondary); font-weight: 650; }
@@ -242,7 +250,7 @@
 .onboarding-tour-dots i.active { border-color: var(--accent); background: var(--accent); }
 .onboarding-tour-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; min-height: 0; }
 .onboarding-tour-image { display: block; width: 100%; height: 132px; border: 1px solid var(--border); border-radius: var(--radius-control); object-fit: contain; background: var(--surface-2); }
-.onboarding-tour-copy { min-width: 0; }
+.onboarding-tour-copy { min-width: 0; order: -1; }
 .onboarding-tour-copy h3 { margin: 0; font-size: var(--text-panel-title); line-height: 1.25; }
 .onboarding-tour-copy p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 4px 0 0; color: var(--text-2); font-size: var(--text-control); line-height: 1.35; }
 .onboarding-tour-actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
@@ -276,7 +284,8 @@
 
 @media (max-width: 520px) {
   .onboarding-tour { width: min(360px, calc(100vw - 24px)); }
-  .onboarding-tour-image { height: 128px; }
+  .onboarding-tour-image,
+  .onboarding-tour .onboarding-heading-subtitle { display: none; }
   .onboarding-tour-actions { gap: 2px; }
   .onboarding-tour-actions .onboarding-primary-action { padding-inline: var(--space-2); }
 }

@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import type { AgentCheckpointPayload } from '../../../packages/agent-protocol/index.js'
 import { AgentProtocolError } from './validation.js'
-import { AgentTaskJournal } from './journal.js'
+import { AgentTaskJournal, type JournalOptions } from './journal.js'
 import type { AgentTaskRecord } from './types.js'
 
-async function fixture() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-journal-'))
+async function fixture(options: Pick<JournalOptions, 'renameFile'> = {}) {
+  const temporaryRoot = path.resolve(import.meta.dirname, '../../../artifacts/.tmp')
+  await fs.mkdir(temporaryRoot, { recursive: true })
+  const root = await fs.mkdtemp(path.join(temporaryRoot, 'canai-agent-journal-'))
   const workspaceRoot = path.join(root, 'work')
-  const journal = new AgentTaskJournal(path.join(root, 'journal.json'), { workspaceRoot, checkpointRoot: path.join(root, 'checkpoints') })
+  const journal = new AgentTaskJournal(path.join(root, 'journal.json'), { ...options, workspaceRoot, checkpointRoot: path.join(root, 'checkpoints') })
   const task: AgentTaskRecord = {
     taskId: 'task-journal', requestId: 'request-journal', requestHash: 'hash', packageId: 'canai.demo', packageVersion: '1.0.0', packageSha: 'sha', protocolVersion: '1.0',
     projectRef: { source: 'local', id: 'board-journal' }, ownerId: 'owner', controllerId: 'owner', taskType: 'demo-plan', instruction: 'test', input: {}, inputs: [], workspaceId: 'workspace-journal', workspacePath: 'task-journal', state: 'queued', revision: 1, eventCursor: 0,
@@ -76,4 +77,38 @@ test('failed journal write does not leak an unpersisted receipt into memory or a
   await journal.mutate(task.taskId, (entry) => { entry.receipts.push(receipt) }, { type: 'tool.result', payload: receipt as unknown as Record<string, unknown> })
   const reopenedAfterRetry = new AgentTaskJournal(path.join(root, 'journal.json'), { workspaceRoot: path.join(root, 'work'), checkpointRoot: path.join(root, 'checkpoints') })
   assert.equal((await reopenedAfterRetry.get(task.taskId))!.receipts.length, 1)
+})
+
+test('transient rename denial retries persistence without repeating a mutation or event', async t => {
+  let failures = 0, attempts = 0
+  const value = await fixture({ renameFile: async (from, to) => {
+    attempts++
+    if (failures-- > 0) throw Object.assign(new Error('file temporarily locked'), { code: 'EPERM' })
+    await fs.rename(from, to)
+  } })
+  t.after(() => fs.rm(value.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }))
+  await value.journal.create(value.task)
+  attempts = 0; failures = 2
+  let updates = 0
+  await value.journal.mutate(value.task.taskId, entry => { updates++; entry.state = 'paused' }, { type: 'task.paused', payload: {} })
+  assert.equal(attempts, 3); assert.equal(updates, 1)
+  const disk = JSON.parse(await fs.readFile(path.join(value.root, 'journal.json'), 'utf8'))
+  assert.equal(disk.tasks[0].state, 'paused')
+  assert.equal(disk.events[value.task.taskId].length, 1)
+  assert.equal((await value.journal.events(value.task.taskId, 0)).length, 1)
+})
+
+test('permanent rename denial preserves the durable document and publishes no event', async t => {
+  let deny = false
+  const value = await fixture({ renameFile: async (from, to) => {
+    if (deny) throw Object.assign(new Error('locked permanently'), { code: 'EPERM' })
+    await fs.rename(from, to)
+  } })
+  t.after(() => fs.rm(value.root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }))
+  await value.journal.create(value.task)
+  deny = true
+  await assert.rejects(value.journal.mutate(value.task.taskId, entry => { entry.state = 'paused' }, { type: 'task.paused', payload: {} }), /locked permanently/u)
+  assert.equal((await value.journal.get(value.task.taskId))?.state, 'queued')
+  const disk = JSON.parse(await fs.readFile(path.join(value.root, 'journal.json'), 'utf8'))
+  assert.equal(disk.tasks[0].state, 'queued'); assert.equal(disk.events[value.task.taskId].length, 0)
 })

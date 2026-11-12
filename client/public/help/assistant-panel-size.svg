@@ -1,22 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
-  <title id="title">Adjust the Assistant panel</title>
-  <desc id="desc">Drag the top handle to change Assistant height. Use minus to collapse the panel; the bottom handle reopens it.</desc>
-  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
-  <text x="40" y="48" font-family="Arial,sans-serif" font-size="21" font-weight="700" fill="#17181a">Adjust Assistant</text>
-  <text x="40" y="82" font-family="Arial,sans-serif" font-size="14" fill="#6b625b">Drag the top handle to resize</text>
-  <rect x="36" y="138" width="380" height="164" rx="14" fill="#fff" stroke="#d8d0c8"/>
-  <path d="M202 145h48" stroke="#81786f" stroke-width="3" stroke-linecap="round"/>
-  <text x="56" y="174" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#17181a">Assistant</text>
-  <text x="386" y="176" font-family="Arial,sans-serif" font-size="22" fill="#6b625b">−</text>
-  <rect x="56" y="191" width="340" height="51" rx="8" fill="#f6f7f8"/>
-  <text x="72" y="220" font-family="Arial,sans-serif" font-size="14" fill="#6b625b">Your conversation stays in place</text>
-  <rect x="56" y="258" width="340" height="28" rx="7" fill="#fff" stroke="#d8d0c8"/>
-  <text x="69" y="277" font-family="Arial,sans-serif" font-size="13" fill="#81786f">Message assistant…</text>
-  <path d="M226 100v32m-7-25 7-7 7 7m-14 18 7 7 7-7" fill="none" stroke="#d33f21" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="440" y1="106" x2="440" y2="316" stroke="#d8d0c8"/>
-  <text x="532" y="128" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#17181a">Collapsed</text>
-  <text x="532" y="155" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#6b625b">Use − to collapse</text>
-  <rect x="460" y="272" width="144" height="18" rx="9" fill="#edeff2" stroke="#aaa39c"/>
-  <path d="M515 281h34" stroke="#81786f" stroke-width="3" stroke-linecap="round"/>
-  <text x="532" y="316" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#6b625b">Click to reopen</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+<title id="title">Read and write in Assistant</title>
+<desc id="desc">A bounded reply column and growing draft on desktop. A short narrow panel scrolls to keep replies and controls accessible; profiles and Send share one row. The inward-corners icon collapses either Prompt or Assistant without losing the draft.</desc>
+<rect width="960" height="540" rx="16" fill="#f6f7f8"/>
+<g font-family="Arial,sans-serif" fill="#17181a">
+<text x="32" y="42" font-size="22" font-weight="600">Room for the conversation</text>
+<rect x="32" y="66" width="540" height="438" rx="12" fill="#fff" stroke="#d5d8de"/>
+<path d="M280 75h44" stroke="#a3a7ae" stroke-width="3" stroke-linecap="round"/>
+<text x="52" y="111" font-size="14" fill="#646871">Prompt</text><rect x="116" y="86" width="92" height="40" rx="8" fill="#edeff2"/><text x="162" y="111" text-anchor="middle" font-size="14">Assistant</text><svg x="532" y="92" xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="#646871" viewBox="0 0 256 256"><path d="M152,96V48a8,8,0,0,1,16,0V88h40a8,8,0,0,1,0,16H160A8,8,0,0,1,152,96ZM96,152H48a8,8,0,0,0,0,16H88v40a8,8,0,0,0,16,0V160A8,8,0,0,0,96,152Zm112,0H160a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V168h40a8,8,0,0,0,0-16ZM96,40a8,8,0,0,0-8,8V88H48a8,8,0,0,0,0,16H96a8,8,0,0,0,8-8V48A8,8,0,0,0,96,40Z"></path></svg>
+<text x="52" y="157" font-size="15" font-weight="600">Botanical study</text><text x="418" y="157" font-size="13" fill="#646871">Chat model</text>
+<rect x="227" y="210" width="325" height="44" rx="8" fill="#edeff2"/><text x="243" y="237" font-size="16">Keep the original flower.</text>
+<text x="52" y="292" font-size="16">Keep the orchid as the focal point.</text><text x="52" y="318" font-size="16">Use a quiet background and soft light.</text>
+<text x="52" y="362" font-size="13" fill="#646871">Project memory</text>
+<rect x="52" y="376" width="500" height="60" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="68" y="402" font-size="16">Keep the camera still.</text><text x="68" y="425" font-size="16">Leave space around the petals.</text>
+<rect x="310" y="448" width="110" height="40" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="365" y="473" text-anchor="middle" font-size="14">Universal</text><rect x="436" y="448" width="116" height="40" rx="8" fill="#edeff2"/><text x="494" y="473" text-anchor="middle" font-size="14">Send</text>
+<text x="614" y="94" font-size="17" font-weight="600">Short window</text>
+<rect x="614" y="112" width="314" height="332" rx="12" fill="#fff" stroke="#d5d8de"/>
+<text x="634" y="145" font-size="14">Assistant</text><text x="634" y="186" font-size="15" font-weight="600">Botanical study</text>
+<text x="634" y="224" font-size="15">Keep the orchid as the focal</text><text x="634" y="248" font-size="15">point. Use soft window light.</text>
+<rect x="634" y="276" width="274" height="80" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="650" y="304" font-size="15">Keep the camera still.</text><text x="650" y="330" font-size="15">Leave room for the petals.</text>
+<rect x="634" y="372" width="122" height="44" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="695" y="399" text-anchor="middle" font-size="14">Universal</text><rect x="800" y="372" width="108" height="44" rx="8" fill="#edeff2"/><text x="854" y="399" text-anchor="middle" font-size="14">Send</text>
+<rect x="917" y="124" width="4" height="308" rx="2" fill="#edeff2"/><rect x="917" y="240" width="4" height="154" rx="2" fill="#a3a7ae"/>
+<text x="614" y="478" font-size="14" fill="#646871">Scroll to reach replies and controls</text><path d="M913 464v22m-5-6 5 6 5-6" fill="none" stroke="#d33f21" stroke-width="2"/>
+</g></svg>

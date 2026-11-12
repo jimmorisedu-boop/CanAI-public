@@ -93,12 +93,14 @@ export function CompareOverlayView({
   candidate,
   mode,
   showBaseline,
+  showOptions = true,
 }: {
   baseline: CanvasItem
   candidate: CanvasItem
   mode: OverlayMode
   // режим переключения: что сейчас на экране (кто есть кто — пишет шапка)
   showBaseline: boolean
+  showOptions?: boolean
 }) {
   const t = useT()
   const [wipe, setWipe] = useState(50)
@@ -159,52 +161,54 @@ export function CompareOverlayView({
   const baselineHidden = mode === 'toggle' && !showBaseline
 
   return (
-    <div
-      className={`compare-frame mode-${mode} ${zoomed ? 'is-zoomed' : ''}`}
-      ref={frameRef}
-      onMouseMove={trackWipe}
-      onDoubleClick={onDoubleClick}
-      {...surfaceProps}
-    >
-      <div className="compare-media" style={boxStyle}>
-        {/* нижний слой — кандидат */}
-        <MediaLayer
-          item={candidate}
-          className="compare-layer"
-          onVideo={(el) => {
-            videoRefs.current[0] = el
-          }}
-        />
-        {/* верхний слой — исходник */}
-        <MediaLayer
-          item={baseline}
-          className="compare-layer compare-layer-baseline"
-          onVideo={(el) => {
-            videoRefs.current[1] = el
-          }}
-          style={
-            mode === 'diff'
-              ? { mixBlendMode: 'difference' }
-              : baselineHidden
-                ? { visibility: 'hidden' }
-                : { clipPath: wipeClipPath(fraction * 100) }
-          }
-        />
-      </div>
-
-      {mode === 'wipe' && (
-        <div className="compare-wipe-handle" style={{ left: `${wipe}%` }} aria-hidden="true">
-          <i />
+    <div className="compare-overlay-view">
+      <div
+        className={`compare-frame mode-${mode} ${zoomed ? 'is-zoomed' : ''}`}
+        ref={frameRef}
+        onMouseMove={trackWipe}
+        onDoubleClick={onDoubleClick}
+        {...surfaceProps}
+      >
+        <div className="compare-media" style={boxStyle}>
+          {/* нижний слой — кандидат */}
+          <MediaLayer
+            item={candidate}
+            className="compare-layer"
+            onVideo={(el) => {
+              videoRefs.current[0] = el
+            }}
+          />
+          {/* верхний слой — исходник */}
+          <MediaLayer
+            item={baseline}
+            className="compare-layer compare-layer-baseline"
+            onVideo={(el) => {
+              videoRefs.current[1] = el
+            }}
+            style={
+              mode === 'diff'
+                ? { mixBlendMode: 'difference' }
+                : baselineHidden
+                  ? { visibility: 'hidden' }
+                  : { clipPath: wipeClipPath(fraction * 100) }
+            }
+          />
         </div>
-      )}
 
-      {zoomed && (
-        <button className="compare-zoom-reset" onClick={reset}>
+        {mode === 'wipe' && (
+          <div className="compare-wipe-handle" style={{ left: `${wipe}%` }} aria-hidden="true">
+            <i />
+          </div>
+        )}
 
-          {t('Fit')}
-        </button>
-      )}
+        {zoomed && (
+          <button className="compare-zoom-reset" onClick={reset}>
 
+            {t('Fit')}
+          </button>
+        )}
+
+      </div>
       {videoCount > 0 && (
         <ComparePlayer
           playing={player.playing}
@@ -213,6 +217,7 @@ export function CompareOverlayView({
           rate={player.rate}
           alternate={player.alternate}
           canAlternate={videoCount === 2}
+          showOptions={showOptions}
           onToggle={player.togglePlay}
           onSeek={player.seek}
           onRate={player.changeRate}

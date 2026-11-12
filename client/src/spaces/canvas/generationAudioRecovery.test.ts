@@ -4,6 +4,22 @@ import type { RestoredGenerationTask } from './generationRegistry'
 import { CanvasStore } from './konva/canvasStore'
 import { restoreProjectGenerationTasks } from './projectSync'
 
+test('старые результаты макроса получают его название без изменения доски и повторной генерации', () => {
+  const store = new CanvasStore()
+  store.loadDoc({ version: 1, camera: { x: 0, y: 0, scale: 1 }, items: [
+    { id: 'old-macro', kind: 'text', text: 'Результат', prompt: 'Macro: QA Текстовый макрос', sourceJobId: 'macro-old', x: 0, y: 0, w: 120, h: 80 },
+    { id: 'normal', kind: 'text', text: 'Обычный', prompt: 'Macro: пользовательский промпт', sourceJobId: 'ordinary-job', x: 0, y: 100, w: 120, h: 80 },
+  ] })
+  const before = store.toDoc(), tasks: RestoredGenerationTask[] = []
+  restoreProjectGenerationTasks(store, 'board', {
+    trackGeneration: () => assert.fail('Нельзя перезапускать оплаченные задачи'),
+    restoreGenerationTask: task => tasks.push(task),
+  })
+  assert.equal(tasks[0].launch?.promptPreview, 'QA Текстовый макрос')
+  assert.equal(tasks[1].launch, undefined)
+  assert.deepEqual(store.toDoc(), before)
+})
+
 test('completed audio and other generated results return to Tasks after a board round trip', () => {
   const original = new CanvasStore()
   const launch = {

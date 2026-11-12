@@ -1,3 +1,5 @@
+import { parseAssistantActions } from '../../packages/prompt-chat/actions.js'
+import { isWorkspaceChatTaskView } from '../../packages/workspace-tasks/contract.js'
 // Проверки данных диалога: что считается сообщением, вложением, черновиком,
 // корректным индексом и мета-записью. Вынесено из promptChatStorage — там это
 // лежало вперемешку с работой с диском и самим репозиторием на 1035 строк.
@@ -19,6 +21,9 @@ import {
 } from './promptChatTypes.js'
 
 export const ID_RE = /^[A-Za-z0-9_-]{1,80}$/
+// Tool receipts include both durable task and execution IDs. They use the
+// protocol's longer opaque operation identifier, not a chat-message ID.
+const OPERATION_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/
 export const MAX_TEXT = 12_000
 // The shared prompt-chat parser keeps at most ten suggestions.  V2 storage
 // must accept that same package, otherwise a valid answer disappears on append.
@@ -57,7 +62,7 @@ export function isAttachment(value: unknown): value is PromptChatAttachment {
   const raw = value as Partial<PromptChatAttachment>
   return typeof raw.shapeId === 'string'
     && SHAPE_ID_RE.test(raw.shapeId)
-    && (raw.kind === 'image' || raw.kind === 'video' || raw.kind === 'text')
+    && (raw.kind === 'image' || raw.kind === 'video' || raw.kind === 'text' || raw.kind === 'audio')
     && typeof raw.label === 'string'
     && raw.label.length <= 500
     && (raw.src === undefined || (
@@ -85,6 +90,30 @@ export function isMessage(value: unknown): value is PromptChatMessageV2 {
     || raw.createdAt < 0
   ) return false
   if (raw.boardMemoryEnabled !== undefined && typeof raw.boardMemoryEnabled !== 'boolean') return false
+  if (raw.workspaceAgent !== undefined && typeof raw.workspaceAgent !== 'boolean') return false
+  if (raw.workspaceChecksEnabled !== undefined && typeof raw.workspaceChecksEnabled !== 'boolean') return false
+  if (raw.workspaceTask !== undefined && !isWorkspaceChatTaskView(raw.workspaceTask)) return false
+  if (raw.agentTaskId !== undefined && (typeof raw.agentTaskId !== 'string' || !ID_RE.test(raw.agentTaskId))) return false
+  if (raw.progressText !== undefined && (typeof raw.progressText !== 'string' || raw.progressText.length > 500)) return false
+  if (raw.workspaceOperations !== undefined && (
+    !Array.isArray(raw.workspaceOperations)
+    || raw.workspaceOperations.length > 64
+    || !raw.workspaceOperations.every((value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+      const operation = value as Record<string, unknown>
+      return typeof operation.operationId === 'string'
+        && OPERATION_ID_RE.test(operation.operationId)
+        && (operation.changeId === undefined || (typeof operation.changeId === 'string' && ID_RE.test(operation.changeId)))
+        && typeof operation.tool === 'string'
+        && (operation.tool.startsWith('workspace.') || operation.tool === 'artifact.publish' || operation.tool === 'canvas.create_results')
+        && (operation.path === undefined || typeof operation.path === 'string')
+        && (operation.targetPath === undefined || typeof operation.targetPath === 'string')
+        && (operation.status === 'started' || operation.status === 'done' || operation.status === 'error')
+        && (operation.error === undefined || typeof operation.error === 'string')
+        && (operation.checksum === undefined || typeof operation.checksum === 'string')
+        && (operation.bytes === undefined || (typeof operation.bytes === 'number' && Number.isSafeInteger(operation.bytes) && operation.bytes >= 0))
+    })
+  )) return false
   if (
     raw.status !== undefined
     && !['submitting', 'queued', 'running', 'done', 'error', 'cancelled'].includes(raw.status)
@@ -111,6 +140,7 @@ export function isMessage(value: unknown): value is PromptChatMessageV2 {
       && Boolean(item.prompt.trim())
     ))
   )) return false
+  if (raw.actions !== undefined && (!Array.isArray(raw.actions) || raw.actions.length > 6 || parseAssistantActions(raw.actions).length !== raw.actions.length)) return false
   if (raw.referenceNotes !== undefined && (
     !Array.isArray(raw.referenceNotes)
     || raw.referenceNotes.length > 8

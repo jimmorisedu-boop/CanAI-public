@@ -120,6 +120,7 @@ test('готовый промпт оставляет одно главное д�
       createdAt: 1,
       status: 'done',
       modelId: 'gemini',
+      contextHash: 'memory-context',
     }],
     before: null,
     contextHealth: 'ready',
@@ -144,4 +145,51 @@ test('готовый промпт оставляет одно главное д�
   assert.match(html, /class="prompt-chat-action icon-tab primary"[^>]*>[\s\S]*?Use prompt<\/button>/)
   assert.match(html, /class="prompt-chat-action icon-tab"[^>]*>[\s\S]*?Copy<\/button>/)
   assert.match(html, /class="prompt-chat-action icon-tab"[^>]*>[\s\S]*?Add to canvas<\/button>/)
+  assert.doesNotMatch(html, /Save to project memory/)
+  assert.match(html, /max-height:400px/)
+  assert.doesNotMatch(html, /style="height:400px/)
+})
+
+test('смешанный markdown корректно выделяет списки и заголовки после одиночного переноса строки', () => {
+  const projectId = 'accessibility-mixed-markdown'
+  const snapshot = promptChatStore.getSnapshot(projectId)
+  snapshot.loadState = 'ready'
+  snapshot.activeId = 'conversation-mixed-markdown'
+  snapshot.active = {
+    meta: {
+      version: 2,
+      revision: 1,
+      id: 'conversation-mixed-markdown',
+      projectId,
+      title: 'Смешанный ответ',
+      selectedModelId: 'gemini',
+      createdAt: 1,
+      updatedAt: 1,
+      draft: { text: '', attachments: [], selectionStart: 0, selectionEnd: 0 },
+      activeJobIds: [],
+    },
+    messages: [{
+      id: 'assistant-mixed',
+      role: 'assistant',
+      text: '',
+      reply: 'Предлагаю такой план:\n- Портрет анфас\n- Три четверти',
+      createdAt: 1,
+      status: 'done',
+      modelId: 'gemini',
+    }],
+    before: null,
+    contextHealth: 'ready',
+  }
+
+  const html = renderToStaticMarkup(
+    <AssistantShelf
+      projectId={projectId}
+      store={new CanvasStore()}
+      models={[]}
+      height={400}
+    />,
+  )
+
+  assert.match(html, /<p class="chat-paragraph">Предлагаю такой план:<\/p>/)
+  assert.match(html, /<ul class="chat-list"><li>Портрет анфас<\/li><li>Три четверти<\/li><\/ul>/)
 })

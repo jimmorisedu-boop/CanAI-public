@@ -13,6 +13,16 @@ import { AgentGenerationBroker } from './generation-broker.js'
 import { AgentPackageUploadStore } from './package-upload.js'
 import { AgentHostAdmission } from './host-admission.js'
 import { cleanMediaRenderScratch } from './tool-media-render.js'
+import { WorkspaceFileTools } from '../workspaceFileTools.js'
+import { workspaceFolderService } from '../workspaceFolder.js'
+import { WorkspaceChatAgent } from './workspace-chat.js'
+import { WorkspaceProjectChecks } from '../workspaceProjectChecks.js'
+import { WorkspaceProjectContext } from '../workspaceProjectContext.js'
+import { WorkspaceExecution } from '../workspaceExecution.js'
+import { WorkspaceDraftBindings } from '../workspace-drafts/bindings.js'
+import { WorkspaceDraftEngine } from '../workspace-drafts/engine.js'
+import {PackageVisualQuality} from '../workspace-drafts/quality-vision.js'
+import {WorkspacePackageCycle} from '../workspace-drafts/cycle.js'
 
 export const agentPackageRegistry = new AgentPackageRegistry()
 export const agentPackageLibrary = new AgentPackageLibrary(config.agentLibraryFile)
@@ -39,6 +49,13 @@ export const agentGenerationBroker = new AgentGenerationBroker({
   mockMode: config.mockMode,
   connectionReady: () => !config.mockMode && Boolean(config.falKey),
 })
+const workspaceBindings = new WorkspaceDraftBindings(workspaceFolderService, agentTaskJournal, config.agentWorkspaceDir)
+export const workspaceFileTools = new WorkspaceFileTools({ folderService: workspaceBindings })
+export const workspaceProjectChecks = new WorkspaceProjectChecks({ folderService: workspaceBindings })
+export const workspaceProjectContext = new WorkspaceProjectContext({ folderService: workspaceBindings })
+export const workspaceExecution = new WorkspaceExecution({ folders: workspaceBindings, files: workspaceFileTools })
+export const workspaceDrafts = new WorkspaceDraftEngine({ journal: agentTaskJournal, folders: workspaceFolderService, files: workspaceFileTools, execution: workspaceExecution, workspaceRoot: config.agentWorkspaceDir })
+export const workspacePackageVisualQuality = new PackageVisualQuality(workspaceDrafts,{catalog:catalogLibrary})
 let hostRef: AgentHost | null = null
 export const agentPackageManager: AgentPackageManager = defaultPackageManager({
   library: agentPackageLibrary,
@@ -56,7 +73,12 @@ export const agentToolBroker = new AgentToolBroker({
   mediaDir: config.mediaDir,
   workspaceRoot: config.agentWorkspaceDir,
   llm: agentLlmBroker,
-  generation: agentGenerationBroker
+  generation: agentGenerationBroker,
+  workspaceFiles: workspaceFileTools,
+  workspaceChecks: workspaceProjectChecks,
+  workspaceProjectContext,
+  workspaceExecution,
+  workspaceDrafts
 })
 export const agentHost = new AgentHost({
   journal: agentTaskJournal,
@@ -69,8 +91,13 @@ export const agentHost = new AgentHost({
   admission: agentHostAdmission,
 })
 hostRef = agentHost
+export const workspacePackageCycle = new WorkspacePackageCycle(workspaceDrafts,workspacePackageVisualQuality,agentHost)
+export const workspaceChatAgent = new WorkspaceChatAgent(agentHost, workspaceFolderService, Date.now, workspaceExecution, workspaceDrafts,workspacePackageCycle)
 
 export async function startAgentRuntime(): Promise<void> {
+  // Freeze the trusted native helper before any project task can edit source.
+  // An unavailable sandbox disables commands without affecting file-only work.
+  await workspaceExecution.runtime.helper().catch(error => logError('workspace-exec-runtime', error))
   // Оборванный рендер оставляет в медиа приватную папку с копиями исходников.
   // На томе без жёстких ссылок это настоящие гигабайты, поэтому убираем сразу.
   await cleanMediaRenderScratch(config.mediaDir)
@@ -78,4 +105,5 @@ export async function startAgentRuntime(): Promise<void> {
   try { await agentPackageManager.initialize() }
   catch (error) { logError('agent-package-library', error) }
   await agentHost.restore()
+  await workspacePackageCycle.restore()
 }

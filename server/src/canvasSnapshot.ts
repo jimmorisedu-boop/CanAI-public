@@ -95,6 +95,12 @@ function isCanvasItem(item: unknown): boolean {
   const raw = item as Record<string, unknown>
   if (typeof raw.id !== 'string' || raw.id.length > 100) return false
   const kind = String(raw.kind)
+  if (raw.workspaceImageFile !== undefined) {
+    const link = raw.workspaceImageFile as Record<string, unknown> | null
+    if (kind !== 'image' || !link || typeof link !== 'object' || Array.isArray(link) || link.version !== 1
+      || !['projectId', 'bindingId', 'path'].every(key => typeof link[key] === 'string' && (link[key] as string).length > 0 && (link[key] as string).length <= 500)
+      || Object.keys(link).some(key => !['version', 'projectId', 'bindingId', 'path'].includes(key))) return false
+  }
   if (!['image', 'video', 'text', 'link', 'audio'].includes(kind)) return false
   if (![raw.x, raw.y, raw.w, raw.h].every(isFiniteNumber)) return false
   if ((raw.w as number) <= 0 || (raw.h as number) <= 0) return false
@@ -110,6 +116,12 @@ function isCanvasItem(item: unknown): boolean {
   ) return false
 
   if (kind === 'text') {
+    if (raw.workspaceTextFile !== undefined) {
+      const link = raw.workspaceTextFile as Record<string, unknown> | null
+      if (!link || typeof link !== 'object' || Array.isArray(link) || link.version !== 1
+        || !['projectId', 'bindingId', 'path'].every(key => typeof link[key] === 'string' && (link[key] as string).length > 0 && (link[key] as string).length <= 500)
+        || Object.keys(link).some(key => !['version', 'projectId', 'bindingId', 'path'].includes(key))) return false
+    }
     if (raw.crop !== undefined) return false
     if (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > MAX_TEXT)) return false
     // у текста src быть не должно; если есть — только /media/ (на будущее)

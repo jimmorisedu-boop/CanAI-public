@@ -9,7 +9,7 @@ import type { CanvasItem } from '../konva/types'
 import { useContentVersion } from '../konva/useStore'
 import { notify } from '../notifications'
 import { closeCompare, type CompareViewing } from './compareBus'
-import { panelLabel, panelSubLabel } from './compareLabels'
+import { comparisonName, panelLabel, panelSubLabel } from './compareLabels'
 import { compareLayout, visibleSlice, wrapCursor, type CompareKind, type CompareLayout } from './compareLayout'
 import { DEFAULT_FACE_THRESHOLD } from './faceMath'
 import { FaceSimilarityChip, useFaceSimilarity } from './FaceSimilarityChip'
@@ -120,10 +120,7 @@ export function CompareViewer({
   // глаз ловит смещение лучше, чем при обычном тумблере.
   const [showBaseline, setShowBaseline] = useState(false)
   const [peek, setPeek] = useState(false)
-  // Подсказка клавиш нужна при входе в просмотрщик, но не должна постоянно
-  // лежать поверх кадра. После короткого покоя она только бледнеет — геометрия
-  // не двигается, поэтому общая ось glass-панелей остаётся стабильной.
-  const [controlsResting, setControlsResting] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   // буфер набора метки цифрами (см. pushMarkDigit)
   const markBufferRef = useRef('')
   const markTargetRef = useRef<string | null>(null)
@@ -242,23 +239,6 @@ export function CompareViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidates.length, layout, cursor, mode])
 
-  useEffect(() => {
-    let timer: number | null = null
-    const wakeControls = () => {
-      setControlsResting(false)
-      if (timer !== null) window.clearTimeout(timer)
-      timer = window.setTimeout(() => setControlsResting(true), 2800)
-    }
-    wakeControls()
-    window.addEventListener('pointermove', wakeControls, { passive: true })
-    window.addEventListener('keydown', wakeControls, true)
-    return () => {
-      if (timer !== null) window.clearTimeout(timer)
-      window.removeEventListener('pointermove', wakeControls)
-      window.removeEventListener('keydown', wakeControls, true)
-    }
-  }, [])
-
   const current = candidates[wrapCursor(cursor, candidates.length)]
 
   // Сходство лиц считаем только для видимой пары картинок. Нет лиц — плашки
@@ -374,82 +354,45 @@ export function CompareViewer({
     )
   }
 
+  const materialName = (item: CanvasItem) => comparisonName(item, models) || t(item.kind === 'video' ? 'Video' : 'Image')
   const shown = visibleSlice(baseline, candidates, cursor, layout)
-  const labels = shown.map((item, index) => panelLabel(item, models, index === 0))
+  const labels = shown.map((item, index) => `${index === 0 ? 'A' : 'B'} · ${t(index === 0 ? 'Source' : 'Candidate')} · ${materialName(item)}`)
   // имена для блока ролей в шапке: у исходника это файл, у кандидата — модель
   const baselineName = panelSubLabel(baseline, true) || panelLabel(baseline, models, true)
   const candidateName = panelLabel(current, models, false)
   const shownIsBaseline = peek ? !showBaseline : showBaseline
+  const activeSide = layout === 'overlay' && overlayMode === 'toggle' ? (shownIsBaseline ? 'a' : 'b') : null
+  const splitPair = layout === 'side-by-side' || overlayMode === 'wipe'
 
   return (
     <div
       ref={dialogRef}
       tabIndex={-1}
-      className={`compare-overlay ${layout === 'side-by-side' ? 'is-panels' : ''} ${kinds.includes('video') ? 'has-player' : ''} ${controlsResting ? 'is-resting' : ''}`}
+      className={`compare-overlay ${layout === 'side-by-side' ? 'is-panels' : ''} ${kinds.includes('video') ? 'has-player' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={t('Comparison')}
     >
-      <header className="compare-head">
-        {/* Кто есть кто — одним блоком, строка под строкой: роль слева, имя
-            справа. В «Переключении» подсвечена та строка, что сейчас на
-            экране, поэтому при подглядке видно, на что именно смотришь. */}
-        <div className="compare-head-main">
-          <div className={`compare-role-row ${layout === 'overlay' && overlayMode === 'toggle' && shownIsBaseline ? 'on' : ''}`}>
-            <span className="compare-role">{t('Source')}</span>
-            <span className="compare-role-name" title={baselineName}>{baselineName}</span>
-            {session.pulledIn && <span className="compare-role-note">{t('by lineage')}</span>}
-          </div>
-          <div className={`compare-role-row ${layout === 'overlay' && overlayMode === 'toggle' && !shownIsBaseline ? 'on' : ''}`}>
-            <span className="compare-role">{t('Candidate')}</span>
-            <span className="compare-role-name" title={candidateName}>{candidateName}</span>
-            {candidates.length > 1 && (
-              <span className="compare-role-note">
-                {wrapCursor(cursor, candidates.length) + 1} of {candidates.length}
+      <div className="compare-toolbar" role="toolbar" aria-label={t('Comparison')}>
+        <div className="compare-pair" role="group" aria-label={t('Comparison pair')}>
+          {([{ side: 'a', item: baseline, role: 'Source' }, { side: 'b', item: current, role: 'Candidate' }] as const).map(({ side, item, role }) => (
+            <div className="compare-pair-side" key={side} data-compare-side={side} data-active={activeSide === side || undefined} title={item.name || item.prompt || materialName(item)}>
+              {item.kind === 'video' ? <video src={item.src} muted playsInline preload="metadata" aria-hidden="true" /> : <img src={item.src} alt="" />}
+              <span className="compare-pair-caption">
+                <span className="compare-pair-role"><b>{side.toUpperCase()}</b> · {t(role)}
+                  {(splitPair || activeSide === side) && <span className="compare-pair-position">{splitPair ? t(side === 'a' ? 'Left' : 'Right') : t('On screen')}</span>}
+                </span>
+                <span className="compare-pair-name">{materialName(item)}</span>
               </span>
-            )}
-            {/* метка видна сразу и не исчезает — цифра ставится вслепую,
-                и без этого непонятно, сработало ли вообще */}
-            {current.mark != null && (
-              <span className="compare-mark" title={t('Group-export label')}>
-                {current.mark}
-              </span>
-            )}
-          </div>
-          {/* Сходство — ТРЕТЬЯ СТРОКА того же блока, а не отдельная плашка:
-              рядом с «Исходник» и «Кандидат» она обязана читаться как их
-              продолжение — та же колонка подписи, тот же кегль. Своей рамки и
-              фона у неё нет, тон несёт точка. */}
-          {faceState.kind !== 'off' && (
-            <div className="compare-role-row">
-              <span className="compare-role">{t('Similarity')}</span>
-              <FaceSimilarityChip
-                state={preparing ? { kind: 'busy' } : faceState}
-                threshold={threshold}
-                onThreshold={setThreshold}
-                onEnable={() => void enableFaceModels()}
-                onPick={(side) => void startFacePick(side)}
-              />
             </div>
-          )}
+          ))}
         </div>
-
-        {picking && (
-          <FacePickOverlay
-            src={picking.src}
-            faces={picking.faces}
-            natural={picking.natural}
-            selected={picking.side === 'a' ? faceIndexA : faceIndexB}
-            title={picking.side === 'a' ? t('Source') : t('Candidate')}
-            onPick={(index) => {
-              if (picking.side === 'a') setFaceIndexA(index)
-              else setFaceIndexB(index)
-              setPicking(null)
-            }}
-            onCancel={() => setPicking(null)}
-          />
-        )}
-
+        <div className="compare-nav">
+          {candidates.length > 1 && <button className="icon-btn" aria-label={t('Previous')} onClick={() => setCursor((p) => wrapCursor(p - 1, candidates.length))}><IconPrev size={16} /></button>}
+          <span className="compare-cursor">{wrapCursor(cursor, candidates.length) + 1} / {candidates.length}</span>
+          {candidates.length > 1 && <button className="icon-btn" aria-label={t('Next')} onClick={() => setCursor((p) => wrapCursor(p + 1, candidates.length))}><IconNext size={16} /></button>}
+          {current.mark != null && <span className="compare-mark" title={t('Group-export label')}>{current.mark}</span>}
+        </div>
         {/* Раскладка есть только у видео: «Рядом» или «Штора» (у видео
             наложение и есть штора). У фото её нет вовсе — только наложение
             (решение пользователя 11.09.2026). */}
@@ -492,32 +435,57 @@ export function CompareViewer({
           </div>
         )}
 
-        {/* Выход подписан, а не спрятан в подсказке: из полноэкранного режима
-            над холстом надо видеть, как выйти, — так же, как из таймлайна. */}
+        <button type="button" className="compare-details-toggle" aria-expanded={detailsOpen} aria-controls={hasVideo ? 'compare-details compare-playback-options' : 'compare-details'} onClick={() => setDetailsOpen((open) => !open)}>{t('Details')}</button>
         <button type="button" className="compare-close" aria-label={t('Close comparison (Esc)')} onClick={closeCompare}>
-          <IconClose size={14} />{t('Esc — exit')}
+          <IconClose size={14} /><span className="compare-exit-label">{t('Esc — exit')}</span>
         </button>
-      </header>
-
-      <div className="compare-body">
-        {layout === 'overlay' ? (
-          <CompareOverlayView
-            baseline={baseline}
-            candidate={current}
-            mode={overlayMode}
-            // подглядка на удержании пробела показывает противоположный кадр
-            showBaseline={peek ? !showBaseline : showBaseline}
-          />
-        ) : (
-          <ComparePanelsView items={shown} labels={labels} />
-        )}
       </div>
 
+      <section className="compare-details" id="compare-details" aria-label={t('Comparison details')} hidden={!detailsOpen}>
+        <div className="compare-head">
+        <div className="compare-head-main">
+          <div className={`compare-role-row ${layout === 'overlay' && overlayMode === 'toggle' && shownIsBaseline ? 'on' : ''}`}>
+            <span className="compare-role">{t('Source')}</span>
+            <span className="compare-role-name" title={baselineName}>{baselineName}</span>
+            {session.pulledIn && <span className="compare-role-note">{t('by lineage')}</span>}
+          </div>
+          <div className={`compare-role-row ${layout === 'overlay' && overlayMode === 'toggle' && !shownIsBaseline ? 'on' : ''}`}>
+            <span className="compare-role">{t('Candidate')}</span>
+            <span className="compare-role-name" title={candidateName}>{candidateName}</span>
+            {candidates.length > 1 && (
+              <span className="compare-role-note">
+                {wrapCursor(cursor, candidates.length) + 1} of {candidates.length}
+              </span>
+            )}
+            {/* метка видна сразу и не исчезает — цифра ставится вслепую,
+                и без этого непонятно, сработало ли вообще */}
+            {current.mark != null && (
+              <span className="compare-mark" title={t('Group-export label')}>
+                {current.mark}
+              </span>
+            )}
+          </div>
+          {/* Сходство — ТРЕТЬЯ СТРОКА того же блока, а не отдельная плашка:
+              рядом с «Исходник» и «Кандидат» она обязана читаться как их
+              продолжение — та же колонка подписи, тот же кегль. Своей рамки и
+              фона у неё нет, тон несёт точка. */}
+          {faceState.kind !== 'off' && (
+            <div className="compare-role-row">
+              <span className="compare-role">{t('Similarity')}</span>
+              <FaceSimilarityChip
+                state={preparing ? { kind: 'busy' } : faceState}
+                threshold={threshold}
+                onThreshold={setThreshold}
+                onEnable={() => void enableFaceModels()}
+                onPick={(side) => void startFacePick(side)}
+              />
+            </div>
+          )}
+        </div>
+
+        </div>
       {candidates.length > 1 && (
         <div className="compare-strip">
-          <button className="icon-btn" aria-label={t('Previous')} onClick={() => setCursor((p) => wrapCursor(p - 1, candidates.length))}>
-            <IconPrev size={16} />
-          </button>
           {candidates.map((item, index) => (
             <button
               key={item.id}
@@ -529,9 +497,6 @@ export function CompareViewer({
               {item.mark != null && <span className="compare-thumb-mark">{item.mark}</span>}
             </button>
           ))}
-          <button className="icon-btn" aria-label={t('Next')} onClick={() => setCursor((p) => wrapCursor(p + 1, candidates.length))}>
-            <IconNext size={16} />
-          </button>
         </div>
       )}
 
@@ -568,6 +533,38 @@ export function CompareViewer({
         <i className="compare-hint-separator" aria-hidden="true" />
         <span className="compare-hint-item"><kbd>{t('Esc')}</kbd></span>
       </footer>
+      </section>
+      <div className="compare-body">
+        {layout === 'overlay' ? (
+          <CompareOverlayView
+            baseline={baseline}
+            candidate={current}
+            mode={overlayMode}
+            showOptions={detailsOpen}
+            // подглядка на удержании пробела показывает противоположный кадр
+            showBaseline={peek ? !showBaseline : showBaseline}
+          />
+        ) : (
+          <ComparePanelsView items={shown} labels={labels} showOptions={detailsOpen} />
+        )}
+      </div>
+        {picking && (
+          <FacePickOverlay
+            src={picking.src}
+            faces={picking.faces}
+            natural={picking.natural}
+            selected={picking.side === 'a' ? faceIndexA : faceIndexB}
+            title={picking.side === 'a' ? t('Source') : t('Candidate')}
+            onPick={(index) => {
+              if (picking.side === 'a') setFaceIndexA(index)
+              else setFaceIndexB(index)
+              setPicking(null)
+            }}
+            onCancel={() => setPicking(null)}
+          />
+        )}
+
+
     </div>
   )
 }

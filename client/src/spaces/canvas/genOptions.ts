@@ -1,80 +1,64 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { AUTO_BY_REF_PARAMS, autoMeansUnset } from './autoParam'
 import { effectiveModel } from './effectiveModel'
 import { api } from '../../api'
+import { createCatalogResource } from './catalogResource'
 import type { CatalogDefaults, CatalogModel, JobKind, ParamSpec, ProjectSource } from '../../types'
 
-// Опции генерации промпт-бара (как в Krea/Mixboard: модель и размер прямо у
-// поля ввода). Каталог грузится один раз на сессию.
+export { CATALOG_AUTO_RETRY_DELAYS_MS, catalogErrorReason } from './catalogResource'
+export type { CatalogErrorReason } from './catalogResource'
 
 type CatalogSnapshot = { models: CatalogModel[]; defaults?: CatalogDefaults }
-const cache: Record<ProjectSource, CatalogSnapshot | null> = { local: null, cloud: null }
-const pending: Record<ProjectSource, Promise<CatalogSnapshot> | null> = { local: null, cloud: null }
-const catalogListeners = new Set<() => void>()
-export function notifyCatalogChanged(): void {
-  cache.local = cache.cloud = null
-  pending.local = pending.cloud = null
-  for (const listener of catalogListeners) listener()
+
+async function readCatalog(projectSource: ProjectSource): Promise<CatalogSnapshot> {
+  const r = await (api.models())
+  if (!Array.isArray(r.models)) throw new Error('Invalid model catalog response')
+  // The team catalog needs its price fields translated before quoting.
+  const models = r.models
+  const localResponse = r as { models: CatalogModel[]; defaults?: CatalogDefaults }
+  return { models, defaults: projectSource === 'local' ? localResponse.defaults : undefined }
+}
+
+const catalogs = {
+  local: createCatalogResource(() => readCatalog('local')),
+  cloud: createCatalogResource(() => readCatalog('cloud')),
+}
+const EMPTY_MODELS: CatalogModel[] = []
+
+export function notifyCatalogChanged(source?: ProjectSource): void {
+  for (const next of source ? [source] : ['local', 'cloud'] as const) catalogs[next].invalidate()
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('canai:catalog-changed'))
 }
 
-// Ошибка загрузки каталога больше не глотается: раньше дропдаун моделей просто
-// оставался пустым без объяснения. Теперь бар показывает плашку с «Повторить».
-export function useCatalogModels(projectSource: ProjectSource = 'local'): {
-  models: CatalogModel[]
-  defaults?: CatalogDefaults
-  catalogError: boolean
-  retryCatalog: () => void
-} {
-  const [snapshot, setSnapshot] = useState<CatalogSnapshot>(cache[projectSource] ?? { models: [] })
-  const [catalogError, setCatalogError] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    const refresh = () => setAttempt(value => value + 1)
-    catalogListeners.add(refresh)
-    return () => { catalogListeners.delete(refresh) }
-  }, [])
+export function resetCatalogCacheForTests(): void {
+  catalogs.local.invalidate(false)
+  catalogs.cloud.invalidate(false)
+}
 
+export function loadCatalogSnapshot(projectSource: ProjectSource): Promise<CatalogSnapshot> {
+  return catalogs[projectSource].load()
+}
+
+export function useCatalogModels(projectSource: ProjectSource = 'local') {
+  const resource = catalogs[projectSource]
+  const snapshot = useSyncExternalStore(resource.subscribe, resource.getSnapshot, resource.getSnapshot)
   useEffect(() => {
-    if (cache[projectSource]) {
-      setSnapshot(cache[projectSource] ?? { models: [] })
-      setCatalogError(false)
-      return
-    }
-    let alive = true
-    const request = pending[projectSource] ??= (api.models()).then((r) => {
-      // ⚠️ У сетевого каталога цена приходит плоскими полями, и без перевода
-      // она пропадает с кнопки, а порог дорогой генерации не срабатывает.
-      const models = r.models
-      const localResponse = r as { models: CatalogModel[]; defaults?: CatalogDefaults }
-      const next = {
-        models,
-        defaults: projectSource === 'local' ? localResponse.defaults : undefined,
-      }
-      cache[projectSource] = next
-      return next
-    })
-    request
-      .then((next) => {
-        if (!alive) return
-        setSnapshot(next)
-        setCatalogError(false)
-      })
-      .catch(() => {
-        if (!alive) return
-        pending[projectSource] = null // сброс, чтобы «Повторить» запросил заново
-        setCatalogError(true)
-      })
+    void resource.load().catch(() => {})
+    const recover = () => resource.recover()
+    window.addEventListener('online', recover)
+    window.addEventListener('focus', recover)
     return () => {
-      alive = false
+      window.removeEventListener('online', recover)
+      window.removeEventListener('focus', recover)
     }
-  }, [attempt, projectSource])
-
+  }, [resource])
   return {
-    models: snapshot.models,
-    defaults: snapshot.defaults,
-    catalogError,
-    retryCatalog: () => setAttempt((a) => a + 1),
+    models: snapshot.data?.models ?? EMPTY_MODELS,
+    defaults: snapshot.data?.defaults,
+    catalogError: snapshot.phase === 'error',
+    catalogErrorReason: snapshot.errorReason,
+    catalogLoading: snapshot.phase === 'idle' || snapshot.phase === 'loading',
+    retryCatalog: resource.retry,
   }
 }
 
@@ -225,7 +209,7 @@ export function estimatedAspectRatio(
  */
 export function modelDisplayName(modelId: string | undefined): string {
   if (!modelId) return ''
-  for (const snapshot of [cache.local, cache.cloud]) {
+  for (const snapshot of [catalogs.local.getSnapshot().data, catalogs.cloud.getSnapshot().data]) {
     const found = snapshot?.models.find((model) => model.id === modelId)
     if (found?.name) return found.name
   }

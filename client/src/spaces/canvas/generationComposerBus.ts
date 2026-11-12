@@ -1,8 +1,11 @@
 import type { SelectionRef } from './konva/selection'
 
 export interface GenerationComposerRequest {
+  generationTarget?: import('../../../../packages/assistant-generation/contract.js').GenerationTarget
   prompt: string
   refs: SelectionRef[]
+  /** A proposed single result must not inherit a previous batch count. */
+  singleResult?: boolean
 }
 
 export interface GenerationComposerHandler {

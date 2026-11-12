@@ -1,5 +1,11 @@
 /* Assistant reading: narrow screens and reduced motion. */
 
+/* The drawer owns scrolling while open, so revealing a row menu cannot move
+   the entire prompt panel and carry the drawer header above the viewport. */
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar.is-assistant:has(.prompt-chat-drawer-layer) {
+  overflow: clip;
+}
+
 @media (max-width: 600px) {
   .prompt-dock.has-assistant:not(.is-collapsed) {
     bottom: 6px;
@@ -8,13 +14,13 @@
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar.is-assistant {
-    max-height: calc(100dvh - 12px);
+    max-height: calc(100dvh - 72px);
     padding: var(--space-3) var(--space-2);
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar > .pane-tabs,
   .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs {
-    max-width: calc(100% - 80px);
+    max-width: calc(100% - 136px);
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-header-actions {
@@ -31,14 +37,14 @@
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-header-actions .prompt-collapse-btn {
-    width: var(--control-h-compact);
-    min-width: var(--control-h-compact);
-    height: var(--control-h-compact);
-    min-height: var(--control-h-compact);
+    width: var(--control-h-emphasis);
+    min-width: var(--control-h-emphasis);
+    height: var(--control-h-emphasis);
+    min-height: var(--control-h-emphasis);
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-messages {
-    padding-inline: var(--space-3);
+    padding-inline: 0;
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-message.user {
@@ -50,6 +56,11 @@
     gap: var(--space-1);
   }
 
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head .icon-btn,
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head select {
+    min-height: var(--control-h-emphasis);
+  }
+
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head strong {
     flex-basis: 120px;
   }
@@ -59,8 +70,8 @@
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .prompt-actions {
-    display: grid;
-    grid-template-columns: var(--control-h-emphasis) minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
   }
 
@@ -69,28 +80,58 @@
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .gen-controls {
-    grid-column: 1;
-    grid-row: 2;
+    flex: none;
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .assistant-macros {
-    grid-column: 1 / -1;
-    grid-row: 1;
+    flex: 1 0 auto;
     min-width: 0;
-    width: 100%;
+    width: auto;
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .ask {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
+    flex: none;
+    margin-left: auto;
+    width: auto;
     max-width: 100%;
   }
 
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head .icon-btn {
+    min-width: var(--control-h-emphasis);
+  }
+
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-memory-notice summary {
+    min-height: var(--control-h-emphasis);
+  }
 
 }
 
+/* Keep a readable history when the fixed rows exceed the available height.
+   The whole panel scrolls in a short window; the conversation no longer has
+   to surrender its last line to the composer. */
+@media (max-width: 600px) and (max-height: 600px), (max-height: 420px) {
+  .prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar.is-assistant {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf:not(.is-collapsed) {
+    flex: none;
+    min-height: 280px;
+  }
+}
+
+@media (max-height: 520px) {
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .prompt-input-wrap textarea {
+    max-height: min(128px, 28dvh);
+  }
+}
+
 @media (max-width: 420px) {
+  .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs > button {
+    padding-inline: var(--space-2);
+  }
+
   .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs > button > svg {
     display: none;
   }

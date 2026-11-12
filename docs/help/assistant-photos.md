@@ -14,19 +14,19 @@ Drop or paste the photo on the Canvas and wait until its card appears.
 
 ### 2. Select and drag references
 
-Select one or more media or text cards, then drag from any selected card to any part of the Assistant pane. Every supported selection is added to the draft attachments; the Canvas cards stay in place.
+Drag one or more selected media or text cards onto any part of Assistant. The pane highlights and shows Release to attach references. Release to add them to the draft; the Canvas cards stay in place.
 
 ![Attach Canvas references to Assistant: Select and drag references](../../client/public/help/assistant-photos-2.svg)
 
 ### 3. Or click an Assets thumbnail
 
-With Assistant open, click the pinned thumbnail in Assets to add it to the composer.
+With Assistant open, click a pinned Assets thumbnail to add it. You can mix Canvas images and Assets in one message, up to 8 references total. The same order is used when sending.
 
 ![Add photos to Assistant: Click an Assets thumbnail](../../client/public/help/assistant-photos-3.svg)
 
 ### 4. Check the draft attachments
 
-Confirm the supported references appear in the draft attachments. Dropping adds them to the draft; it does not send the Assistant message.
+Confirm the supported references appear in the draft attachments. Dropping adds them to the draft; press Enter or Send when ready.
 
 ![Attach Canvas references to Assistant: Check the draft attachments](../../client/public/help/assistant-photos-4.svg)
 

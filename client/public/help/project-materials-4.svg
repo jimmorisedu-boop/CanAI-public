@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+<title id="title">PDF and scanned project references</title>
+<desc id="desc">The Project materials window lists a ready PDF, a scanned image being read, and a failed PDF with a Retry button. Original preserves the uploaded file; Open text opens extracted pages.</desc>
+<rect width="960" height="540" rx="16" fill="#141416"/>
+<g font-family="Arial,sans-serif">
+<rect x="32" y="24" width="896" height="492" rx="12" fill="#202127" stroke="#42464f"/>
+<text x="64" y="72" fill="#f4f4f5" font-size="24">Project materials</text>
+<text x="64" y="104" fill="#afb3bf" font-size="16">PDF and images</text>
+<rect x="658" y="84" width="238" height="36" rx="6" fill="#30343d"/><text x="676" y="108" fill="#f4f4f5" font-size="16">Import PDF or images</text>
+<text x="64" y="148" fill="#afb3bf" font-size="14">Search extracted text. Keep the original. Up to 32 MB and 80 pages.</text>
+<path d="M64 170 H896 M64 276 H896 M64 382 H896" stroke="#42464f"/>
+<text x="64" y="207" fill="#f4f4f5" font-size="18">Approved brief.pdf</text><text x="64" y="239" fill="#afb3bf" font-size="14">3 pages · text ready</text>
+<rect x="654" y="200" width="110" height="36" rx="6" fill="#30343d"/><text x="672" y="224" fill="#f4f4f5" font-size="15">Open text</text>
+<rect x="780" y="200" width="116" height="36" rx="6" fill="#30343d"/><text x="802" y="224" fill="#f4f4f5" font-size="15">Original</text>
+<text x="64" y="313" fill="#f4f4f5" font-size="18">Reference scan.jpg</text><text x="64" y="345" fill="#afb3bf" font-size="14">Reading document…</text>
+<rect x="780" y="306" width="116" height="36" rx="6" fill="#30343d"/><text x="802" y="330" fill="#f4f4f5" font-size="15">Original</text>
+<text x="64" y="419" fill="#f4f4f5" font-size="18">Locked source.pdf</text><text x="64" y="451" fill="#afb3bf" font-size="14">The original is preserved. Try an unlocked PDF.</text>
+<rect x="654" y="412" width="110" height="36" rx="6" fill="#30343d"/><text x="688" y="436" fill="#f4f4f5" font-size="15">Retry</text>
+<rect x="780" y="412" width="116" height="36" rx="6" fill="#30343d"/><text x="802" y="436" fill="#f4f4f5" font-size="15">Original</text>
+</g></svg>

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { IconMenu } from '../../ui/icons'
 import { useT } from '../../i18n/context.js'
 
 
@@ -135,7 +136,7 @@ export function AssistantPicker({
             disabled={disabled || busy}
             onClick={onManage}
           >
-            ⋯
+            <IconMenu size={16} aria-hidden="true" />
           </button>
         )}
       </div>

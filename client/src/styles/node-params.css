@@ -56,6 +56,13 @@
   line-height: 1.4;
 }
 
+.param-textarea.is-compact { flex-direction: row; align-items: flex-start; gap: 8px; }
+.param-textarea.is-compact textarea { flex: 1; min-width: 0; min-height: 32px; }
+.param-textarea.is-compact .param-expand { flex: none; align-self: flex-start; min-height: 32px; margin: 0; }
+@media (max-width: 600px) {
+  .param-textarea.is-compact textarea, .param-textarea.is-compact .param-expand { min-height: 44px; }
+}
+
 .param-expand {
   align-self: flex-end;
   display: inline-flex;
@@ -107,7 +114,7 @@
 .param-editor-head strong {
   flex: 1;
   font-size: var(--text-body);
-  font-weight: 800;
+  font-weight: 600;
   color: var(--text);
 }
 

@@ -9,6 +9,11 @@
   overflow: auto;
   padding: var(--space-4);
   border-radius: var(--radius-panel);
+  box-sizing: border-box;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .macro-lib > header {
@@ -21,6 +26,7 @@
 .macro-lib h2 {
   margin: 0;
   font-size: var(--text-title-sm);
+  font-weight: 600;
 }
 
 .macro-lib-count {
@@ -41,10 +47,11 @@
   color: var(--accent-text);
   font: inherit;
   font-size: var(--text-secondary);
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .macro-lib-add:hover:not(:disabled) {
@@ -56,6 +63,18 @@
 .macro-lib-add:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.macro-lib .macro-lib-add-secondary {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.macro-lib .macro-lib-add-secondary:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text);
 }
 
 .macro-lib-close {
@@ -72,6 +91,7 @@
   background: none;
   color: var(--text-3);
   cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .macro-lib-close:hover {
@@ -83,11 +103,12 @@
    список «Мои» / «Общие» читался как ошибка; тревожный тон — только у
    разделов-предупреждений («Не видно в баре», «Осталось от прежней версии»). */
 .macro-lib-section {
-  margin-top: 10px;
+  margin-top: 8px;
   padding-bottom: 4px;
   font-size: var(--text-micro);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
   color: var(--text-3);
 }
 
@@ -262,7 +283,7 @@
   font-size: var(--text-title-sm);
   line-height: 1;
   cursor: pointer;
-  transition: var(--transition-smooth);
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .macro-lib-more:hover:not(:disabled),
@@ -287,8 +308,9 @@
   padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-lg);
+  box-sizing: border-box;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
 }
 
 .macro-lib-menu button {
@@ -349,13 +371,53 @@
 @media (max-width: 520px) {
   .macro-lib {
     width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
     padding: var(--space-3);
   }
 
   .macro-lib-add {
     width: 100%;
     justify-content: center;
+  }
+}
+
+@media (max-width: 600px) {
+  .macro-lib-close {
+    width: var(--compact-target);
+    min-width: var(--compact-target);
+    height: var(--compact-target);
+  }
+
+  .macro-lib-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-content: flex-start;
+  }
+
+  .macro-lib-text {
+    flex: 1 1 calc(100% - 32px);
+    min-width: calc(100% - 32px);
+  }
+
+  .macro-lib-rename {
+    width: 100%;
+    min-height: var(--compact-target);
+  }
+
+  .macro-lib .macro-lib-fix,
+  .macro-lib .macro-lib-word {
+    min-height: var(--compact-target);
+  }
+
+  .macro-lib .macro-lib-more,
+  .macro-lib .macro-lib-act {
+    width: var(--compact-target);
+    min-width: var(--compact-target);
+    height: var(--compact-target);
+  }
+
+  .macro-lib-add {
+    min-height: var(--compact-target);
   }
 }
 

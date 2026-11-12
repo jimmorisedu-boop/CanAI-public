@@ -1,4 +1,6 @@
+import { validateSeriesReview } from './workspace-series-review.js'
 import crypto from 'node:crypto'
+import { canonicalAgentCanvasItem } from '../../../packages/workspace-changes/canvas.js'
 import type {
   AgentCheckpointPayload,
   AgentDecisionPayload,
@@ -18,6 +20,7 @@ import { ManagedProcess } from './host-process.js'
 import { AgentHostError, TERMINAL, checkIdentifier, clone, errorPayload, hash, outcomeState } from './host-shared.js'
 import { assertFinishedState, assertProgressState, assertToolState } from './host-state.js'
 import { sameRefs } from './generation-broker-helpers.js'
+import { safeWorkspacePathForLog, type WorkspaceFileTool } from '../workspaceFileTools.js'
 
 export interface HostProtocolContext {
   readonly journal: AgentTaskJournal
@@ -31,7 +34,7 @@ export interface HostProtocolContext {
   writeEnvelope(managed: ManagedProcess, message: AgentEnvelope): void
   writeHostAck(managed: ManagedProcess, acceptedMessageId: string, eventCursor: number): void
   writeToolResult(managed: ManagedProcess, request: AgentEnvelope, receipt: AgentTaskRecord['receipts'][number]): void
-  wireReceipt(receipt: AgentTaskRecord['receipts'][number]): Record<string, unknown>
+  wireReceipt(receipt: AgentTaskRecord['receipts'][number], options?: { preserveResult?: boolean }): Record<string, unknown>
   startPayload(task: AgentTaskRecord): AgentStartPayload
   brokerTask(task: AgentTaskRecord): AgentTaskRecord
   verifyCheckpoint(task: AgentTaskRecord, checkpoint: AgentCheckpointPayload): Promise<void>
@@ -58,9 +61,15 @@ function assertGenerationSpecEcho(spec: AgentReviewPayload['generationSpec']): v
   }
 }
 
+function isWorkspaceTool(tool: AgentTool): tool is Extract<AgentTool, `workspace.${string}`> {
+  return tool.startsWith('workspace.')
+}
+
 /** Validates and dispatches the NDJSON protocol; task lifecycle stays in AgentHost. */
 export class AgentProtocolDispatcher {
   private readonly pendingTools = new Map<string, PendingToolRequest>()
+  /** Broker calls outlive the child-process message that admitted them. */
+  private readonly inFlight = new Map<string, Set<Promise<unknown>>>()
   /**
    * The protocol callback must not hold AgentTaskJournal.withTaskLock while a
    * broker performs an external call: the broker itself needs durable journal
@@ -78,6 +87,15 @@ export class AgentProtocolDispatcher {
     if (!pending) return
     this.pendingTools.delete(key)
     this.context.writeToolResult(pending.managed, pending.request, receipt)
+  }
+
+  /** Lifecycle uses this before finalising a no-process cancellation. */
+  async waitForTaskOperations(taskId: string): Promise<void> {
+    while (true) {
+      const pending = this.inFlight.get(taskId)
+      if (!pending || pending.size === 0) return
+      await Promise.allSettled([...pending])
+    }
   }
 
   async handleLine(taskId: string, managed: ManagedProcess, line: string): Promise<void> {
@@ -127,11 +145,26 @@ export class AgentProtocolDispatcher {
     const fresh = await this.context.require(task.taskId)
     const start = this.context.startPayload(fresh)
     if (fresh.checkpoint) {
+      const checkpointState = fresh.checkpoint.state && typeof fresh.checkpoint.state === 'object'
+        ? fresh.checkpoint.state as Record<string, unknown>
+        : {}
+      const preserveReceiptIds = new Set<string>()
+      const pendingToolPlan = Array.isArray(checkpointState.pendingToolPlan) ? checkpointState.pendingToolPlan : []
+      for (const row of pendingToolPlan) {
+        if (row && typeof row === 'object' && typeof (row as Record<string, unknown>).operationId === 'string') preserveReceiptIds.add((row as Record<string, unknown>).operationId as string)
+      }
+      const cursor = checkpointState.cursor && typeof checkpointState.cursor === 'object' ? checkpointState.cursor as Record<string, unknown> : null
+      const iteration = cursor && Number.isSafeInteger(cursor.iteration) ? Number(cursor.iteration) : Number(checkpointState.iteration)
+      const operationIds = checkpointState.operationIds && typeof checkpointState.operationIds === 'object' ? checkpointState.operationIds as Record<string, unknown> : {}
+      const pendingLlm = (checkpointState.phase === 'thinking' || cursor?.phase === 'before-llm') && typeof operationIds[`llm-${iteration}`] === 'string'
+        ? operationIds[`llm-${iteration}`] as string
+        : undefined
+      if (pendingLlm) preserveReceiptIds.add(pendingLlm)
       this.context.sendOrQueue(task.taskId, this.context.makeHostEnvelope(fresh, 'task.resume', {
         start,
         checkpoint: fresh.checkpoint,
         decisions: fresh.decisions,
-        receipts: fresh.receipts.map((receipt) => this.context.wireReceipt(receipt)),
+        receipts: fresh.receipts.map((receipt) => this.context.wireReceipt(receipt, { preserveResult: preserveReceiptIds.has(receipt.operationId) })),
         eventCursor: fresh.eventCursor,
       }))
     } else {
@@ -182,7 +215,20 @@ export class AgentProtocolDispatcher {
   private async onToolRequest(task: AgentTaskRecord, managed: ManagedProcess, message: AgentEnvelope): Promise<void> {
     const payload = message.payload as Record<string, unknown>
     const operationId = checkIdentifier(payload.operationId, 'operationId')
-    return this.withOperationLock(`${task.taskId}:${operationId}`, () => this.executeToolRequest(task, managed, message, operationId))
+    return this.trackOperation(task.taskId, () => this.withOperationLock(`${task.taskId}:${operationId}`, () => this.executeToolRequest(task, managed, message, operationId)))
+  }
+
+  private trackOperation<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
+    const pending = this.inFlight.get(taskId) ?? new Set<Promise<unknown>>()
+    this.inFlight.set(taskId, pending)
+    const promise = Promise.resolve().then(operation)
+    pending.add(promise)
+    const remove = () => {
+      pending.delete(promise)
+      if (pending.size === 0 && this.inFlight.get(taskId) === pending) this.inFlight.delete(taskId)
+    }
+    void promise.then(remove, remove)
+    return promise
   }
 
   private async executeToolRequest(task: AgentTaskRecord, managed: ManagedProcess, message: AgentEnvelope, operationId: string): Promise<void> {
@@ -209,11 +255,18 @@ export class AgentProtocolDispatcher {
     const fresh = await this.context.require(task.taskId)
     let executed: Awaited<ReturnType<AgentToolBroker['execute']>>
     try {
-      executed = await this.context.broker.execute(this.context.brokerTask(fresh), tool, args, operationId)
+      const workspaceExecution = isWorkspaceTool(tool) || (fresh.input.workspaceStage7 === true && (tool === 'artifact.publish' || tool === 'canvas.create_results'))
+        ? {
+          assertTaskActive: () => this.assertTaskActive(task.taskId),
+          canCommit: <T>(operation: () => Promise<T>) => this.canCommitWorkspace(task.taskId, operation),
+        }
+        : undefined
+      executed = await this.context.broker.execute(this.context.brokerTask(fresh), tool, args, operationId, workspaceExecution)
     } catch (error) {
       const failure = errorPayload(error)
-      const uncertain = failure.code === 'CLOUD_OUTCOME_UNCERTAIN' || failure.code === 'LLM_OUTCOME_UNCERTAIN' || failure.code === 'LLM_COST_INVALID' || failure.code === 'GENERATION_OUTCOME_UNCERTAIN' || failure.code === 'GENERATION_COST_INVALID'
-      const receipt = { operationId, tool, receiptId: `receipt-${crypto.randomUUID()}`, status: uncertain ? 'uncertain' as const : 'failed' as const, error: failure, argumentsHash, createdAt: this.context.now() }
+      const uncertain = failure.code === 'WORKSPACE_PACKAGE_STAGE_INTERRUPTED' || failure.code === 'CLOUD_OUTCOME_UNCERTAIN' || failure.code === 'LLM_OUTCOME_UNCERTAIN' || failure.code === 'LLM_COST_INVALID' || failure.code === 'GENERATION_OUTCOME_UNCERTAIN' || failure.code === 'GENERATION_COST_INVALID' || tool === 'workspace.stage_image_edit' && (fresh.input.workspaceStage13 === true || fresh.input.workspaceStage14 === true) && failure.code === 'WORKSPACE_IMAGE_STAGE_INTERRUPTED'
+      const path = isWorkspaceTool(tool) ? safeWorkspacePathForLog(tool as WorkspaceFileTool, args) : undefined
+      const receipt = { operationId, tool, receiptId: `receipt-${crypto.randomUUID()}`, status: uncertain ? 'uncertain' as const : 'failed' as const, error: failure, ...(path ? { result: { path } } : {}), argumentsHash, createdAt: this.context.now() }
       const updated = await this.context.journal.mutate(task.taskId, (entry) => { entry.receipts.push(receipt) }, { type: 'tool.result', payload: receipt as unknown as Record<string, unknown> })
       this.context.writeToolResult(managed, message, receipt)
       const accepted = await this.accept(updated, message, 'tool.failed', { operationId })
@@ -232,6 +285,12 @@ export class AgentProtocolDispatcher {
       }
       const updated = await this.context.journal.mutate(task.taskId, (entry) => {
         entry.receipts.push(pending)
+        if (tool === 'canvas.create_results' && entry.projectRef.source === 'local') {
+          entry.workspaceCanvasChanges ??= []
+          for (const item of executed.canvasItems ?? []) if (!entry.workspaceCanvasChanges.some(row => row.itemId === item.itemId)) {
+            entry.workspaceCanvasChanges.push({ itemId: item.itemId, operationId, after: canonicalAgentCanvasItem(item, task.taskId), delivered: false, applied: true })
+          }
+        }
         if (tool === 'canvas.create_results' && Array.isArray(executed.result.items)) {
           const items = executed.result.items as Array<Record<string, unknown>>
           const workspaceId = typeof executed.result.workspaceId === 'string' ? executed.result.workspaceId : ''
@@ -245,6 +304,11 @@ export class AgentProtocolDispatcher {
               itemId: item.itemId,
               revision: Number(item.revision),
               artifactId: item.artifactId,
+              ...(executed.canvasItems?.find(row => row.itemId === item.itemId) ? {
+                x: executed.canvasItems.find(row => row.itemId === item.itemId)!.x,
+                y: executed.canvasItems.find(row => row.itemId === item.itemId)!.y,
+                snapshot: canonicalAgentCanvasItem(executed.canvasItems.find(row => row.itemId === item.itemId)!, task.taskId),
+              } : {}),
             })
           }
         }
@@ -255,7 +319,9 @@ export class AgentProtocolDispatcher {
       this.context.writeHostAck(managed, message.messageId, accepted.eventCursor)
       return
     }
-    const result = executed.result
+    const result: Record<string, unknown> = tool === 'workspace.write_text' || tool === 'workspace.patch_text' || tool === 'workspace.edit_canvas_text' || tool === 'workspace.move_path' || tool === 'workspace.delete_path'
+      ? { ...executed.result, committedAt: this.context.now() }
+      : executed.result
     const receipt = { operationId, tool, receiptId: `receipt-${crypto.randomUUID()}`, status: 'succeeded' as const, result, argumentsHash, createdAt: this.context.now() }
     const render = tool === 'media.render' ? executed.mediaRender : undefined
     // Монтаж идёт минуты, и задачу за это время могли снять. Состояние
@@ -296,7 +362,15 @@ export class AgentProtocolDispatcher {
           updatedAt: receipt.createdAt,
         })
       }
-      if (tool === 'canvas.create_results' && Array.isArray(result.items)) entry.canvasItems.push(...clone(result.items) as AgentTaskRecord['canvasItems'])
+      if (tool === 'canvas.create_results' && Array.isArray(result.items)) {
+        if (entry.input.workspaceStage9 !== true) entry.canvasItems.push(...clone(result.items) as AgentTaskRecord['canvasItems'])
+        if (entry.projectRef.source === 'local') {
+          entry.workspaceCanvasChanges ??= []
+          for (const item of executed.canvasItems ?? []) if (!entry.workspaceCanvasChanges.some(row => row.itemId === item.itemId)) {
+            entry.workspaceCanvasChanges.push({ itemId: item.itemId, operationId, after: canonicalAgentCanvasItem(item, task.taskId), delivered: entry.input.workspaceStage9 !== true, applied: entry.input.workspaceStage9 !== true, index: item.index })
+          }
+        }
+      }
     }, { type: 'tool.result', payload: receipt as unknown as Record<string, unknown> })
     if (rejected && render) {
       // Без ссылки из журнала выпущенный файл — мусор в медиа.
@@ -309,6 +383,27 @@ export class AgentProtocolDispatcher {
     this.context.writeToolResult(managed, message, receipt)
     const accepted = await this.accept(updated, message, 'tool.accepted', { operationId, receiptId: receipt.receiptId })
     this.context.writeHostAck(managed, message.messageId, accepted.eventCursor)
+  }
+
+  /** Fast lifecycle check for read operations and operation admission. */
+  private async assertTaskActive(taskId: string): Promise<void> {
+    await this.context.journal.withTaskLock(taskId, async () => {
+      const current = await this.context.require(taskId)
+      if (TERMINAL.has(current.state) || current.state !== 'running') {
+        throw new AgentHostError('TASK_NOT_RUNNING', 'New workspace actions are forbidden in the current task state', 409)
+      }
+    })
+  }
+
+  /** Hold the Host task lock across the visible filesystem commit. */
+  private async canCommitWorkspace<T>(taskId: string, operation: () => Promise<T>): Promise<T> {
+    return this.context.journal.withTaskLock(taskId, async () => {
+      const current = await this.context.require(taskId)
+      if (TERMINAL.has(current.state) || current.state !== 'running') {
+        throw new AgentHostError('TASK_NOT_RUNNING', 'Workspace commit was stopped with the task', 409)
+      }
+      return operation()
+    })
   }
 
   private async withOperationLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -327,12 +422,17 @@ export class AgentProtocolDispatcher {
   }
 
   private async onReviewRequest(task: AgentTaskRecord, managed: ManagedProcess, message: AgentEnvelope): Promise<void> {
+    if(message.payload.stageId==='workspace-content-package'){
+      const plan=task.workspaceDraft?.contentPackage
+      if(task.input.workspaceStage16!==true||!plan||message.payload.reviewId!==plan.reviewId||message.payload.revision!==1)throw new AgentHostError('WORKSPACE_PACKAGE_REVIEW_INVALID','Review the exact saved content-package plan',409)
+    }
     await this.context.journal.withTaskLock(task.taskId, async () => {
       const current = await this.context.require(task.taskId)
       const payload = message.payload as unknown as AgentReviewPayload
       this.context.assertPermission(current, 'review.request')
       if (TERMINAL.has(current.state) || current.state === 'cancelling' || current.state === 'pausing' || current.state === 'paused') throw new AgentHostError('TASK_NOT_RUNNING', 'New approvals are forbidden in the current task state', 409)
       if (!Array.isArray(payload.decisions) || payload.decisions.length < 3) throw new AgentProtocolError('PROTOCOL_INVALID', 'review.decisions must contain 3 decisions')
+      if(payload.generationSpecs)validateSeriesReview(current,payload,args=>this.context.broker.computeGenerationSpec(current,args))
       if (Boolean(current.generationBudget?.pins?.length) && payload.generationSpec) {
         const spec = payload.generationSpec
         if (
@@ -402,11 +502,20 @@ export class AgentProtocolDispatcher {
       const outcome = payload.outcome
       if (outcome !== 'succeeded' && outcome !== 'failed' && outcome !== 'cancelled') throw new AgentProtocolError('PROTOCOL_INVALID', 'Invalid task.finished outcome')
       assertFinishedState(current)
+      if (outcome === 'succeeded' && current.input.workspaceStage16 === true && current.workspaceDraft?.contentPackage?.status !== 'ready') throw new AgentHostError('RESULT_NOT_DURABLE', 'The complete content package must be saved before finishing', 409)
+      if (outcome === 'succeeded' && current.input.workspaceStage7 === true && current.input.canvasReturnRequired === true && current.canvasItems.length === 0
+        && !(current.input.workspaceStage9 === true && current.workspaceCanvasChanges?.length)) throw new AgentHostError('RESULT_NOT_DURABLE', 'This task requires a saved result on the original board or in its private draft', 409)
       if (outcome === 'succeeded' && current.pendingCanvasItems.length > 0) throw new AgentHostError('RESULT_NOT_DURABLE', 'Canvas result has not been confirmed by a saved board', 409)
       const updated = await this.accept(current, message, 'task.finished', payload, (entry) => {
         assertFinishedState(entry)
         if (outcome === 'succeeded' && entry.pendingCanvasItems.length > 0) throw new AgentHostError('RESULT_NOT_DURABLE', 'Canvas result has not been confirmed by a saved board', 409)
-        entry.state = outcomeState(outcome)
+        entry.state = outcome==='failed'&&canRecoverWorkspaceLlm(entry,payload.error)?'paused':outcomeState(outcome)
+        if (entry.workspaceDraft && outcome === 'succeeded') entry.workspaceDraft.status = 'ready'
+        if (payload.output && typeof payload.output === 'object' && !Array.isArray(payload.output)) {
+          entry.output = clone(payload.output as Record<string, unknown>)
+        } else if (payload.output !== undefined) {
+          throw new AgentProtocolError('PROTOCOL_INVALID', 'task.finished.output must be an object')
+        }
         if (payload.error && typeof payload.error === 'object') entry.error = payload.error as AgentTaskRecord['error']
         entry.revision += 1
       })
@@ -432,3 +541,4 @@ export class AgentProtocolDispatcher {
     void this.context.failTask(taskId, { code: 'PROTOCOL_INVALID', message, retryable: false })
   }
 }
+import { canRecoverWorkspaceLlm } from './workspace-paid-recovery.js'

@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import { HELP_TOPICS, type HelpTopic } from '../../help/content/index'
 import { openHelp } from '../../help/helpBus'
-import { IconClose, IconFit, IconMinus } from '../../ui/icons'
+import { IconClose, IconExpand, IconCollapse } from '../../ui/icons'
 import type { CanvasStore } from './konva/canvasStore'
 import { useContentVersion } from './konva/useStore'
 import { requestOnboardingTarget, type OnboardingTarget } from './onboardingEvents'
@@ -106,7 +106,7 @@ function OnboardingHeader({
           title={viewLabel}
           onClick={() => actions.setView(expanded ? 'compact' : 'expanded')}
         >
-          {expanded ? <IconMinus aria-hidden="true" /> : <IconFit aria-hidden="true" />}
+          {expanded ? <IconCollapse aria-hidden="true" /> : <IconExpand aria-hidden="true" />}
         </button>
         <button
           type="button"

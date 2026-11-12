@@ -5,6 +5,7 @@
 // задать «своим endpoint'ом» — тип и дефолты подберутся автоматически.
 
 export type ModelKind = 'image' | 'video' | 'text' | 'audio' | 'other'
+import { gpt26EditModels } from './gpt26Models.js'
 import { CATALOG_REVISION, ADAPTER_VERSION } from './version.js'
 import { variantForImageCount } from './imageCapacity.js'
 import { GPT_IMAGE_2_QUALITY, GPT_IMAGE_25_QUALITY, GPT_IMAGE_INPUT_IMAGE_USD, gptImagePriceTable } from './gptImagePricing.js'
@@ -739,7 +740,7 @@ export const CATALOG: CatalogModel[] = [
 ]
 
 // дефолтная модель для каждого типа (когда конкретная не выбрана — напр. с канваса)
-CATALOG.push(...GPT_25_MODELS)
+CATALOG.push(...gpt26EditModels(GPT_EDIT_ASPECT, GPT_RESOLUTION), ...GPT_25_MODELS)
 for (const model of CATALOG) {
   model.contractRevision ??= CATALOG_REVISION
   model.adapterVersion ??= ADAPTER_VERSION

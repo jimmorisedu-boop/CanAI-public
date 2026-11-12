@@ -47,6 +47,67 @@
   ],
   "topics": [
     {
+      "id": "project-materials",
+      "category": "library",
+      "title": "Keep project materials with a board",
+      "summary": "Choose a project folder, keep materials together, and give the Assistant confirmed project memory.",
+      "keywords": [
+        "project folder",
+        "materials",
+        "brief",
+        "text documents",
+        "Markdown",
+        "versions"
+      ],
+      "steps": [
+        {
+          "title": "Open Materials",
+          "body": "Open the upper-right folder icon to see Project folder. Choose Project materials for Materials, Personal memory, search, and one import toolbar; the compact Project folder row keeps folder settings available without closing your draft.",
+          "image": "/help/project-materials-1.svg",
+          "alt": "Project folder dialog with Choose folder and a Project materials entry"
+        },
+        {
+          "title": "Select and connect a folder",
+          "body": "Choose a project folder, then use Connect folder to bind the selected path. CanAI shows Project folder connected and may show Copying project files… You can close this window. Check folder refreshes the status; Cancel leaves the previous folder.",
+          "image": "/help/project-materials-3.svg",
+          "alt": "Project folder panel with a schematic path, connected status, Check folder, Change folder, and Open folder"
+        },
+        {
+          "title": "Ask Assistant and prepare an action",
+          "body": "Click a reference thumbnail for a larger preview, full filename and role. Use arrows to browse, Esc to close. Add to canvas imports originals. Prepare generation fills the generator; check the price before launch.",
+          "image": "/help/project-materials-7.svg",
+          "alt": "Assistant action showing reference thumbnails, short filenames, a compatible model and a preparation button"
+        },
+        {
+          "title": "Review personal memory and folder edits",
+          "body": "Personal memory remembers completed chats when Board memory is on. Only you can search, remove, restore or switch off these notes. Review folder conflicts before choosing local or shared text; a local backup is kept. New files stay private until imported.",
+          "image": "/help/project-materials-5.svg",
+          "alt": "Personal memory controls and network-folder edit synchronization with conflict review"
+        }
+      ],
+      "notes": [
+        "Use Add to canvas to copy selected original images, videos or audio from the connected folder onto the board, without generation. Originals keep their file contents, including PNG transparency. Changed or unavailable sources are rejected. The group is placed together and can be undone in one step.",
+        "Assistant shows an approximate reply price while you type, without preparing the project folder. An empty message has no price badge. Any additional folder-media analysis is priced separately before confirmation; unchanged observations can be reused without another media review. File preparation and upload progress appears inside the Assistant below the conversation. It stays with its chat when you switch boards or collapse the panel, and clears when preparation finishes or fails.",
+        "Import PDF or images adds shared reference documents. Open text shows the extracted text, Original downloads the unchanged source, and Retry repeats a failed reading. Each original can contain up to 80 pages and 32 MB.",
+        "The chosen folder is indexed on this computer. Text, Markdown, HTML, JSON, CSV, XML, subtitles, DOCX, XLSX and PPTX are searchable; PDFs use extraction/OCR. PNG, JPEG and WebP images, MP4/MOV/WebM video, and MP3/WAV/M4A/AAC/OGG/FLAC audio are sent as native media for analysis. Text is extracted locally without executing document code or following links. Credentials and hidden system files are excluded. Network-folder sources stay private to your conversation.",
+        "Each part fits 1000 files and 2 GB; each model request fits its reference limits and 128 MB. Long extracted documents are read in consecutive text ranges before media. A task-focused digest passes between requests. Confirm the total price for every part and the final answer once before paid analysis; no manual subfolder selection is needed. Preparation starts only when you send or run an Assistant profile. The inventory is limited to 5000 entries and 12 nested levels. Unsupported, unreadable and oversized files are disclosed. Native media is limited to 128 MB per file; text is limited to 4 million characters per document. Intermediate reports stay private in Project sources.",
+        "PPTX presentations up to 128 MB and 200 slides are read in presentation order, including speaker notes. Embedded PNG, JPEG and WebP images are supplied to the analysis models at their original resolution; reused assets are analyzed once with their slide references. GIF animations are converted locally into one complete video cycle when the video component is installed. If conversion is unavailable, only the first frame is supplied and the missing animation is explicitly reported. Slide layout, cropping, vector graphics and transition effects are not rendered. External links, macros and embedded executable objects are never opened.",
+        "Use the Project memory document type for confirmed facts. Board memory controls shared facts and historical recollections; the connected folder remains available as task data. Project sources opens a compact scrollable list of exact saved excerpts, even after a file changes.",
+        "They are shared with people who can access the board; private Assistant conversations are not included.",
+        "Read-only members can view materials. If board access is removed, the panel clears its cached documents and editor text.",
+        "If another participant or application changes a document, your editor draft is kept. Load the latest version or save a copy.",
+        "Folder selection is available on the computer. Materials can also be read and edited on a LAN tablet or a compatible local tablet. Saving, copying and OCR never start a paid model call. Local folders discover new PDF, PNG, JPEG and WebP documents automatically. Untracked network-folder files remain personal until explicitly imported. Removing a local copy never deletes a shared document.",
+        "Extracted references retain page numbers and the original file checksum. Originals are copied into Documents in the chosen project folder. A board can keep up to 100 originals and 256 MB. Network originals are included in the team's verified database backups.",
+        "Personal memory is account-private and does not make an extra model call. It stores bounded historical excerpts, not verified facts or permission to act. Switching it off stops collection and excludes its notes from new requests. Removed notes retain exact historical source references.",
+        "Network-folder synchronization is off by default. When enabled, it publishes only edits to already tracked text files. The durable edit queue survives an app restart and uses revision checks. Choosing shared text preserves the local draft in a hidden .canai-conflict file. Originals, new files, conversations and personal memory are not automatically published.",
+        "Assistant can suggest generation actions using references found in the connected folder. Review the selected filenames and roles, open private previews, and choose a compatible model. Prepare generation fills the normal generator and applies known, catalog-validated settings without starting a paid job. Unchanged folder observations are reused privately, including across chats when Board memory is on. Changed files or an explicit re-read start a fresh review. Changed or missing sources are rejected. Complete choices send immediately. Buttons that request a correction or contain blanks fill the composer for editing; finish the request and send it yourself. Generation cards show reference previews and roles for review. Device-folder actions are available on the computer. Board suggestions use current saved card metadata, not assumed image content. Inspect with Assistant adds actual images for review on your next message; it does not send or start generation. Missing, replaced and archived cards are rejected."
+      ],
+      "related": [
+        "assets",
+        "assistant-photos"
+      ]
+    },
+    {
       "id": "quick-start",
       "category": "basics",
       "title": "Start a local board",
@@ -57,9 +118,9 @@
       "steps": [
         {
           "title": "Open CanAI",
-          "body": "Choose New board → Local to keep a board on this computer. Search, filters, and Sort share one desktop toolbar row.",
+          "body": "Choose New board → Local to keep a board here. Search and Sort find boards; Actions opens rename, pin, versions, and Trash. Theme switches light/dark. The top bar aligns with the gallery content. On narrow screens, search has its own row.",
           "image": "/help/quick-start-1.svg",
-          "alt": "Start a local board: Open CanAI"
+          "alt": "Light studio gallery with a red New board button, search, sorting, and Theme in the top bar"
         },
         {
           "title": "Connect a provider",
@@ -69,9 +130,15 @@
         },
         {
           "title": "Generate",
-          "body": "Enter a prompt, check the quote, and choose Generate.",
+          "body": "Enter a prompt, check the quote, and choose Generate. First steps keeps its navigation above the input panel. On narrow screens, Prompt actions use a separate row so switching to Assistant keeps your draft.",
           "image": "/help/quick-start-3.svg",
           "alt": "Start a local board: Generate"
+        },
+        {
+          "title": "Find a guide",
+          "body": "Open Help, search for a task or choose a category, then select a guide. Use Shortcuts for keyboard commands. In a narrow window, swipe the topic list sideways and scroll the page to read; the close button and section tabs stay at the top.",
+          "image": "/help/help-guides-1.svg",
+          "alt": "Help with search, category filters, a guide list, and a readable article"
         }
       ],
       "notes": [
@@ -97,7 +164,7 @@
       "steps": [
         {
           "title": "Write one idea",
-          "body": "Describe the subject, style, and format in the prompt bar.",
+          "body": "Choose Image, Video, or Audio, then describe the subject, style, and format in Prompt. Hover over an output icon to see its name.",
           "image": "/help/first-result-1.svg",
           "alt": "Make your first result: Write one idea"
         },
@@ -109,7 +176,7 @@
         },
         {
           "title": "Run and inspect",
-          "body": "Select Generate and wait for the result card to land on the Canvas.",
+          "body": "Choose Generate or press Shift+Enter, then wait for the result card to land on the Canvas.",
           "image": "/help/first-result-3.svg",
           "alt": "Make your first result: Run and inspect"
         }
@@ -141,9 +208,9 @@
         },
         {
           "title": "Align or arrange a selection",
-          "body": "Select several cards and open Arrange. Align their edges or centres, or choose Row, Column, or Grid. Columns and Gap update the preview immediately. Click outside the panel or press Escape to keep the result as one Undo step.",
+          "body": "Arrange controls sit above your selection, including generating cards. Choose Row, Column, or Grid. Use the arrows beside Columns and Gap, or type numbers. Click outside or press Enter/Escape to keep one Undo step. Results stay in their reserved places.",
           "image": "/help/import-2.svg",
-          "alt": "Arrange a selection: controls beside the cards, live preview, and one Undo step when the panel closes"
+          "alt": "Single selection toolbar with alignment, Row, Column, Grid and visible number arrows for Columns and Gap"
         },
         {
           "title": "Download a link",
@@ -154,7 +221,7 @@
       ],
       "notes": [
         "Imported media stays in the local media library. Text pasted into a prompt remains text.",
-        "All adjustments made while Arrange is open become one Undo step when it closes. Sizes and rotations are preserved. On tablet, select several cards and choose Arrange in the selection actions.",
+        "Arrangement controls stay in the original selection toolbar. All adjustments in one editing session become one Undo step when you click outside or press Enter/Escape. Ready and generating cards take part together; job progress is preserved. On tablet, choose Arrange in the selection actions.",
         "System labels follow the selected interface language; board names, prompts, and generated content keep their original language."
       ],
       "related": [
@@ -259,19 +326,19 @@
         },
         {
           "title": "Select and drag references",
-          "body": "Select one or more media or text cards, then drag from any selected card to any part of the Assistant pane. Every supported selection is added to the draft attachments; the Canvas cards stay in place.",
+          "body": "Drag one or more selected media or text cards onto any part of Assistant. The pane highlights and shows Release to attach references. Release to add them to the draft; the Canvas cards stay in place.",
           "image": "/help/assistant-photos-2.svg",
           "alt": "Attach Canvas references to Assistant: Select and drag references"
         },
         {
           "title": "Or click an Assets thumbnail",
-          "body": "With Assistant open, click the pinned thumbnail in Assets to add it to the composer.",
+          "body": "With Assistant open, click a pinned Assets thumbnail to add it. You can mix Canvas images and Assets in one message, up to 8 references total. The same order is used when sending.",
           "image": "/help/assistant-photos-3.svg",
           "alt": "Add photos to Assistant: Click an Assets thumbnail"
         },
         {
           "title": "Check the draft attachments",
-          "body": "Confirm the supported references appear in the draft attachments. Dropping adds them to the draft; it does not send the Assistant message.",
+          "body": "Confirm the supported references appear in the draft attachments. Dropping adds them to the draft; press Enter or Send when ready.",
           "image": "/help/assistant-photos-4.svg",
           "alt": "Attach Canvas references to Assistant: Check the draft attachments"
         }
@@ -300,14 +367,14 @@
       ],
       "steps": [
         {
-          "title": "Choose a profile",
-          "body": "Click Universal or a named assistant to enable it. Click the enabled profile again to return to Universal.",
+          "title": "Run a profile",
+          "body": "Click a named profile to run it. With an empty message, it runs its saved instructions; otherwise it uses your text. Any required price confirmation still appears.",
           "image": "/help/assistant-profiles-1.svg",
-          "alt": "Manage Assistant profiles: Choose a profile"
+          "alt": "Left click runs the Assistant profile; right click or F2 opens its editor"
         },
         {
           "title": "Edit or add",
-          "body": "Open Manage assistants (⋯) to add, rename, duplicate, or delete a profile. Edit its instructions and model, then Save.",
+          "body": "Right-click a profile or press F2 to edit its instructions and model. Use Manage assistants (⋯) to add, copy, select without sending or remove profiles.",
           "image": "/help/assistant-profiles-2.svg",
           "alt": "Manage Assistant profiles: Edit or add"
         },
@@ -320,6 +387,7 @@
       ],
       "notes": [
         "A profile combines instructions, one text model, and optional text documents. It does not replace the local provider connection.",
+        "Personal profiles are editable by their owner; shared profiles by the team lead. Other members can make a personal copy in Manage assistants.",
         "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language."
       ],
       "related": [
@@ -339,9 +407,9 @@
       "steps": [
         {
           "title": "Use prompt",
-          "body": "Choose Use prompt to copy a suggestion into the composer for review.",
-          "image": "/help/assistant-basics-1.svg",
-          "alt": "Use Assistant actions: Use prompt"
+          "body": "Use prompt restores the prepared model, settings and references. Review again after changing models.",
+          "image": "/help/assistant-prompt-guidance.svg",
+          "alt": "Assistant applies relevant prompt guidance while preserving the user's requirements"
         },
         {
           "title": "Generate all",
@@ -357,9 +425,9 @@
         },
         {
           "title": "Adjust the panel",
-          "body": "Drag the top handle to resize Assistant. Use − to collapse it; click the bottom handle to open it again. Your draft and conversation stay in place.",
+          "body": "Enter sends; Shift+Enter adds a line. The draft grows as you type; drag the top handle to resize. Collapse (inward corners) keeps the draft in both modes. Scroll short panels to reach controls. Profiles sit beside Send when space allows.",
           "image": "/help/assistant-panel-size.svg",
-          "alt": "Assistant height resize handle and collapsed panel handle"
+          "alt": "Assistant with a resize handle, an expanding draft, and the same inward-corners Collapse icon as Prompt"
         }
       ],
       "related": [
@@ -383,13 +451,13 @@
       "steps": [
         {
           "title": "Open memory",
-          "body": "Use the Board memory control in Assistant to review what context is available.",
+          "body": "Say “Vertical video, 15 seconds, blue background.” With Board memory on, each requirement can be saved. Open Project materials → Project memory to check the list and Source quotes. Start a new chat and ask it to recall the requirements.",
           "image": "/help/assistant-memory-1.svg",
-          "alt": "Choose board memory: Open memory"
+          "alt": "Three short requirements saved separately: vertical format, 15 seconds, blue background"
         },
         {
           "title": "Toggle context",
-          "body": "Turn memory on or off for the chat. Attachments and chat history remain separate controls.",
+          "body": "Network facts are shared; chats stay personal. Turning Board memory off also prevents saving an in-flight reply.",
           "image": "/help/assistant-memory-2.svg",
           "alt": "Choose board memory: Toggle context"
         },
@@ -398,11 +466,20 @@
           "body": "Add a photo to the chat only when you want Assistant to receive that image.",
           "image": "/help/assistant-memory-3.svg",
           "alt": "Choose board memory: Attach only when needed"
+        },
+        {
+          "title": "Restore chat memory",
+          "body": "If chat memory is out of date, choose a working Chat model and click Retry. Confirm the price when asked. Updating chat memory stays visible until completion. Restart resumes the saved request; completed answers are reused without another paid call.",
+          "image": "/help/chat-memory-recovery.svg",
+          "alt": "Chat memory recovery with the selected model, a confirmed price and one saved request across restart"
         }
       ],
       "notes": [
         "Board memory is text and generation context. It is not automatic visual access to all images on the board.",
-        "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language."
+        "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language.",
+        "Automatic project memory contains concise facts with the author and original phrase, not entire chats or assistant suggestions. It is copied to Memory/project-memory.md in the selected folder. Manual edits pause automatic changes; archived memory is not recreated. Review versions in Project materials. A failed save is shown under the reply.",
+        "If an older message lost a requirement, send the complete requirements again in a new message. Old private conversations are not automatically reprocessed.",
+        "Chat memory summarizes this conversation and is separate from Board memory. Provider privacy restrictions stay enabled. A failed memory update shows its reason and preserves your chat history."
       ],
       "related": [
         "assistant-photos",
@@ -420,13 +497,13 @@
       "steps": [
         {
           "title": "Open the chat list",
-          "body": "Use the Assistant chat list to switch between saved conversations. A sent question stays in its original chat while references are prepared.",
+          "body": "Open Chats to switch conversations. With eight or more chats, search by title. A sent question stays in its original chat while references are prepared.",
           "image": "/help/assistant-chats-1.svg",
           "alt": "Manage Assistant chats: Open the chat list"
         },
         {
           "title": "Create or manage",
-          "body": "Choose New chat, then use the chat row menu to Rename or Delete it.",
+          "body": "Choose New chat, or use the visible ⋮ beside a chat to Rename or Delete it. Actions expand below that row. After deleting, use Cancel to undo or restore the chat from Trash.",
           "image": "/help/assistant-chats-2.svg",
           "alt": "Manage Assistant chats: Create or manage"
         },
@@ -440,10 +517,20 @@
       "related": [
         "assistant-basics",
         "archive-trash",
-        "models"
+        "models",
+        "assistant-image-series",
+        "assistant-material-revision",
+        "assistant-content-package",
+        "assistant-package-revision",
+        "assistant-package-batch-revision",
+        "assistant-package-selection",
+        "assistant-package-refinement"
       ],
       "notes": [
-        "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language."
+        "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language.",
+        "For a linked image series, attach 2 to 6 images and optional caption cards with Files enabled. One task shows the plan and combined preview price before generation, then compares and applies the same cards and their project files. See Edit an image series.",
+        "A follow-up for only one image in an applied series resolves that material in the same chat. It creates one bounded revision task and keeps the other materials unchanged.",
+        "Material feedback starts a separately quoted request in the same chat. Accept its result into the source draft; switching saved proposal versions and restarting do not submit that request again."
       ]
     },
     {
@@ -509,16 +596,25 @@
           "body": "An explicit request to create or edit media can start generation; a prompt-only request does not.",
           "image": "/help/assistant-run-3.svg",
           "alt": "Run an Assistant request: Confirm the action"
+        },
+        {
+          "title": "Read the failure reason",
+          "body": "Assistant shows the available failure reason, including after reopening the chat. A content-filter refusal does not disconnect the folder. Review the references or select another compatible model above the conversation, then use Retry.",
+          "image": "/help/assistant-run-error.svg",
+          "alt": "Assistant shows a content-filter refusal, with a model selector and Retry for continuing with the same references"
         }
       ],
       "notes": [
         "Provider connections and paid calls are explicit. A model reply alone never grants a generation request.",
-        "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language."
+        "Retry uses the current Assistant model and sends the original message and attachments. Review any new cost confirmation. Files in the connected project folder stay in place. Another model may also reject the request; no automatic model switch or paid retry occurs.",
+        "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language.",
+        "File tasks use the local connected folder and do not run terminal commands. Existing text is replaced only after reading its current version. Stop ends the task; already saved files remain listed in File activity. Images and videos keep their separate generation approvals."
       ],
       "related": [
         "assistant-basics",
         "variants-cost",
-        "settings-provider"
+        "settings-provider",
+        "assistant-files"
       ],
       "target": "first-generation"
     },
@@ -535,7 +631,7 @@
           "title": "Pin a card",
           "body": "Drag a Canvas card or a file into an empty Assets slot. The original Canvas item stays where it is.",
           "image": "/help/assets-1.svg",
-          "alt": "Use the Assets shelf: Pin a card"
+          "alt": "Assets shelf with an empty slot for a reusable reference"
         },
         {
           "title": "Use an asset",
@@ -578,9 +674,9 @@
         },
         {
           "title": "Archive objects",
-          "body": "Select objects and drag them to Archive to clear the canvas. Open Archive to preview or return them. Archived objects stay with the board after reopening.",
+          "body": "Drag selected objects to Archive to keep them with the board. On small screens, open Archive in the expanded Prompt header; collapse Prompt to use the corner tile. Notifications leave Archive accessible; Show in a local-only warning reveals its card.",
           "image": "/help/library-2.svg",
-          "alt": "Archived objects saved with the board and ready to return to the canvas"
+          "alt": "Desktop Archive tile and the Archive button in the compact Prompt header"
         },
         {
           "title": "Delete a board",
@@ -612,21 +708,21 @@
       "steps": [
         {
           "title": "Open Trash",
-          "body": "Choose Trash in the board list to see deleted boards.",
+          "body": "Choose Trash in the board list to open the recovery dialog. The header shows the board count; Empty appears only when deleted boards are present.",
           "image": "/help/archive-trash-1.svg",
-          "alt": "Restore or delete from Trash: Open Trash"
+          "alt": "Trash dialog with one deleted board, its object count, Restore, and Empty"
         },
         {
           "title": "Restore",
-          "body": "Choose Restore to return a board to the active list with its local files.",
+          "body": "Choose Restore to return the board to the active list with its chats and backups.",
           "image": "/help/archive-trash-2.svg",
-          "alt": "Restore or delete from Trash: Restore"
+          "alt": "Trash dialog row with a board preview, object count, and Restore action"
         },
         {
           "title": "Delete permanently",
-          "body": "Choose Delete permanently only when you are sure the board and its data are no longer needed.",
+          "body": "Choose Delete permanently only when you are sure; confirmation removes the board, its chats, and backups and cannot be undone.",
           "image": "/help/archive-trash-3.svg",
-          "alt": "Restore or delete from Trash: Delete permanently"
+          "alt": "Trash dialog row with Restore and the icon-only Delete permanently action"
         }
       ],
       "related": [
@@ -655,9 +751,9 @@
         },
         {
           "title": "Restore a snapshot",
-          "body": "Choose a snapshot and confirm Restore. CanAI creates a new board from it.",
+          "body": "Choose a snapshot and select Restore. CanAI creates a new board and leaves the current board unchanged.",
           "image": "/help/versions-2.svg",
-          "alt": "Use board Versions: Restore a snapshot"
+          "alt": "Versions dialog with fixed preview thumbnails, object counts, and Restore actions"
         },
         {
           "title": "Continue safely",
@@ -771,16 +867,16 @@
       ],
       "steps": [
         {
-          "title": "Open the model menu",
-          "body": "Choose Auto to let CanAI resolve a model from the media type, references, and limits.",
+          "title": "Open or recover the model menu",
+          "body": "Choose Auto to let CanAI resolve a model from the media type, references, and limits. If the list is empty, transient failures get a limited automatic retry; choose Retry models to start another load. The button is disabled while loading.",
           "image": "/help/models-1.svg",
-          "alt": "Pick Auto or a model: Open the model menu"
+          "alt": "Empty model list with Retry models, a disabled loading state, and the restored model selector"
         },
         {
           "title": "Choose manually",
-          "body": "Select a catalog model when you need its specific controls or style.",
+          "body": "Select a model, then choose Format, Size and Quality. GPT Image 2.6 Flare/Sunburst edits 1–16 references and has a separate Reasoning control. Krea 3 uses Quality / speed and Reasoning.",
           "image": "/help/models-2.svg",
-          "alt": "Pick Auto or a model: Choose manually"
+          "alt": "GPT Image 2.6 reference editing with separate Quality and Reasoning controls"
         },
         {
           "title": "Check support",
@@ -791,7 +887,14 @@
       ],
       "notes": [
         "Unsupported references are reported instead of silently removed. GIF references use their first frame when a model accepts images.",
-        "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved."
+        "Local boards load this computer's CanAI catalog. Team-server boards load the catalog supplied by that server.",
+        "Generation waits for a ready catalog; your prompt and selected references stay in place while it loads.",
+        "When loading succeeds, the selector returns without a board reload, and no generation starts automatically.",
+        "local submissions enter the queue without waiting for earlier image results. If the team queue is full, CanAI waits for a free slot and checks the price again before launch. If a price estimate expires before launch, CanAI refreshes it only when the approved price and contract still match. An increased or changed price requires a fresh user review.",
+        "Failed generation cards are not relaunched automatically. Review the updated price and choose Generate again.",
+        "Open More for Negative prompt. It starts as one line, grows as you type, and has Expand for longer text. Auto and 1K/2K modes keep their model-specific meaning; exact output dimensions may depend on the reference and model.",
+        "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.",
+        "GPT Image 2.6 shows fal’s historical average per request as an estimate. The actual charge depends on token usage, image size, quality, reasoning, prompt and references."
       ],
       "related": [
         "reference-kinds",
@@ -898,9 +1001,9 @@
         },
         {
           "title": "Open Tasks",
-          "body": "Reopen a board to restore its completed image, video, audio, and text jobs in Tasks, including archived results. Restoring the list does not start another generation.",
+          "body": "Open More → Tasks, or reopen the board, to restore completed image, video, audio, and text jobs, including archived results. Choose Show to reveal them on the Canvas; restoring the list does not start another generation.",
           "image": "/help/pending-jobs-3.svg",
-          "alt": "Track pending jobs: Open Tasks"
+          "alt": "Opaque Tasks panel with a grouped prompt, model and price, four Done variants, and Show results"
         }
       ],
       "related": [
@@ -964,21 +1067,21 @@
       "steps": [
         {
           "title": "Add a node",
-          "body": "Drag a node from the palette into the Workflow editor, or use the keyboard menu.",
+          "body": "Use the top toolbar to choose a node: click a type or drag it into the editor. Right-click the canvas, or press Ctrl+Space, to open the same choices.",
           "image": "/help/workflow-editor-1.svg",
-          "alt": "Build a Workflow: Add a node"
+          "alt": "Macro editor toolbar and node choices with click, drag, right-click, and Ctrl+Space entry points"
         },
         {
           "title": "Connect ports",
           "body": "Connect compatible typed ports. One input keeps one active connection.",
           "image": "/help/workflow-editor-2.svg",
-          "alt": "Build a Workflow: Connect ports"
+          "alt": "Neutral Text and Image nodes linked by one compatible typed connection"
         },
         {
           "title": "Run from Canvas",
           "body": "Save the workflow, then launch its macro slot from the Canvas. The editor itself has no Run button.",
           "image": "/help/workflow-editor-3.svg",
-          "alt": "Build a Workflow: Run from Canvas"
+          "alt": "Save in the Workflow editor, then click a macro slot on Canvas; no Run button is shown"
         }
       ],
       "notes": [
@@ -1009,7 +1112,7 @@
         },
         {
           "title": "Stop one run",
-          "body": "Open Tasks, find the run, and choose Stop for that run; other runs continue.",
+          "body": "Open Tasks, find the run, and choose Stop for that run; other runs continue. Tasks show the macro name and its state, including after reopening the board.",
           "image": "/help/macros-2.svg",
           "alt": "Run and stop macros: Stop one run"
         },
@@ -1039,28 +1142,28 @@
       "id": "macro-library",
       "category": "workflow",
       "title": "Manage the Macro Library",
-      "summary": "Keep reusable workflows in the app-wide Macro Library; duplicate, reorder, export, or import them.",
+      "summary": "Keep reusable workflows in the app-wide Macro Library; duplicate, reorder, save to a file, or import them.",
       "keywords": [
         "manage the macro library"
       ],
       "steps": [
         {
           "title": "Open Library",
-          "body": "Open the Macro Library to browse saved workflows and macros.",
+          "body": "In Prompt, open compact parameters and choose All macros to open the app-wide Macro Library.",
           "image": "/help/macro-library-1.svg",
-          "alt": "Manage the Macro Library: Open Library"
+          "alt": "Prompt compact parameters with All macros opening a Macros library"
         },
         {
           "title": "Duplicate or import",
-          "body": "Choose Duplicate to make another library item, or Import file to add a macro package. The library is shared across the app.",
+          "body": "Use the Duplicate icon to copy a library item, or choose From file to add a macro package. The library is shared across the app.",
           "image": "/help/macro-library-2.svg",
-          "alt": "Manage the Macro Library: Duplicate or import"
+          "alt": "Macros row actions with Duplicate and the From file footer action"
         },
         {
-          "title": "Export and organize",
-          "body": "Use Export file for a local package, drag rows or use Alt+Arrow to reorder, and choose Share when the shared shelf is available.",
+          "title": "Save and organize",
+          "body": "Use Save to a file for a local package. Drag a row, or focus it and press Alt+Arrow Up/Down, to reorder; choose Share when shared permissions allow.",
           "image": "/help/macro-library-3.svg",
-          "alt": "Manage the Macro Library: Export and organize"
+          "alt": "Macros row with Save to a file highlighted and drag or Alt+Arrow reorder hints"
         }
       ],
       "related": [
@@ -1089,7 +1192,7 @@
           "title": "Open Crop",
           "body": "Choose Crop from a selected image card’s context menu.",
           "image": "/help/crop-sketch-1.svg",
-          "alt": "Crop an image: Open Crop"
+          "alt": "Selected image card with Actions menu: Copy Ctrl+C, Sketch overlay, Crop, and Delete"
         },
         {
           "title": "Set the frame",
@@ -1206,21 +1309,21 @@
       "steps": [
         {
           "title": "Open Compare",
-          "body": "Select two compatible image or video cards and choose Compare.",
+          "body": "Select the source, press Q, then click candidates and press Enter. The top toolbar shows A (source) and B (current candidate), each with a preview and a material name.",
           "image": "/help/compare-1.svg",
           "alt": "Compare versions and results: Open Compare"
         },
         {
           "title": "Change the view",
-          "body": "Press Q to start a candidate set, click items to add them, then press Enter to open Compare. Images offer Curtain, Switching, or Difference; videos offer Side by side or Curtain.",
+          "body": "In Curtain, A is on the left and B on the right. Switching marks the side currently on screen; hold Space to peek at A. Arrows change B while A stays fixed. Details opens filenames, face similarity, thumbnails, and shortcuts below the toolbar.",
           "image": "/help/compare-2.svg",
-          "alt": "Compare versions and results: Change the view"
+          "alt": "Top comparison toolbar with previews for A (source) and B (candidate), and an indicator for the visible side"
         },
         {
-          "title": "Sync video",
-          "body": "Turn on Sync video to keep playback position aligned between the two cards.",
+          "title": "Play videos together",
+          "body": "Videos offer Side by side or Curtain in the top toolbar. Their shared player sits below the images. Press Space to play or pause and drag the timeline to seek. Open Details for speed and sequential playback.",
           "image": "/help/compare-3.svg",
-          "alt": "Compare versions and results: Sync video"
+          "alt": "Video comparison with labels, a shared player, and controls outside the two images"
         }
       ],
       "shortcuts": [
@@ -1266,9 +1369,9 @@
         },
         {
           "title": "Split, trim, and zoom",
-          "body": "Press T to open the editor. Drag the top ruler to scrub, press C to split, X to remove or restore a segment, Q or W to trim its start or end, and F to crop. Hold Alt and scroll to zoom the timeline in time.",
+          "body": "Press T for Edit clip. Scrub the ruler, C to split, X to remove or restore a segment, Q/W to trim, and F to crop (9:16 or 16:9). Alt+scroll zooms time. Small frames unsupported by the GPU use software H.264 without resizing.",
           "image": "/help/timeline-2.svg",
-          "alt": "Two-level video timeline with top scrubbing ruler, filmstrip, speech waveform, and grouped montage buttons"
+          "alt": "Crop presets 9:16 and 16:9, segment timeline, and Apply edits"
         },
         {
           "title": "Apply or continue editing",
@@ -1341,7 +1444,7 @@
       "id": "export",
       "category": "share",
       "title": "Export selected results",
-      "summary": "Download selected cards or export grouped folders without changing board data.",
+      "summary": "Download selected cards or export all marked groups into ZIP folders.",
       "keywords": [
         "export selected results"
       ],
@@ -1353,22 +1456,22 @@
           "alt": "Export selected results: Select cards"
         },
         {
-          "title": "Choose a group",
-          "body": "Assign a marker from 1 to 999 to selected cards; enter 0 to remove a marker. Grouped export uses the selected marker.",
+          "title": "Mark groups",
+          "body": "Assign a marker from 1 to 999 to each object you want grouped; enter 0 to clear it. Group export collects every marked object, not only the current selection.",
           "image": "/help/export-2.svg",
-          "alt": "Export selected results: Choose a group"
+          "alt": "Canvas objects with numeric group marks 1 and 7; 0 clears a mark"
         },
         {
-          "title": "Download",
-          "body": "Choose Download selected or export a ZIP folder to a real local destination.",
+          "title": "Download grouped ZIP",
+          "body": "Open Group export and choose Download ZIP to download every marked object as one archive, with Images, Video, Audio, or Text folders and marker-sequence filenames. This is separate from the selection toolbar’s other export flow.",
           "image": "/help/export-3.svg",
-          "alt": "Export selected results: Download"
+          "alt": "Export groups panel with Group 1, Group 7, three marked objects, and Download ZIP"
         }
       ],
       "notes": [
         "Export copies user content. It does not publish a board or grant provider rights.",
-        "Markers are selection metadata for grouped export; 0 clears the marker.",
-        "System labels follow the selected interface language; source filenames and clip names remain as entered."
+        "Markers are saved on board objects for grouped export; 0 clears the marker.",
+        "The interface language does not rename board titles or source media."
       ],
       "related": [
         "project-files",
@@ -1384,14 +1487,15 @@
       "summary": "Use pan, zoom, copy, and the Board map while you work across the Canvas and Workflow surfaces.",
       "keywords": [
         "navigate the canvas quickly",
-        "board map"
+        "board map",
+        "action icons"
       ],
       "steps": [
         {
           "title": "Pan and zoom",
           "body": "Hold Space and drag, or drag with the middle mouse button to pan. Scroll to zoom around the pointer. Use the Board map to navigate.",
           "image": "/help/navigation-shortcuts-1.svg",
-          "alt": "Navigate the Canvas quickly: Pan, zoom, and use the bottom-left Board map"
+          "alt": "Bottom-left Board map and controls for panning and zooming the Canvas"
         },
         {
           "title": "Fit the board or move around the board",
@@ -1407,16 +1511,17 @@
         },
         {
           "title": "Undo and redo",
-          "body": "Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo it. Inside a text field, these shortcuts change the text instead of the board.",
-          "image": "/help/navigation-shortcuts-4.svg",
-          "alt": "Undo with Ctrl+Z and redo with Ctrl+Shift+Z or Ctrl+Y"
+          "body": "Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo it. Inside a text field, these shortcuts change the text instead of the board. Common action icons are shared across desktop and tablet.",
+          "image": "/help/action-icons.svg",
+          "alt": "Shared icons for close, collapse, expand, fit, resize, restore, retry, zoom, copy, save, download, import, and delete"
         }
       ],
       "notes": [
         "The Board map stays in the bottom-left corner. Click or drag it to navigate, and collapse it when you need more room.",
         "On narrow canvases, if the left column overlaps the prompt dock, the map sits 16 px above it.",
         "The Board map moves your view while keeping the current selection.",
-        "System labels follow the selected interface language; board names, prompts, and generated content keep their original language."
+        "System labels follow the selected interface language; board names, prompts, and generated content keep their original language.",
+        "Inward corners collapse a panel; outward corners expand it. Fit view and Resize have separate arrows. Restore recovers content; Retry or Refresh tries again."
       ],
       "shortcuts": [
         {
@@ -1548,13 +1653,13 @@
           "title": "Open Settings",
           "body": "Open Settings and stay on the General section. Your board remains open while the setting changes.",
           "image": "/help/settings-language-1.svg",
-          "alt": "Choose the interface language: Open Settings"
+          "alt": "General Settings with neutral selected navigation and the Language section visible"
         },
         {
           "title": "Choose English or Russian",
           "body": "In Language, select English or Russian. Labels and system notices update immediately, while board names, prompts, and generated content keep their original language.",
           "image": "/help/settings-language-2.svg",
-          "alt": "Choose the interface language: Choose English or Russian"
+          "alt": "General Language choices with English selected and Russian available"
         },
         {
           "title": "Use another window",
@@ -1794,14 +1899,646 @@
         "A cancelled job does not resume. Keep the app folder intact so saved boards and tasks remain available.",
         "If both the main state file and its backup are unreadable, CanAI stops with a recovery message instead of replacing your data with an empty state.",
         "Desktop and tablet errors use English. Your board names, prompts, and content keep their original language. An unfamiliar server error points to Diagnostics.",
-        "System labels follow the selected interface language; saved results and task state remain unchanged."
+        "System labels follow the selected interface language; saved results and task state remain unchanged.",
+        "Image series retain each completed preview and its provider job across pause and restart. Continue the same task to finish the remaining materials. Material Undo and task Undo reuse saved versions; a changed file or card blocks overwriting your manual work.",
+        "A one-material revision retains its approved request and preview after restart. Continue the same task; Undo and Redo restore saved versions without new image generation."
       ],
       "related": [
         "pending-jobs",
         "tasks-retry",
-        "project-files"
+        "project-files",
+        "assistant-image-series",
+        "assistant-material-revision",
+        "assistant-content-package",
+        "assistant-package-revision",
+        "assistant-package-batch-revision",
+        "assistant-package-selection",
+        "assistant-package-refinement"
       ],
       "target": "recovery"
+    },
+    {
+      "id": "assistant-files",
+      "category": "assistant",
+      "title": "Work with project files",
+      "summary": "Prepare a private draft with file edits, moves and deletions; review folder and canvas changes together.",
+      "keywords": [
+        "project files",
+        "file tasks",
+        "save files",
+        "file activity",
+        "folder agent",
+        "project checks",
+        "test output",
+        "build status",
+        "AGENTS.md",
+        "task plan",
+        "project context",
+        "continue budget",
+        "canvas inputs",
+        "command log",
+        "isolated commands",
+        "draft",
+        "apply draft",
+        "discard draft",
+        "keep my version",
+        "rename",
+        "move folder",
+        "delete folder",
+        "keep original paths",
+        "linked text",
+        "edit existing card",
+        "linked file"
+      ],
+      "steps": [
+        {
+          "title": "Connect folder and review the estimate",
+          "body": "Connect the project folder in Materials and enable Files in Assistant. Attach canvas objects with Use selection. Review the estimated cost, call limit and programs. New tasks use a private copy; checks run there in Windows AppContainer without network.",
+          "image": "/help/assistant-files.svg",
+          "alt": "Connected project folder and the Files switch in Assistant"
+        },
+        {
+          "title": "Read File activity",
+          "body": "File activity keeps the plan, file actions and command logs. File reports never offer media generation. Pause and Continue retain progress. Review task changes shows common Undo/Redo; independent canvas edits remain.",
+          "image": "/help/assistant-safe-history.svg",
+          "alt": "File task report without media generation, with shared Undo and Redo preserving unrelated manual canvas objects"
+        },
+        {
+          "title": "Edit a card and its linked file",
+          "body": "Attach a text card with Use selection. Ask to revise it and save to brief.md. Review draft shows the original and revised text plus the linked file. Apply draft updates the same card and file. Undo task and Redo task restore both versions.",
+          "image": "/help/assistant-linked-text.svg",
+          "alt": "One existing text card and brief.md with Before, After and shared Apply, Undo and Redo"
+        },
+        {
+          "title": "Review files, paths and canvas",
+          "body": "Open Review draft in File activity. Review edits, moved paths, deletions, folders and canvas results. Keep original paths cancels a whole move or deletion. Apply draft publishes the remainder; Review task changes offers common Undo and Redo.",
+          "image": "/help/assistant-path-operations.svg",
+          "alt": "Draft review showing a folder move, deletion, empty directories, Keep original paths and common Apply"
+        }
+      ],
+      "notes": [
+        "A draft is limited to 7000 copied files and 512 MB. Apply covers at most 64 file paths and 64 folder paths. New tasks support renaming, moving and deleting visible files and folders, including empty folders. Legacy tasks retain their original capabilities.",
+        "Grouped actions protect the saved files and this task’s canvas objects. Editing, moving, deleting, archiving or reordering a result across surviving saved layers stops the action before writes. Unrelated objects can be edited, added or removed without blocking the task history.",
+        "A file task and an ordinary reply use the same chat. A request never grants access outside the connected project folder.",
+        "Continue resumes the original task and retains completed operations and provider requests. An exhausted budget stays paused until a new continuation estimate is approved. Cancel is terminal.",
+        "Root and scoped AGENTS instructions apply within the connected folder and the task permissions. Relevant context is refreshed when work continues. Ignored files, secrets, dependencies and build output are excluded from project context.",
+        "Check output is bounded. A timeout or interruption is shown and is never restarted automatically; a transport error stays separate from a check failure.",
+        "After Apply, common task history covers the published folder versions and canvas results. Unpublished private files remain outside this history. Legacy tasks keep their earlier direct-write behavior.",
+        "Completed commands retain the same operation and log after restart. A pending combined change keeps its saved progress: reopen Review task changes to resume it with version checks and no new model request. If a manual edit conflicts with recovery, it is preserved and the pending action remains visible. An interrupted command is never restarted automatically.",
+        "New task checks run in the private draft. Required checks must pass for its current source version before application. A change after verification invalidates that result. Older tasks retain the permissions shown in their original quote.",
+        "Application records file progress before changing the canvas. After a restart, reopen Review draft to resume the same saved application without repeating completed writes or paid model requests. A manual edit stops recovery and stays intact. Partial application cannot be discarded. Private files and the journal are retained for audit when a draft is closed.",
+        "If you edit an original file while Assistant works, application stops before publishing. Keep my version copies your current file into the private draft and removes its proposed edit. Run draft checks again, review the remaining changes, then apply. These actions use no new model request.",
+        "Exclude file removes an unwanted new file from the private draft. Keep original file rejects a proposed edit to an existing file. Both leave originals untouched and invalidate earlier checks.",
+        "Folder operations require a complete visible inventory. Ignored files, protected content and links block the whole folder operation. Existing targets cannot be overwritten. On Windows, use a distinct name instead of changing only letter case.",
+        "Manual file edits or new contents inside a moved or removed folder stop Apply and common Undo before any write. Keep original paths cancels all connected moves or deletions in the private draft, preserves your current originals and requires fresh checks. No model request is made.",
+        "Recovery reuses completed path operations. If a crash left an unconfirmed creation that is now absent, recovery stops instead of recreating a possibly manually removed file. Restore the intended saved version before resuming.",
+        "New tasks save layer anchors before the canvas write. Redo restores results around surviving anchors without moving unrelated objects. Conflicting anchor order stops restoration. Older receipts keep stricter checks until a successful Undo records anchors.",
+        "File task reports are shown as reports, including saved older messages. They do not expose Generate all, Use prompt or paid media action cards. To generate media, send a separate explicit request.",
+        "For a linked text edit, card identity, placement and style stay intact. An existing file must match its original text. Manual edits to the card or file stop the whole action. Keep original file excludes its card proposal too. The saved link and history survive restart.",
+        "For linked image editing, approve the exact preview price in File activity, compare the two images, then apply the same card and file together. See Edit a linked image. The original versions and common task history survive restart.",
+        "For 2 to 6 images, use one image series task: approve all prompts and the total preview price, compare the draft, and undo one material or the whole task. Attached captions and their files follow their image. See Edit an image series.",
+        "An applied image series can be revised one material at a time from the same chat. The estimate names the one admitted image file and caption; Apply changes only that pair."
+      ],
+      "related": [
+        "assistant-run",
+        "project-materials",
+        "assistant-image-files",
+        "assistant-image-series",
+        "assistant-material-revision",
+        "assistant-content-package",
+        "assistant-package-revision",
+        "assistant-package-batch-revision",
+        "assistant-package-selection",
+        "assistant-package-refinement"
+      ]
+    },
+    {
+      "id": "assistant-image-files",
+      "category": "assistant",
+      "title": "Edit a linked image",
+      "summary": "Revise one existing image card and its project file with price approval, comparison and common Undo.",
+      "keywords": [
+        "linked image",
+        "image edit",
+        "image preview",
+        "compare image",
+        "image file",
+        "paid preview"
+      ],
+      "steps": [
+        {
+          "title": "Attach one image",
+          "body": "Enable Files in Assistant. Select one image and click Use selection. Ask for a visual edit and a PNG, JPEG or WebP path in the connected folder. For an already linked image, its saved file path is reused.",
+          "image": "/help/assistant-linked-image.svg",
+          "alt": "A selected image card linked to hero.png in the project folder"
+        },
+        {
+          "title": "Approve the exact preview price",
+          "body": "Review the task estimate first. In File activity, inspect Review image edit: the source, editing prompt, model, file and exact preview price. Generate preview approves one paid image edit. Reject preview stops before generation.",
+          "image": "/help/assistant-linked-image.svg",
+          "alt": "Image editing prompt and a Generate preview button displaying the exact price"
+        },
+        {
+          "title": "Compare and apply",
+          "body": "Review draft shows the original and proposed image side by side with the changed file. Apply draft updates the same card and file together. The original stays available; card position, size, rotation, name and export mark are retained.",
+          "image": "/help/assistant-linked-image.svg",
+          "alt": "Before and After image previews above one common Apply draft action"
+        },
+        {
+          "title": "Undo or continue after restart",
+          "body": "Review task changes provides common Undo task and Redo task. A saved price review survives restart. Paid work reuses its saved job ID. If staging is interrupted, Continue resumes the same paused task without another image payment.",
+          "image": "/help/assistant-linked-image.svg",
+          "alt": "Shared task history, protected original image and continuation using the saved paid job"
+        }
+      ],
+      "notes": [
+        "One attached image and one paid preview are allowed per task. Video editing is not included. The image model and parameters are pinned in the quote; changing its price or model requires a fresh estimate.",
+        "An existing file must exactly match the attached image. A changed original card or file blocks new generation. Apply and common Undo/Redo also stop when either version has manual edits, preserving your work.",
+        "Original files and cards remain unchanged while the preview is generated. The displayed preview and saved file use the same encoded image bytes. A new link can create a requested subfolder in the private draft.",
+        "Keep original file excludes the linked card proposal as well. Unrelated manual objects remain. The paid image and durable receipts stay in the task record; preview approval does not apply the result.",
+        "The new image keeps card geometry; natural pixel dimensions and generation provenance update. Old crop metadata belongs to the original and is restored by common Undo.",
+        "For 2 to 6 images, use one image series task: approve all prompts and the total preview price, compare the draft, and undo one material or the whole task. Attached captions and their files follow their image. See Edit an image series.",
+        "To improve one member of an applied series, ask in that chat for only the second image and its caption, or attach one current series image. Review material revision quotes one preview and compares it with the current version."
+      ],
+      "related": [
+        "assistant-files",
+        "assistant-refs",
+        "compare",
+        "assistant-image-series",
+        "assistant-material-revision"
+      ]
+    },
+    {
+      "id": "assistant-image-series",
+      "category": "assistant",
+      "title": "Edit an image series",
+      "summary": "Prepare several images and their captions as one task with a total preview price, shared Apply and material Undo.",
+      "keywords": [
+        "image series",
+        "batch edit",
+        "material undo",
+        "series price",
+        "linked captions"
+      ],
+      "steps": [
+        {
+          "title": "Attach the series",
+          "body": "Enable Files. Select 2 to 6 images and optional text caption cards, then click Use selection. Describe the shared visual edit and image files. Existing links reuse their saved paths.",
+          "image": "/help/assistant-image-series.svg",
+          "alt": "Three selected image cards with linked image and caption files"
+        },
+        {
+          "title": "Approve the complete plan",
+          "body": "Review the task estimate, then inspect every source, prompt, model, file and caption in Review image series. Generate series previews approves the combined price and one image per material. Reject series stops before image generation.",
+          "image": "/help/assistant-image-series.svg",
+          "alt": "One review with three image prompts and a combined preview price"
+        },
+        {
+          "title": "Compare and apply together",
+          "body": "Review draft shows all image versions, captions and files. Apply draft updates the same cards and linked files together. Originals stay unchanged until Apply. Pause task and Continue retain saved work across restart.",
+          "image": "/help/assistant-image-series.svg",
+          "alt": "Three Before and After comparisons above the common Apply draft action"
+        },
+        {
+          "title": "Undo one material or the task",
+          "body": "Review task changes offers Undo material for an image, caption and their files, or Undo task for all remaining changes. Redo uses saved versions. Manual edits block affected actions; unchanged materials can be undone separately.",
+          "image": "/help/assistant-image-series.svg",
+          "alt": "Material Undo and common task Undo with manual-edit protection"
+        }
+      ],
+      "notes": [
+        "Only explicitly attached images and caption cards are edited. Each caption must have its own text file; image paths and caption paths are distinct.",
+        "The approved image model, parameters, sources and per-image prompts stay fixed. A changed original card or linked file blocks new generation; uncertain paid work pauses instead of resubmitting.",
+        "Pause task keeps completed previews and the plan. After restarting CanAI, Continue resumes the same task using saved provider requests and paid images. Completed file operations are reused. Sending a new chat task starts separate work.",
+        "After Apply, ask in the same chat to revise only one image and its caption. CanAI offers one new preview with its own price and comparison; other series materials stay unchanged."
+      ],
+      "related": [
+        "assistant-image-files",
+        "assistant-files",
+        "assistant-refs",
+        "assistant-material-revision",
+        "assistant-content-package"
+      ]
+    },
+    {
+      "id": "assistant-material-revision",
+      "category": "assistant",
+      "title": "Revise one series material",
+      "summary": "Improve one applied series image and its caption with one new preview price, comparison and shared Apply.",
+      "keywords": [
+        "revise second image",
+        "one material",
+        "follow-up",
+        "caption revision",
+        "saved preview"
+      ],
+      "steps": [
+        {
+          "title": "Ask for one material",
+          "body": "In the same Assistant chat, enable Files and ask to change only the second image and its caption. CanAI resolves it from the most recently applied series. You can also attach one current series image; its linked caption is included.",
+          "image": "/help/assistant-material-revision.svg",
+          "alt": "Three applied materials with only the second image and caption selected for revision"
+        },
+        {
+          "title": "Approve one preview",
+          "body": "The estimate names the target image file and caption. Review material revision shows its current source, exact new prompt, caption and one-preview price. Generate revision preview approves only that material; Reject revision stops before image generation.",
+          "image": "/help/assistant-material-revision.svg",
+          "alt": "Review material revision with one image source, caption and a single preview price"
+        },
+        {
+          "title": "Compare and apply",
+          "body": "Review draft compares the current applied image with its new preview and shows the caption diff. Apply draft updates only those two existing cards and linked files. Other materials and manual edits remain untouched.",
+          "image": "/help/assistant-material-revision.svg",
+          "alt": "Current and revised second-image previews with a caption diff and Apply draft"
+        },
+        {
+          "title": "Resume or restore saved work",
+          "body": "Pause task and restart keep the same paid request and saved preview. Continue the same task rather than sending a duplicate request. After Apply, Review task changes offers Undo task and Redo task for this revision using saved versions.",
+          "image": "/help/assistant-material-revision.svg",
+          "alt": "Saved one-material revision surviving restart without a duplicate paid request"
+        }
+      ],
+      "notes": [
+        "A revision is a new bounded task linked to the earlier series. Its current source and caption are frozen at admission; a changed card or linked file blocks generation or Apply until reviewed.",
+        "Only the displayed image and its linked caption paths are admitted. A request to change another file, image or caption is rejected by the Host. Other series materials are never regenerated."
+      ],
+      "related": [
+        "assistant-image-series",
+        "assistant-image-files",
+        "assistant-files",
+        "recovery"
+      ]
+    },
+    {
+      "id": "assistant-content-package",
+      "category": "assistant",
+      "title": "Prepare a content package",
+      "summary": "Turn existing canvas images into publication formats, captions, a project folder and a ZIP without new image generation.",
+      "keywords": [
+        "content package",
+        "publication",
+        "1:1",
+        "9:16",
+        "ZIP",
+        "local formatting"
+      ],
+      "steps": [
+        {
+          "title": "Choose existing materials",
+          "body": "In Assistant with Files enabled, attach 1 to 6 images or use the most recently applied series in the same chat. Ask to prepare a content package with 1:1 and 9:16 images, short captions and a ZIP.",
+          "image": "/help/assistant-content-package.svg",
+          "alt": "Three original canvas images selected for a content package"
+        },
+        {
+          "title": "Review the complete plan",
+          "body": "The estimate shows the text-model budget and zero image generations. Review sources, captions, formats, padding or crop, background and destination. Prepare package starts local formatting; Reject package stops it.",
+          "image": "/help/assistant-content-package.svg",
+          "alt": "Content package plan with formats, padding, captions and destination paths"
+        },
+        {
+          "title": "Preview and Apply together",
+          "body": "Review draft shows image previews, caption diffs and all files. Apply draft creates the folder, manifest.json, ZIP and new canvas copies together. Original images and captions stay unchanged.",
+          "image": "/help/assistant-content-package.svg",
+          "alt": "Package previews with a shared Apply for the folder, ZIP and new canvas cards"
+        },
+        {
+          "title": "Continue saved work safely",
+          "body": "Pause and restart keep the plan, paid model response and completed files. Continue the same task. A changed source or occupied destination blocks Apply and preserves manual content. After Apply, Review task changes offers Undo task and Redo task.",
+          "image": "/help/assistant-content-package.svg",
+          "alt": "Saved package progress restored after restart without repeating completed requests"
+        }
+      ],
+      "notes": [
+        "Contain preserves the full image and adds padding. Cover crops centrally. These are local layout variants, not generated extensions of the image.",
+        "A package uses a new unused folder and a ZIP beside it. The whole package is applied together to keep its manifest and archive consistent; individual Keep or Exclude actions are unavailable.",
+        "The current limit is 6 images, the displayed 1:1 and/or 9:16 formats, short UTF-8 captions and a ZIP up to 48 MB. A new task can incur a new text-model charge; resuming this task reuses its saved paid response.",
+        "For a prepared batch revision, refine one material from Review draft or the canvas selection. Compare its saved proposals, accept the chosen revision into the source draft, then Apply the selected package versions."
+      ],
+      "related": [
+        "assistant-image-series",
+        "assistant-material-revision",
+        "assistant-files",
+        "recovery",
+        "assistant-package-revision",
+        "assistant-package-batch-revision",
+        "assistant-package-selection",
+        "assistant-package-refinement"
+      ]
+    },
+    {
+      "id": "assistant-package-revision",
+      "category": "assistant",
+      "title": "Revise a content package",
+      "summary": "Change one existing publication variant and its caption, then update its manifest and ZIP together.",
+      "keywords": [
+        "package revision",
+        "one variant",
+        "crop",
+        "caption",
+        "ZIP",
+        "compare"
+      ],
+      "steps": [
+        {
+          "title": "Choose one material and format",
+          "body": "In the same Assistant chat with Files enabled, name one material and one format of an applied content package, or attach its current image variant. Ask for the final caption and framing change.",
+          "image": "/help/assistant-package-revision.svg",
+          "alt": "An applied package with only the second portrait variant and its caption selected"
+        },
+        {
+          "title": "Review the revision plan",
+          "body": "The estimate includes text preparation and zero image generations. Review the current image, final caption, format, contain or cover mode, crop position and existing paths. Prepare package creates a private revision.",
+          "image": "/help/assistant-package-revision.svg",
+          "alt": "A revision plan with the current variant, caption and four existing output paths"
+        },
+        {
+          "title": "Compare and Apply",
+          "body": "Review draft compares the existing image and caption with their proposed versions. Apply draft updates those same cards, their files, manifest.json and ZIP together. Other variants and original materials keep their saved versions.",
+          "image": "/help/assistant-package-revision.svg",
+          "alt": "Before and after previews with one Apply for image, caption, manifest and ZIP"
+        },
+        {
+          "title": "Resume or restore the revision",
+          "body": "Restart and Continue retain the same model response and saved outputs. After Apply, Review task changes offers Undo task and Redo task for the whole revision. Manual changes to package files or cards block conflicting actions.",
+          "image": "/help/assistant-package-revision.svg",
+          "alt": "Shared revision history with Undo, Redo and saved progress after restart"
+        }
+      ],
+      "notes": [
+        "Framing is processed locally from the package’s frozen original image. Cover crops to fill the format; contain keeps the full original with padding. It does not generate new image content.",
+        "A revision is limited to one material and one format. An unchanged caption or image is retained. The manifest and ZIP are rebuilt from the exact saved package files.",
+        "Only complete saved package versions are accepted. A manually changed, missing or undone file or card needs review first; it is never silently overwritten."
+      ],
+      "related": [
+        "assistant-content-package",
+        "assistant-files",
+        "assistant-material-revision",
+        "recovery",
+        "assistant-package-batch-revision",
+        "assistant-package-selection"
+      ]
+    },
+    {
+      "id": "assistant-package-batch-revision",
+      "category": "assistant",
+      "title": "Revise several package materials",
+      "summary": "Change several saved publication variants in one draft with a shared manifest, ZIP and canvas history.",
+      "keywords": [
+        "batch",
+        "package revision",
+        "several materials",
+        "formats",
+        "captions",
+        "ZIP"
+      ],
+      "steps": [
+        {
+          "title": "Choose the materials and formats",
+          "body": "In the same Assistant chat with Files enabled, name every material and format to revise, or attach their current package variants with Use selection. State which other materials and formats to preserve. The selected variants must belong to one applied package.",
+          "image": "/help/assistant-package-batch-revision.svg",
+          "alt": "The first material and square variants stay unchanged while the second and third portraits are selected"
+        },
+        {
+          "title": "Review each framing and caption",
+          "body": "The estimate includes text preparation and zero image generations. Review each selected variant, final caption, framing, crop position and existing paths. Each variant can use different settings; formats of one material share one caption.",
+          "image": "/help/assistant-package-batch-revision.svg",
+          "alt": "One plan with separate portrait framing and captions for the second and third materials"
+        },
+        {
+          "title": "Compare the whole draft and Apply",
+          "body": "Prepare package creates one private draft. Compare every image and caption. Apply draft updates the existing files and same canvas cards together. One manifest and ZIP follow all selected variants; unchanged outputs are retained.",
+          "image": "/help/assistant-package-batch-revision.svg",
+          "alt": "A shared comparison and Apply for four existing cards, four material files, manifest and ZIP"
+        },
+        {
+          "title": "Resume, Undo or Redo together",
+          "body": "Pause and restart retain model answers and completed files. Continue reuses them. Review task changes offers Undo task and Redo task for the entire batch. Manual changes to package files or cards block conflicting actions and remain intact.",
+          "image": "/help/assistant-package-batch-revision.svg",
+          "alt": "One batch history with saved progress, restart, shared Undo and Redo, and manual edit protection"
+        }
+      ],
+      "notes": [
+        "Framing uses the package’s frozen original images locally; it does not generate new image content.",
+        "The full admitted list is prepared together. Use a separate task for a different package. Attachments must match the materials and formats named in the request.",
+        "The manifest and ZIP are built once after all material outputs are ready. Completed outputs are checked and reused after interruption. Apply, Undo and Redo are explicit writes; restart does not repeat them."
+      ],
+      "related": [
+        "assistant-package-revision",
+        "assistant-content-package",
+        "assistant-files",
+        "recovery",
+        "assistant-package-selection",
+        "assistant-package-refinement"
+      ]
+    },
+    {
+      "id": "assistant-package-selection",
+      "category": "assistant",
+      "title": "Choose package materials to apply",
+      "summary": "Accept some proposed materials, keep others unchanged, and undo one accepted material with a consistent manifest and ZIP.",
+      "keywords": [
+        "selective apply",
+        "package selection",
+        "keep original",
+        "accept material",
+        "material undo",
+        "ZIP"
+      ],
+      "steps": [
+        {
+          "title": "Prepare the batch draft",
+          "body": "Ask Assistant to revise several materials of one applied package. Review their plan and prepare the draft. The estimate covers text preparation and zero image generations. Original files and canvas cards stay unchanged.",
+          "image": "/help/assistant-package-selection.svg",
+          "alt": "Two proposed package materials with comparison previews before selection"
+        },
+        {
+          "title": "Choose complete materials",
+          "body": "In Review draft, use Keep original material for a proposal you do not want. Accept material restores its saved proposal. Each choice includes all admitted formats and the shared caption of that material. Choices use no new model request.",
+          "image": "/help/assistant-package-selection.svg",
+          "alt": "The second material is included in Apply while the third keeps its original version"
+        },
+        {
+          "title": "Review and Apply the selected result",
+          "body": "The final comparison lists only selected changes. Apply draft updates their existing files and same canvas cards, plus the shared manifest and ZIP. Unselected materials stay untouched. Select at least one material to Apply.",
+          "image": "/help/assistant-package-selection.svg",
+          "alt": "Only the second material, two existing cards, manifest and ZIP are applied"
+        },
+        {
+          "title": "Undo one accepted material",
+          "body": "Review task changes offers Undo material and Redo material for accepted materials. Each action rebuilds the manifest and ZIP from the remaining active versions. Restart reuses saved progress; a conflicting manual edit is preserved.",
+          "image": "/help/assistant-package-selection.svg",
+          "alt": "Material Undo restores the second publication without changing the third or repeating paid work"
+        }
+      ],
+      "notes": [
+        "A material is selected as a whole: every admitted image format and its caption. An unselected material cannot be restored by Undo or Redo.",
+        "You can keep every proposal, then accept one later. Apply stays unavailable while no materials are selected. The prepared proposals remain saved privately.",
+        "Interrupted selection, application or material history keeps a durable request. Resume it before changing choices. Files already committed are checked and reused; a manual change stops recovery.",
+        "A stopped local plan may offer Continue when its saved answer can be safely retried. Continue reuses that model response and records the earlier failure."
+      ],
+      "related": [
+        "assistant-package-batch-revision",
+        "assistant-package-revision",
+        "assistant-content-package",
+        "assistant-files",
+        "recovery",
+        "assistant-package-refinement"
+      ]
+    },
+    {
+      "id": "assistant-package-refinement",
+      "category": "assistant",
+      "title": "Refine one draft material",
+      "summary": "Send feedback about one saved proposal, compare its versions, and accept the chosen version into the same package draft.",
+      "keywords": [
+        "material feedback",
+        "refine draft",
+        "proposal versions",
+        "canvas selection",
+        "ZIP",
+        "revision"
+      ],
+      "steps": [
+        {
+          "title": "Choose a proposal",
+          "body": "Open Review draft of a prepared batch package. Choose Refine material, or select one package material on the canvas and use Use canvas material selection. This targets its admitted formats and shared caption.",
+          "image": "/help/assistant-package-refinement.svg",
+          "alt": "A draft material selected from its review or the canvas"
+        },
+        {
+          "title": "Send feedback and review the price",
+          "body": "Describe changes to the current proposal. Send material feedback opens the normal Assistant price confirmation for one new text request. Other proposals stay saved. Image formatting is local and includes no image generation.",
+          "image": "/help/assistant-package-refinement.svg",
+          "alt": "Feedback for the second material with a separate request price"
+        },
+        {
+          "title": "Compare before accepting",
+          "body": "In the new Assistant reply, open Review draft. Compare the original, previous proposal and revision. Accept material revision saves it into the source draft; project files and canvas cards stay unchanged.",
+          "image": "/help/assistant-package-refinement.svg",
+          "alt": "The first proposal and its revised image and caption compared before acceptance"
+        },
+        {
+          "title": "Choose a version and Apply",
+          "body": "Refresh the source draft. Use version switches saved proposals without a model request; Keep original material excludes one. Apply updates files, cards, manifest and ZIP together. Restart keeps choices; Undo/Redo and manual-edit protection remain available.",
+          "image": "/help/assistant-package-refinement.svg",
+          "alt": "Saved proposal versions, Apply, consistent manifest and ZIP, and material Undo/Redo"
+        }
+      ],
+      "notes": [
+        "Only saved proposals of an open batch revision can be refined. Apply or discard closes this choice. A new request cannot silently switch to another task or material.",
+        "Accepting a revision selects it in the source draft. Review that draft before Apply. Up to twenty proposal versions are retained per material.",
+        "An interrupted version choice keeps its original request and completed file receipts. Refresh its review to resume; a conflicting manual edit is preserved."
+      ],
+      "related": [
+        "assistant-package-selection",
+        "assistant-package-batch-revision",
+        "assistant-files",
+        "recovery"
+      ]
+    },
+    {
+      "id": "assistant-package-quality",
+      "category": "assistant",
+      "title": "Check package quality",
+      "summary": "Check a package locally, request a priced visual review, and refine one material from a finding.",
+      "keywords": [
+        "quality",
+        "visual review",
+        "crop",
+        "captions",
+        "ZIP",
+        "checks"
+      ],
+      "steps": [
+        {
+          "title": "Run local checks",
+          "body": "In Review draft of a batch package revision, choose Check package locally. Dimensions, captions, canvas links, manifest and ZIP are verified without a model request. Apply repeats these checks.",
+          "image": "/help/assistant-package-quality.svg",
+          "alt": "Local package checks before Apply"
+        },
+        {
+          "title": "Review images with a model",
+          "body": "Enter a quality brief and choose Estimate visual review. Confirm the displayed model, price, new checks and image count. Each new check sends its original and proposed image; saved reports are reused.",
+          "image": "/help/assistant-package-quality.svg",
+          "alt": "Separate visual estimate with two image inputs per new check"
+        },
+        {
+          "title": "Turn a finding into feedback",
+          "body": "Use finding as material feedback fills the existing refinement form. Edit it and review the separate request price before sending. Compare the revision and accept it into the source draft.",
+          "image": "/help/assistant-package-quality.svg",
+          "alt": "A crop finding prepared as editable feedback for material two"
+        },
+        {
+          "title": "Recheck changed materials",
+          "body": "Refresh the source draft and request a new estimate. Only changed image, caption, brief or model inputs need another visual request. Keep other materials original, then Apply the chosen package.",
+          "image": "/help/assistant-package-quality.svg",
+          "alt": "Only changed material two checked again; third report reused"
+        }
+      ],
+      "notes": [
+        "Visual findings are advisory and never trigger automatic edits. Local integrity checks are required for Apply.",
+        "Reports and provider request IDs survive restart. Recovery waits for a known paid request; an uncertain submission is blocked from repeating.",
+        "Open Quality history in the same draft to see saved visual requests, their status and reused report counts."
+      ],
+      "related": [
+        "assistant-package-refinement",
+        "assistant-package-selection",
+        "assistant-content-package",
+        "recovery"
+      ]
+    },
+    {
+      "id": "assistant-package-cycle",
+      "category": "assistant",
+      "title": "Run a complete package cycle",
+      "summary": "Prepare, review and refine a content package within one agreed allowance, then review the result before Apply.",
+      "keywords": [
+        "automatic quality",
+        "cycle",
+        "budget",
+        "repairs",
+        "pause",
+        "resume",
+        "package"
+      ],
+      "steps": [
+        {
+          "title": "Ask for an automatic cycle",
+          "body": "Request a new content package or a revision in Assistant with Files enabled. Include “Automatically check quality and fix findings” and a limit of zero to three repairs.",
+          "image": "/help/assistant-package-cycle.svg",
+          "alt": "One chat request for a package cycle with a bounded repair count"
+        },
+        {
+          "title": "Confirm the complete allowance",
+          "body": "Review preparation calls, visual checks, repair limit, model and total allowance. Confirmation also permits sending original and proposed images for review. Formatting and repairs are local; no new image generation is included.",
+          "image": "/help/assistant-package-cycle.svg",
+          "alt": "A complete estimate covering preparation, visual checks and material repairs"
+        },
+        {
+          "title": "Let the cycle prepare and check",
+          "body": "The saved cycle prepares the private package, runs local and visual checks, then refines only materials with findings. Changed inputs are checked again; unchanged reports are reused. Originals stay unchanged until Apply.",
+          "image": "/help/assistant-package-cycle.svg",
+          "alt": "A crop finding leads to a private repair of material two and a selective recheck"
+        },
+        {
+          "title": "Pause, review and Apply",
+          "body": "Pause and resume the same cycle after restart. When ready, review files, images, captions and ZIP, then Apply draft manually. Existing publication revisions support material Undo/Redo; new packages support task Undo/Redo.",
+          "image": "/help/assistant-package-cycle.svg",
+          "alt": "A saved cycle restored after restart and reviewed before manual Apply"
+        }
+      ],
+      "notes": [
+        "Package cycle journal shows the saved stages and reserved allowance. Reserved allowance is a request budget, not a provider invoice.",
+        "A stopped cycle keeps its private results for manual review. It never applies files or canvas cards automatically.",
+        "A saved visual report is reused across upgrades when its actual image, caption, brief and model are unchanged."
+      ],
+      "related": [
+        "assistant-package-quality",
+        "assistant-package-selection",
+        "assistant-package-refinement",
+        "assistant-content-package",
+        "recovery"
+      ]
     }
   ]
 }

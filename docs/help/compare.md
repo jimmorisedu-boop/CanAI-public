@@ -8,21 +8,21 @@ Compare images with Curtain, Switching, or Difference; compare videos with Side 
 
 ### 1. Open Compare
 
-Select two compatible image or video cards and choose Compare.
+Select the source, press Q, then click candidates and press Enter. The top toolbar shows A (source) and B (current candidate), each with a preview and a material name.
 
 ![Compare versions and results: Open Compare](../../client/public/help/compare-1.svg)
 
 ### 2. Change the view
 
-Press Q to start a candidate set, click items to add them, then press Enter to open Compare. Images offer Curtain, Switching, or Difference; videos offer Side by side or Curtain.
+In Curtain, A is on the left and B on the right. Switching marks the side currently on screen; hold Space to peek at A. Arrows change B while A stays fixed. Details opens filenames, face similarity, thumbnails, and shortcuts below the toolbar.
 
-![Compare versions and results: Change the view](../../client/public/help/compare-2.svg)
+![Top comparison toolbar with previews for A (source) and B (candidate), and an indicator for the visible side](../../client/public/help/compare-2.svg)
 
-### 3. Sync video
+### 3. Play videos together
 
-Turn on Sync video to keep playback position aligned between the two cards.
+Videos offer Side by side or Curtain in the top toolbar. Their shared player sits below the images. Press Space to play or pause and drag the timeline to seek. Open Details for speed and sequential playback.
 
-![Compare versions and results: Sync video](../../client/public/help/compare-3.svg)
+![Video comparison with labels, a shared player, and controls outside the two images](../../client/public/help/compare-3.svg)
 
 ## Notes
 

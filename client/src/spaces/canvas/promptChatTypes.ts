@@ -14,6 +14,17 @@ export interface PromptChatSuggestion {
   prompt: string
 }
 
+export interface ProjectContextSource {
+  scope?: 'personal' | 'folder' | 'board'
+  excerpt?: string
+  materialId: string
+  title: string
+  revision: number
+  checksum: string
+  start: number
+  end: number
+}
+
 export type PromptChatMessageStatus =
   | 'submitting'
   | 'queued'
@@ -23,6 +34,27 @@ export type PromptChatMessageStatus =
   | 'cancelled'
 
 export interface PromptChatMessage {
+  workspaceAgent?: boolean
+  workspaceChecksEnabled?: boolean
+  agentTaskId?: string
+  workspaceTask?: import('../../../../packages/workspace-tasks/contract.js').WorkspaceChatTaskView
+  progressText?: string
+  workspaceOperations?: Array<{
+    operationId: string
+    changeId?: string
+    tool: string
+    path?: string
+    targetPath?: string
+    status: 'started' | 'done' | 'error'
+    error?: string
+    checksum?: string
+    bytes?: number
+  }>
+  actions?: import('../../../../packages/prompt-chat/actions.js').AssistantAction[]
+  generationTarget?: import('../../../../packages/assistant-generation/contract.js').GenerationTarget
+  projectMemoryFailed?: boolean
+  contextSources?: ProjectContextSource[]
+  contextHash?: string
   id: string
   role: 'user' | 'assistant'
   text: string
@@ -63,6 +95,9 @@ export interface PromptChatIndexV2 {
 }
 
 export interface PromptChatIndexEnvelope {
+  workspaceAgentSupported?: boolean
+  projectContextSupported?: boolean
+  automaticProjectMemorySupported?: boolean
   index: PromptChatIndexV2
   /** Cloud bridges that cannot persist this preference return false or omit it. */
   boardMemoryControlSupported?: boolean
@@ -90,6 +125,7 @@ export interface PromptChatMetaV2 {
 }
 
 export interface ConversationPage {
+  memoryUpdate?: import('../../../../packages/prompt-chat/memory').PromptChatMemoryUpdate
   meta: PromptChatMetaV2
   messages: PromptChatMessageV2[]
   before: string | null
@@ -103,6 +139,11 @@ export interface ConversationPatch {
 }
 
 export interface PromptChatEstimate {
+  workspaceAgent?: { packageCycle?:import('../../../../packages/workspace-drafts/cycle.js').PackageCycleQuote; contentPackage?: import('../../../../packages/workspace-changes/contentPackage.js').ContentPackageQuote; imageSeries?: import('../../../../packages/workspace-changes/image.js').WorkspaceImageSeriesQuote
+    imageEdit?: import('../../../../packages/workspace-changes/image').WorkspaceImageEditQuote; supported: true; maxCalls: number; estimatedCostUsd: number | null; quoteId: string; checksEnabled?: boolean; maxCheckRuns?: number; execEnabled?: boolean; programs?: string[]; canvasInputs?: number; canvasOutput?: boolean; draftEnabled?: boolean; pathOperations?: boolean }
+  mediaReview?: import('../../../../packages/project-context/media.js').MediaReviewSummary
+  contextSources?: ProjectContextSource[]
+  contextHash?: string
   modelId: string
   inputTokens: number
   outputTokens: number
@@ -114,6 +155,13 @@ export interface PromptChatEstimate {
 }
 
 export interface BeginTurnInput {
+  packageRefinement?:import('../../../../packages/workspace-changes/contentPackage.js').PackageDraftRefinement
+  workspaceAgentQuoteId?: string
+  workspaceAgent?: boolean
+  generationTarget?: import('../../../../packages/assistant-generation/contract.js').GenerationTarget
+  projectContextEnabled?: boolean
+  projectMemoryEnabled?: boolean
+  contextHash?: string
   requestId: string
   text: string
   attachments: PromptChatAttachment[]
@@ -123,6 +171,7 @@ export interface BeginTurnInput {
 }
 
 export interface BeginTurnResult {
+  agentTaskId?: string
   revision: number
   jobId: string
   userMessage: PromptChatMessageV2

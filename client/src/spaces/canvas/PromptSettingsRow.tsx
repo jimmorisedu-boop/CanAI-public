@@ -181,6 +181,7 @@ export function PromptSettingsRow({
           )}
         </div>
       )}
+      {presentation.modeHint && <p className="gen-params-note" role="note">{t(presentation.modeHint)}</p>}
     </div>
   )
 }

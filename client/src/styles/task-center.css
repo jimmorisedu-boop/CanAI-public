@@ -27,8 +27,8 @@
 
 .task-center-button {
   position: relative;
-  gap: 7px;
-  min-height: 30px;
+  gap: 8px;
+  min-height: 32px;
   padding: 0 10px;
   border: 0;
   border-radius: 0;
@@ -81,8 +81,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 30px;
-  padding: 0 7px;
+  min-width: 32px;
+  padding: 0 8px;
   border: 0;
   border-left: 1px solid var(--border);
   background: transparent;
@@ -90,7 +90,7 @@
   font-size: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, color 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .task-center-stopall:hover,
@@ -104,14 +104,16 @@
   top: calc(100% + 8px);
   right: 0;
   width: min(430px, calc(100vw - 24px));
-  max-height: min(560px, calc(100vh - 80px));
+  max-height: min(560px, calc(100dvh - 80px));
   overflow: auto;
   padding: var(--space-3) var(--space-4);
   font-family: var(--font-sans);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-lg);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .task-center-panel > header {
@@ -125,9 +127,10 @@
 }
 
 .task-center-title {
-  font-size: var(--text-micro);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--text-control);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
   color: var(--text-3);
 }
 
@@ -273,6 +276,12 @@
   gap: var(--space-2);
 }
 
+.task-center-panel .task-launch-group-actions button,
+.task-center-panel .task-launch-variant-actions button {
+  border-radius: var(--radius-compact);
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
 .task-launch-group-actions {
   justify-content: flex-end;
 }
@@ -327,8 +336,8 @@
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
-  min-height: 34px;
+  gap: 8px;
+  min-height: 36px;
   border-top: 1px solid var(--border);
 }
 
@@ -361,7 +370,7 @@
   white-space: nowrap;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 600px) {
   .compact-topbar-tasks .task-center-panel {
     position: static;
     width: 100%;
@@ -371,11 +380,47 @@
 
   .task-launch-variant {
     grid-template-columns: 20px minmax(0, 1fr);
-    padding: 5px 0;
+    padding: 4px 0;
   }
 
   .task-launch-variant-actions {
     grid-column: 2;
+  }
+}
+
+@media (max-width: 600px) {
+  .task-center-stopall {
+    min-width: var(--compact-target);
+    min-height: var(--compact-target);
+  }
+
+  .task-center-panel > header {
+    min-height: var(--compact-target);
+  }
+
+  .task-center-panel .task-center-clear,
+  .task-center-panel .task-launch-group-actions button,
+  .task-center-panel .task-launch-variant-actions button,
+  .task-center-panel .task-center-actions button {
+    height: var(--compact-target);
+    min-height: var(--compact-target);
+    border-radius: var(--radius-compact);
+  }
+
+  .task-center-panel .task-launch-dismiss {
+    width: var(--compact-target);
+    min-width: var(--compact-target);
+    height: var(--compact-target);
+  }
+}
+
+@media (min-width: 601px) and (max-width: 768px) {
+  .task-center-panel {
+    position: fixed;
+    top: calc(52px + var(--space-2));
+    right: var(--space-2);
+    width: min(430px, calc(100vw - var(--space-4)));
+    max-height: calc(100dvh - 68px);
   }
 }
 
@@ -455,14 +500,14 @@
 }
 
 .task-center-empty {
-  margin: 4px 0 6px;
+  margin: 8px 0;
   color: var(--text-3);
   font-size: var(--text-secondary);
   line-height: 1.5;
 }
 
 .task-center-error {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   color: var(--danger);
   font-size: var(--text-secondary);
 }

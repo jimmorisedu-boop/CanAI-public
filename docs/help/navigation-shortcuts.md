@@ -10,7 +10,7 @@ Use pan, zoom, copy, and the Board map while you work across the Canvas and Work
 
 Hold Space and drag, or drag with the middle mouse button to pan. Scroll to zoom around the pointer. Use the Board map to navigate.
 
-![Navigate the Canvas quickly: Pan, zoom, and use the bottom-left Board map](../../client/public/help/navigation-shortcuts-1.svg)
+![Bottom-left Board map and controls for panning and zooming the Canvas](../../client/public/help/navigation-shortcuts-1.svg)
 
 ### 2. Fit the board or move around the board
 
@@ -26,9 +26,9 @@ Hold Alt while dragging to copy the selected item and keep the original in place
 
 ### 4. Undo and redo
 
-Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo it. Inside a text field, these shortcuts change the text instead of the board.
+Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo it. Inside a text field, these shortcuts change the text instead of the board. Common action icons are shared across desktop and tablet.
 
-![Undo with Ctrl+Z and redo with Ctrl+Shift+Z or Ctrl+Y](../../client/public/help/navigation-shortcuts-4.svg)
+![Shared icons for close, collapse, expand, fit, resize, restore, retry, zoom, copy, save, download, import, and delete](../../client/public/help/action-icons.svg)
 
 ## Notes
 
@@ -36,6 +36,7 @@ Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo
 - On narrow canvases, if the left column overlaps the prompt dock, the map sits 16 px above it.
 - The Board map moves your view while keeping the current selection.
 - System labels follow the selected interface language; board names, prompts, and generated content keep their original language.
+- Inward corners collapse a panel; outward corners expand it. Fit view and Resize have separate arrows. Restore recovers content; Retry or Refresh tries again.
 
 ## Shortcuts
 

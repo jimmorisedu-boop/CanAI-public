@@ -9,6 +9,7 @@ import {
   cutChars,
 } from './assistantLimits.js'
 import { readAssistantDoc, removeAssistantDocs, writeAssistantDoc } from './assistantDocs.js'
+import { formatAssistantProfile } from '../../packages/assistant-rules/contract.js'
 import {
   FALLBACK_MODEL_ID,
   textModelExists,
@@ -217,8 +218,7 @@ export async function assistantContext(
   const preset = state.presets.find((item) => item.id === requestedId)
   if (!preset) return null
 
-  const parts: string[] = []
-  if (preset.instructions.trim()) parts.push(preset.instructions.trim())
+  const documents: Array<{ title: string; text: string }> = []
 
   let budget = MAX_DOC_CHARS
   for (const doc of preset.docs) {
@@ -229,10 +229,10 @@ export async function assistantContext(
     if (text === null) continue
     const slice = cutChars(text, budget)
     budget -= countChars(slice)
-    parts.push(`Document “${doc.name}”:\n${slice}`)
+    documents.push({ title: doc.name, text: slice })
   }
 
-  return { id: preset.id, modelId: preset.modelId, systemPrompt: parts.join('\n\n') }
+  return { id: preset.id, modelId: preset.modelId, systemPrompt: formatAssistantProfile(preset.instructions.trim(), documents) }
 }
 
 export async function activeAssistantContext(): Promise<{ modelId: string; systemPrompt: string } | null> {

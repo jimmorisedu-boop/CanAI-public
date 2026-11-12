@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { IconMenu } from '../ui/icons'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import type { CanvasItem } from '../spaces/canvas/konva/types'
 import { useCameraVersion } from '../spaces/canvas/konva/useStore'
@@ -300,7 +301,7 @@ export function TabletResize({
         aria-label={t('More actions')}
         title={t('More actions')}
         onClick={() => onMenu(itemId, menuPoint ?? { x: display.x, y: display.y })}
-      >⋯</button>
+      ><IconMenu size={19} aria-hidden="true" /></button>
       {HANDLES.map((handle) => (
         <span
           key={handle}

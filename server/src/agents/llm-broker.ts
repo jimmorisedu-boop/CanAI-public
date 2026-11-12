@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { WORKSPACE_DRAFT_OUTPUT_TOKENS } from '../workspace-drafts/limits.js'
 import type {
   AgentConnection,
   AgentGrant,
@@ -22,6 +23,7 @@ export const AGENT_LLM_CONNECTION = 'local-fal' as const
 export const AGENT_LLM_MAX_CALLS = 8
 export const AGENT_LLM_MAX_CALLS_LIMIT = 40
 export const AGENT_LLM_OUTPUT_TOKENS = 1024
+export const WORKSPACE_CANVAS_OUTPUT_TOKENS = 2048
 export const AGENT_LLM_MAX_INPUT_CHARS = 64_000
 export const AGENT_LLM_CANCEL_TIMEOUT_MS = 2_000
 
@@ -31,6 +33,7 @@ export interface AgentLlmMessage {
 }
 
 export interface AgentLlmProviderResult {
+  completedEmpty?: true
   text: string
   usage: { inputTokens: number; outputTokens: number; costMicros: number }
 }
@@ -85,6 +88,7 @@ function normalizeProviderResult(result: FalTextResult): AgentLlmProviderResult 
     throw new AgentToolError('LLM_COST_INVALID', 'fal returned an invalid LLM cost')
   }
   return {
+    ...(result.text===''?{completedEmpty:true as const}:{}),
     text: result.text,
     usage: {
       inputTokens: result.usage.inputTokens,
@@ -117,19 +121,19 @@ function modelError(message: string, code = 'LLM_MODEL_UNSUPPORTED'): AgentToolE
   return new AgentToolError(code, message)
 }
 
-function validateModel(model: CatalogModel | undefined): CatalogModel {
+function validateModel(model: CatalogModel | undefined, allowReasoning = false): CatalogModel {
   if (!model || model.kind !== 'text' || model.lifecycle !== 'active') throw modelError('Active assistant text model is unavailable')
   if (model.endpoint !== 'openrouter/router') throw modelError('Agent Host allows only a catalog OpenRouter text endpoint')
   if (!validPricing(model.textPricing)) throw modelError('Model has no verified token pricing')
-  if (model.defaults?.reasoning === true) throw modelError('Model requires reasoning, which is disabled for Agent Host')
+  if (!allowReasoning && model.defaults?.reasoning === true) throw modelError('Model requires reasoning, which is disabled for Agent Host')
   if (!Number.isSafeInteger(model.contextWindowTokens) || (model.contextWindowTokens ?? 0) <= AGENT_LLM_OUTPUT_TOKENS) {
     throw modelError('Model has no valid context window')
   }
   return model
 }
 
-function modelFromCatalog(catalog: AgentLlmCatalogSource, modelId: string): CatalogModel {
-  return validateModel(catalog.models().find((candidate) => candidate.id === modelId))
+function modelFromCatalog(catalog: AgentLlmCatalogSource, modelId: string, allowReasoning = false): CatalogModel {
+  return validateModel(catalog.models().find((candidate) => candidate.id === modelId), allowReasoning)
 }
 
 function samePricing(left: TextTokenPricing, right: TextTokenPricing): boolean {
@@ -147,8 +151,8 @@ function statusFor(budget: AgentLlmBudgetView, operations: AgentLlmOperation[] =
   return 'active'
 }
 
-function estimateMicros(pricing: TextTokenPricing, inputTokens: number): number {
-  const estimate = Math.ceil(inputTokens * pricing.inputPerMillion) + Math.ceil(AGENT_LLM_OUTPUT_TOKENS * pricing.outputPerMillion)
+function estimateMicros(pricing: TextTokenPricing, inputTokens: number, outputTokens: number): number {
+  const estimate = Math.ceil(inputTokens * pricing.inputPerMillion) + Math.ceil(outputTokens * pricing.outputPerMillion)
   if (!Number.isSafeInteger(estimate) || estimate < 1) throw new AgentToolError('BUDGET_INVALID', 'Could not calculate a positive cost estimate for the model')
   return estimate
 }
@@ -157,10 +161,18 @@ function operationOf(task: AgentTaskRecord, operationId: string): AgentLlmOperat
   return task.llmOperations?.find((operation) => operation.operationId === operationId)
 }
 
-type BudgetWithModelSnapshot = AgentLlmBudgetView & { modelSnapshot?: CatalogModel }
+type BudgetWithModelSnapshot = AgentLlmBudgetView & {
+  modelSnapshot?: CatalogModel
+  /** Host-only admission policy; never part of the public protocol view. */
+  allowReasoning?: boolean
+}
 
 function budgetModelSnapshot(budget: AgentLlmBudgetView): CatalogModel | undefined {
   return (budget as BudgetWithModelSnapshot).modelSnapshot
+}
+
+function budgetAllowsReasoning(budget: AgentLlmBudgetView): boolean {
+  return (budget as BudgetWithModelSnapshot).allowReasoning === true
 }
 
 function messageInput(value: unknown): AgentLlmMessage[] {
@@ -222,7 +234,13 @@ export class AgentLlmBroker {
     }
   }
 
-  prepareTask(taskId: string, projectSource: 'local' | 'cloud', permissions: string[], authorization?: AgentLlmAuthorization): AgentLlmBudgetView | undefined {
+  prepareTask(
+    taskId: string,
+    projectSource: 'local' | 'cloud',
+    permissions: string[],
+    authorization?: AgentLlmAuthorization,
+    policy?: { allowReasoning?: boolean },
+  ): AgentLlmBudgetView | undefined {
     const requested = permissions.includes('llm.request')
     if (!requested) {
       if (authorization) throw new AgentToolError('PERMISSION_DENIED', 'LLM authorization does not belong to a package without llm.request')
@@ -235,9 +253,17 @@ export class AgentLlmBroker {
       throw new AgentToolError('LLM_AUTH_REQUIRED', 'An approved assistant model and catalog revision are required before running')
     }
     if (this.mockMode || !this.connectionReady()) throw new AgentToolError('LLM_CONNECTION_UNAVAILABLE', 'Local fal.ai connection is unavailable')
-    const modelId = this.options.catalog.defaultModelId('assistant')
-    if (!modelId) throw modelError('The catalog has no default assistant model')
-    const model = modelFromCatalog(this.options.catalog, modelId)
+    // The chat pins the assistant model it estimated.  Report a missing
+    // snapshot as a pin mismatch (the established pre-submit contract),
+    // rather than leaking a generic unsupported-model error or silently
+    // switching to the catalog default.
+    const modelId = authorization.expectedModelId
+    if (!modelId) throw new AgentToolError('LLM_AUTH_REQUIRED', 'An approved assistant model and catalog revision are required before running')
+    if (!this.options.catalog.models().some((candidate) => candidate.id === modelId)) {
+      throw modelError('Selected assistant model is stale; refresh the catalog', 'LLM_MODEL_PIN_MISMATCH')
+    }
+    const allowReasoning = policy?.allowReasoning === true
+    const model = modelFromCatalog(this.options.catalog, modelId, allowReasoning)
     const catalogRevision = this.options.catalog.view().revision
     if (authorization.expectedModelId !== model.id) throw modelError('Selected assistant model is stale; refresh the catalog', 'LLM_MODEL_PIN_MISMATCH')
     if (authorization.expectedCatalogRevision !== catalogRevision) {
@@ -263,6 +289,7 @@ export class AgentLlmBroker {
       catalogRevision,
       pricing: { inputPerMillion: pricing.inputPerMillion, outputPerMillion: pricing.outputPerMillion, checkedAt: pricing.checkedAt },
       modelSnapshot: structuredClone(model),
+      ...(allowReasoning ? { allowReasoning: true } : {}),
     }
     return budget
   }
@@ -313,10 +340,11 @@ export class AgentLlmBroker {
     }
     if (task.state !== 'running') throw new AgentToolError('TASK_NOT_RUNNING', 'New LLM actions are forbidden in the current task state')
     const model = this.pinnedCurrentModel(budget)
+    const outputTokens = task.packageId === 'canai.workspace-assistant' && task.input.workspaceStage9 === true ? WORKSPACE_DRAFT_OUTPUT_TOKENS : task.packageId === 'canai.workspace-assistant' && task.input.workspaceStage7 === true ? WORKSPACE_CANVAS_OUTPUT_TOKENS : AGENT_LLM_OUTPUT_TOKENS
     const inputTokens = Math.ceil((messages.reduce((sum, message) => sum + message.text.length, 0) + messages.length * 8) / 4)
-    if (inputTokens + AGENT_LLM_OUTPUT_TOKENS > (model.contextWindowTokens ?? 0)) throw new AgentToolError('INPUT_INVALID', 'LLM input exceeds the pinned context window')
-    const reserved = estimateMicros(model.textPricing!, inputTokens)
-    const reservation = await this.reserve(task, operationId, argumentsHash, model, reserved)
+    if (inputTokens + outputTokens > (model.contextWindowTokens ?? 0)) throw new AgentToolError('INPUT_INVALID', 'LLM input exceeds the pinned context window')
+    const reserved = estimateMicros(model.textPricing!, inputTokens, outputTokens)
+    const reservation = await this.reserve(task, operationId, argumentsHash, model, reserved, outputTokens)
     const operation = reservation.operation
     if (!reservation.created) {
       if (operation.status === 'succeeded' && operation.result) return { result: structuredClone(operation.result) }
@@ -401,10 +429,13 @@ export class AgentLlmBroker {
 
   private pinnedCurrentModel(budget: AgentLlmBudgetView): CatalogModel {
     const snapshot = budgetModelSnapshot(budget)
-    const model = modelFromCatalog(this.options.catalog, budget.modelId)
+    const model = modelFromCatalog(this.options.catalog, budget.modelId, budgetAllowsReasoning(budget))
     if (!samePricing(model.textPricing!, budget.pricing)) throw modelError('Pinned assistant model pricing changed', 'LLM_MODEL_PIN_MISMATCH')
     if (snapshot) {
-      if (snapshot.id !== model.id || snapshot.endpoint !== model.endpoint || snapshot.defaults?.model !== model.defaults?.model) {
+      if (snapshot.id !== model.id
+        || snapshot.endpoint !== model.endpoint
+        || snapshot.defaults?.model !== model.defaults?.model
+        || snapshot.defaults?.reasoning !== model.defaults?.reasoning) {
         throw modelError('Pinned assistant model parameters changed', 'LLM_MODEL_PIN_MISMATCH')
       }
     }
@@ -427,10 +458,10 @@ export class AgentLlmBroker {
     if (operation.modelSnapshot.id !== budget.modelId || !validPricing(operation.modelSnapshot.textPricing) || !samePricing(operation.modelSnapshot.textPricing, budget.pricing)) {
       throw modelError('Pinned assistant model parameters changed', 'LLM_MODEL_PIN_MISMATCH')
     }
-    return validateModel(operation.modelSnapshot)
+    return validateModel(operation.modelSnapshot, budgetAllowsReasoning(budget))
   }
 
-  private async reserve(task: AgentTaskRecord, operationId: string, argumentsHash: string, model: CatalogModel, reservedMicros: number): Promise<{ operation: AgentLlmOperation; created: boolean }> {
+  private async reserve(task: AgentTaskRecord, operationId: string, argumentsHash: string, model: CatalogModel, reservedMicros: number, maxOutputTokens: number): Promise<{ operation: AgentLlmOperation; created: boolean }> {
     let result!: AgentLlmOperation
     let created = false
     await this.options.journal.mutate(task.taskId, (entry) => {
@@ -458,6 +489,7 @@ export class AgentLlmBroker {
         modelId: model.id,
         catalogRevision: budget.catalogRevision,
         modelSnapshot: structuredClone(model),
+        maxOutputTokens,
         reservedMicros,
         createdAt: now,
         updatedAt: now,
@@ -507,7 +539,7 @@ export class AgentLlmBroker {
         throw new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'LLM operation already stopped; resubmission is forbidden', true)
       }
       let enqueued = false
-      const result = await this.provider.submit(model, messages, AGENT_LLM_OUTPUT_TOKENS, async (providerRequestId, endpoint) => {
+      const result = await this.provider.submit(model, messages, operation.maxOutputTokens ?? AGENT_LLM_OUTPUT_TOKENS, async (providerRequestId, endpoint) => {
         if (typeof providerRequestId !== 'string' || !/^[^\s]{1,300}$/u.test(providerRequestId)) throw new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'Provider did not return a valid request ID', true)
         await this.options.journal.mutate(taskId, (entry) => {
           const current = entry.llmOperations?.find((item) => item.operationId === operation.operationId)
@@ -544,7 +576,7 @@ export class AgentLlmBroker {
   }
 
   private async reconcile(taskId: string, operationId: string, result: AgentLlmProviderResult): Promise<ToolResult> {
-    if (typeof result.text !== 'string' || !result.text.trim() || result.text.length > 16_000
+    if (typeof result.text !== 'string' || !result.text.trim()&&result.completedEmpty!==true || result.text.length > 16_000
       || !Number.isSafeInteger(result.usage.inputTokens) || result.usage.inputTokens < 0
       || !Number.isSafeInteger(result.usage.outputTokens) || result.usage.outputTokens < 0
       || !Number.isSafeInteger(result.usage.costMicros) || result.usage.costMicros < 0) {

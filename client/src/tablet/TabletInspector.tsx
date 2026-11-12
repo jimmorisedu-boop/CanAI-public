@@ -8,8 +8,8 @@ import {
   IconCrop,
   IconDownload,
   IconDuplicate,
-  IconFit,
-  IconFitAll,
+  IconExpand,
+  IconResize,
   IconPin,
   IconSound,
   IconText,
@@ -42,8 +42,8 @@ import { useT } from '../i18n/context.js'
 // не делится ни с чем постоянным.
 
 const ICONS: Record<InspectorAction, React.ReactNode> = {
-  view: <IconFit size={20} />,
-  resize: <IconFitAll size={20} />,
+  view: <IconExpand size={20} />,
+  resize: <IconResize size={20} />,
   sketch: <IconSketch size={20} />,
   crop: <IconCrop size={20} />,
   clip: <IconTimeline size={20} />,

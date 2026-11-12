@@ -5,6 +5,21 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { defaultCommandRunner } from './prepare-public-release-steps.mjs'
+import { createCandidate, git } from './prepare-public-release-git.mjs'
+import { tempRoot } from './prepare-public-release-test-helpers.mjs'
+
+test('candidate initialization supports Git hook paths beyond MAX_PATH', { skip: process.platform !== 'win32' }, async t => {
+  const root = await tempRoot(t)
+  const candidateRoot = path.join(root, 'nested-release-'.padEnd(240 - root.length - path.sep.length, 'p'))
+  assert.equal(candidateRoot.length, 240)
+  assert.ok(path.join(candidateRoot, '.git/hooks/fsmonitor-watchman.sample').length > 260)
+  await createCandidate({ candidateRoot, publicRoot: path.join(root, 'unused'), publicInfo: { exists: false } })
+  assert.equal(git(candidateRoot, ['config', '--get', 'core.longpaths']).trim(), 'true')
+  await fs.writeFile(path.join(candidateRoot, 'proof.txt'), 'release candidate\n')
+  git(candidateRoot, ['add', 'proof.txt'])
+  git(candidateRoot, ['commit', '--quiet', '-m', 'long path regression'])
+  assert.equal(git(candidateRoot, ['status', '--porcelain']).trim(), '')
+})
 
 test('release child PowerShell discovers its own modules when launched through Node', { skip: process.platform !== 'win32' }, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-release-shell-test-'))

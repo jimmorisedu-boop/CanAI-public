@@ -1,13 +1,16 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { assertNoSymlinkPath } from './prepare-public-release-guards.mjs'
 import { PUBLIC_SOURCE_FORMAT, PUBLIC_SOURCE_VERSION } from './public-release-config.mjs'
+
+const fixtureParent = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../artifacts/.tmp')
 
 export async function removeOwnedTemp(root, prefix) {
   const absolute = path.resolve(root)
-  const tempRoot = path.resolve(os.tmpdir())
+  const tempRoot = fixtureParent
   const relative = path.relative(tempRoot, absolute)
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(`Unexpected test temporary path: ${root}`)
   if (!path.basename(absolute).startsWith(prefix)) throw new Error(`Unexpected test temporary prefix: ${root}`)
@@ -17,11 +20,14 @@ export async function removeOwnedTemp(root, prefix) {
   const realTarget = await fs.realpath(absolute)
   const realRelative = path.relative(realRoot, realTarget)
   if (!realRelative || realRelative.startsWith('..') || path.isAbsolute(realRelative)) throw new Error(`Test temporary path escaped temp: ${root}`)
-  await fs.rm(absolute, { recursive: true, force: true })
+  await fs.rm(absolute, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 })
 }
 
 export async function tempRoot(t) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-release-prepare-test-'))
+  await assertNoSymlinkPath(fixtureParent)
+  await fs.mkdir(fixtureParent, { recursive: true })
+  await assertNoSymlinkPath(fixtureParent)
+  const root = await fs.mkdtemp(path.join(fixtureParent, 'canai-release-prepare-test-'))
   t.after(() => removeOwnedTemp(root, 'canai-release-prepare-test-'))
   return root
 }
@@ -33,13 +39,13 @@ export async function write(root, name, content) {
 }
 
 export function git(root, args) {
-  return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim()
+  return execFileSync('git', ['-c', 'core.longpaths=true', '-C', root, ...args], { encoding: 'utf8' }).trim()
 }
 
 export async function initRepo(root, files) {
   await fs.mkdir(root, { recursive: true })
   for (const [name, value] of Object.entries(files)) await write(root, name, value)
-  execFileSync('git', ['-C', root, 'init', '--quiet', '--initial-branch=main'])
+  git(root, ['init', '--quiet', '--initial-branch=main'])
   git(root, ['config', 'user.name', 'Release Test'])
   git(root, ['config', 'user.email', 'release-test@example.invalid'])
   git(root, ['add', '-A'])

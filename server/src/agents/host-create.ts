@@ -31,7 +31,17 @@ export async function createAgentTask(context: AgentCreateContext, input: Create
   if (!input.projectRef || (input.projectRef.source !== 'local' && input.projectRef.source !== 'cloud')) throw new AgentHostError('INPUT_INVALID', 'Invalid projectRef.source')
   if (input.projectRef.source !== 'local') throw new AgentHostError('CLOUD_AGENT_DELIVERY_UNSUPPORTED', 'The local Host cannot execute a shared Cloud task', 409)
   const projectId = checkIdentifier(input.projectRef.id, 'projectRef.id')
-  const requestHash = hash({ requestId, packageId, taskType, instruction: input.instruction, input: input.input, projectRef: input.projectRef, inputs: input.inputs ?? [], capturedArtifacts: input.capturedArtifacts ?? [], llm: input.llm ?? null, generation: input.generation ?? null })
+  if (input.workspaceBinding !== undefined) {
+    if (input.projectRef.source !== 'local'
+      || input.workspaceBinding.projectId !== projectId
+      || typeof input.workspaceBinding.root !== 'string'
+      || typeof input.workspaceBinding.bindingId !== 'string'
+      || !input.workspaceBinding.root.trim()
+      || !input.workspaceBinding.bindingId.trim()) {
+      throw new AgentHostError('WORKSPACE_BINDING_INVALID', 'Workspace binding is invalid for this task', 409)
+    }
+  }
+  const requestHash = hash({ requestId, packageId, taskType, instruction: input.instruction, input: input.input, projectRef: input.projectRef, inputs: input.inputs ?? [], capturedArtifacts: input.capturedArtifacts ?? [], llm: input.llm ?? null, generation: input.generation ?? null, workspaceBinding: input.workspaceBinding ?? null })
   return context.admission.withRequestLock(requestId, async () => {
     const previous = await context.journal.findRequest(requestId)
     if (previous) {
@@ -41,7 +51,8 @@ export async function createAgentTask(context: AgentCreateContext, input: Create
     const capturedArtifacts = await validateCapturedArtifacts(
       input.capturedArtifacts,
       context.mediaDir,
-      input.generation?.artifactRefs ?? [],
+        input.generation?.artifactRefs ?? (packageId === 'canai.workspace-assistant' && input.input?.workspaceStage7 === true && input.workspaceBinding
+          ? (input.inputs ?? []).filter(row => row.kind === 'image' || row.kind === 'video' || row.kind === 'audio').map(row => ({ artifactId: row.artifactId, revision: row.revision, checksum: row.checksum })) : []),
       projectId,
     )
     const inputRefs = new Set((input.inputs ?? []).map((item) => `${item.artifactId}\0${item.revision}\0${item.checksum}`))
@@ -83,11 +94,29 @@ export async function createAgentTask(context: AgentCreateContext, input: Create
       context.admission.reservePackage(packageReservation, requestId, pkg.manifest.runtime.maxParallelTasks)
       const taskId = `agent-task-${crypto.randomUUID()}`
       try {
-        const llmBudget = context.broker.prepareLlmTask(taskId, input.projectRef.source as 'local', pkg.manifest.permissions, input.llm)
-        const generationBudget = context.broker.prepareGenerationTask?.(
+        // The bundled workspace assistant is the only Agent Host task whose
+        // catalog-pinned default may require reasoning.  Keep this policy
+        // entirely Host-owned: it is derived from the revalidated package pin
+        // and the already-validated local workspace binding, never from the
+        // public LLM authorization or child-tool arguments.
+        const workspaceLlmPolicy = pkg.manifest.id === 'canai.workspace-assistant'
+          && taskType === 'workspace-chat'
+          && !pkg.installationId
+          && input.projectRef.source === 'local'
+          && input.workspaceBinding !== undefined
+          ? { allowReasoning: true }
+          : undefined
+        const llmBudget = context.broker.prepareLlmTask(
           taskId,
           input.projectRef.source as 'local',
           pkg.manifest.permissions,
+          input.llm,
+          workspaceLlmPolicy,
+        )
+        const generationBudget = context.broker.prepareGenerationTask?.(
+          taskId,
+          input.projectRef.source as 'local',
+          workspaceLlmPolicy && !input.generation ? pkg.manifest.permissions.filter(permission => permission !== 'generation.request') : pkg.manifest.permissions,
           input.generation,
         )
         const spendBudget = context.broker.createSpendBudget?.(taskId, llmBudget, generationBudget)
@@ -100,7 +129,9 @@ export async function createAgentTask(context: AgentCreateContext, input: Create
           ownerId: context.identity(context.ownerId, 'local-host-owner'),
           controllerId: context.identity(context.controllerId, context.ownerId ?? 'local-host-controller'),
           taskType, instruction: input.instruction, input: clone(input.input), inputs: clone(input.inputs ?? []),
-          workspaceId: `workspace-${taskId}`, workspacePath: taskId, state: 'queued', revision: 1, eventCursor: 0,
+          workspaceId: `workspace-${taskId}`, workspacePath: taskId,
+          ...(input.workspaceBinding ? { workspaceBinding: clone(input.workspaceBinding) } : {}),
+          state: 'queued', revision: 1, eventCursor: 0,
           currentMessageAcks: {}, operationIntents: {}, controlReceipts: {}, decisionReceipts: {}, ...(llmBudget ? { llmBudget } : {}), llmOperations: [], ...(generationBudget ? { generationBudget } : {}), generationOperations: [], mediaRenderOperations: [], ...(spendBudget ? { spendBudget } : {}), receipts: [], reviews: [], decisions: [], artifacts: capturedArtifacts, canvasItems: [], pendingCanvasItems: [], createdAt: now, updatedAt: now,
           ...(input.generation ? { generationParams: clone(input.generation.params ?? {}) } : {}),
         }
@@ -111,7 +142,7 @@ export async function createAgentTask(context: AgentCreateContext, input: Create
         await context.journal.create(task)
         context.admission.transferPackage(packageReservation, requestId, taskId, pkg.manifest.runtime.maxParallelTasks)
         const created = await context.journal.mutate(taskId, (entry) => { entry.state = 'queued' }, { type: 'task.created', payload: { requestId, projectRef: task.projectRef } })
-        void context.start(taskId).catch(() => undefined)
+        if (input.autoStart !== false) void context.start(taskId).catch(() => undefined)
         return created
       } catch (error) {
         context.admission.release(taskId)

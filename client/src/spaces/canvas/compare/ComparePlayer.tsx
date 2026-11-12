@@ -21,6 +21,7 @@ export function ComparePlayer({
   rate,
   alternate,
   canAlternate,
+  showOptions = true,
   onToggle,
   onSeek,
   onRate,
@@ -33,6 +34,7 @@ export function ComparePlayer({
   rate: number
   alternate: boolean
   canAlternate: boolean
+  showOptions?: boolean
   onToggle: () => void
   onSeek: (value: number) => void
   onRate: (value: number) => void
@@ -52,7 +54,7 @@ export function ComparePlayer({
           onToggle()
         }}
       >
-        {playing ? <IconPause size={16} weight="fill" /> : <IconRun size={16} weight="fill" />}
+        {playing ? <IconPause size={16} /> : <IconRun size={16} />}
       </button>
       <span className="compare-time">{formatTime(time)}</span>
       <input
@@ -66,23 +68,25 @@ export function ComparePlayer({
         aria-label={t('Playback position')}
       />
       <span className="compare-time">{formatTime(duration)}</span>
-      <div className="compare-rates">
-        {RATES.map((value) => (
-          <button
-            key={value}
-            className={`compare-rate ${rate === value ? 'on' : ''}`}
-            onClick={() => onRate(value)}
-          >
-            {value}×
-          </button>
-        ))}
+      <div className="compare-player-options" id="compare-playback-options" hidden={!showOptions}>
+        <div className="compare-rates">
+          {RATES.map((value) => (
+            <button
+              key={value}
+              className={`compare-rate ${rate === value ? 'on' : ''}`}
+              onClick={() => onRate(value)}
+            >
+              {value}×
+            </button>
+          ))}
+        </div>
+        {canAlternate && (
+          <label className="compare-alternate" title={t('Space switches between the videos, each from the beginning')}>
+            <input type="checkbox" checked={alternate} onChange={(event) => onAlternate(event.target.checked)} />
+            in sequence
+          </label>
+        )}
       </div>
-      {canAlternate && (
-        <label className="compare-alternate" title={t('Space switches between the videos, each from the beginning')}>
-          <input type="checkbox" checked={alternate} onChange={(event) => onAlternate(event.target.checked)} />
-          in sequence
-        </label>
-      )}
       {extra}
     </div>
   )

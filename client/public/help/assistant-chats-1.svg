@@ -1,1 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc"><title id="title">Manage Assistant chats</title><desc id="desc">Switch chats while a sent question stays in its original conversation.</desc><rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/><circle cx="46" cy="44" r="7" fill="#d33f21"/><text x="64" y="50" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text><rect x="48" y="106" width="188" height="128" rx="12" fill="#ffffff" stroke="#d8d0c8"/><text x="70" y="145" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Assistant</text><text x="70" y="178" text-anchor="start" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#6b625b">Open the chat list</text><line x1="252" y1="170" x2="376" y2="170" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/><path d="M376 160 L386 170 L376 180" fill="none" stroke="#d33f21" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="414" y="106" width="178" height="128" rx="12" fill="#fff4ee" stroke="#d33f21"/><text x="438" y="145" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Chat</text><text x="438" y="178" text-anchor="start" font-family="Arial, sans-serif" font-size="14" font-weight="400" fill="#6b625b">Original chat</text><rect x="48" y="274" width="164" height="32" rx="8" fill="#d33f21" stroke="#d33f21"/><text x="130" y="296" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Open chat</text><text x="236" y="295" font-family="Arial, sans-serif" font-size="14" fill="#6b625b">Sent questions stay in their chat</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+<title id="title">Find and manage Assistant chats</title><desc id="desc">Search saved chats by title. Row actions expand below the selected conversation. Deleted chats remain in Trash and can be restored.</desc>
+<rect width="960" height="540" rx="16" fill="#f6f7f8"/>
+<g font-family="Arial,sans-serif" fill="#17181a">
+<text x="32" y="42" font-size="22" font-weight="600">Find the conversation, keep its context</text>
+<rect x="32" y="64" width="896" height="444" rx="12" fill="#fff" stroke="#d5d8de"/>
+<text x="52" y="100" font-size="14" fill="#646871">Prompt</text><rect x="120" y="76" width="94" height="40" rx="8" fill="#edeff2"/><text x="167" y="101" text-anchor="middle" font-size="14">Assistant</text>
+<path d="M350 120v388" stroke="#d5d8de"/>
+<text x="52" y="153" font-size="17" font-weight="600">Chats</text><path d="m316 140 12 12m0-12-12 12" stroke="#646871" stroke-width="1.5"/>
+<rect x="44" y="168" width="294" height="40" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="60" y="193" font-size="14">+  New chat</text>
+<rect x="44" y="216" width="294" height="40" rx="8" fill="#fff" stroke="#d5d8de"/><circle cx="63" cy="234" r="6" fill="none" stroke="#646871"/><path d="m67 238 5 5" stroke="#646871"/><text x="84" y="241" font-size="14" fill="#646871">Find chat</text>
+<rect x="44" y="268" width="294" height="120" rx="8" fill="#fceee9"/><text x="56" y="294" font-size="14">Botanical lighting notes</text><text x="56" y="315" font-size="12" fill="#646871">Keep the same soft window light</text><text x="312" y="301" font-size="22" fill="#646871">⋮</text>
+<path d="M56 328h270" stroke="#d5d8de"/><text x="66" y="359" font-size="14">Rename</text><text x="178" y="359" font-size="14" fill="#b83228">Delete</text>
+<text x="56" y="414" font-size="14">Camera movement</text><text x="56" y="435" font-size="12" fill="#646871">Keep the camera still</text><text x="312" y="423" font-size="22" fill="#646871">⋮</text>
+<path d="M44 454h294" stroke="#d5d8de"/><text x="56" y="482" font-size="13" fill="#646871">▸ Trash · 2</text>
+<text x="390" y="158" font-size="18" font-weight="600">Botanical lighting notes</text>
+<text x="390" y="205" font-size="16">Keep the orchid as the focal point.</text><text x="390" y="233" font-size="16">Use the same background and soft light.</text>
+<path d="M390 270h492" stroke="#d5d8de"/>
+<text x="390" y="311" font-size="15" font-weight="600">A sent question stays in its original chat</text>
+<text x="390" y="343" font-size="14" fill="#646871">Switch conversations while references are prepared.</text>
+<text x="390" y="400" font-size="14" fill="#646871">Actions stay inside the list and scroll with the row.</text>
+<text x="390" y="427" font-size="14" fill="#646871">Restore deleted conversations from Trash.</text>
+</g></svg>

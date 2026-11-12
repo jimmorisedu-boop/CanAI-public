@@ -176,7 +176,7 @@ export function GenerationLaunchGroupRow({
           <div className="task-launch-group-actions">
             {actions.show.length > 0 && (
               <button type="button" onClick={() => onShow(actions.show)}>
-                <IconFit size={13} /> {actions.showLabel}
+                <IconFit size={13} /> {t(actions.showLabel)}
               </button>
             )}
             {actions.cancel.length > 0 && (
@@ -185,7 +185,7 @@ export function GenerationLaunchGroupRow({
                 className={confirmStop ? 'armed' : undefined}
                 onClick={stopRemaining}
               >
-                <IconStop size={13} /> {confirmStop ? t('Stop this run?') : view.expandable ? "Stop remaining" : "Stop"}
+                <IconStop size={13} /> {confirmStop ? t('Stop this run?') : t(view.expandable ? 'Stop remaining' : 'Stop')}
               </button>
             )}
             {actions.retry.length > 0 && (
@@ -207,7 +207,7 @@ export function GenerationLaunchGroupRow({
               <div className={`task-launch-variant ${variant.state}`} key={variant.jobId}>
                 <span className="task-launch-variant-number">{index}</span>
                 <span className="task-launch-variant-state">
-                  {connection ?? STATE_LABELS[variant.state]}{elapsed ? ` · ${elapsed}` : ''}
+                  {t(connection ?? STATE_LABELS[variant.state])}{elapsed ? ` · ${elapsed}` : ''}
                   {variant.error && <small title={systemErrorMessage(variant.error)}>{systemErrorMessage(variant.error)}</small>}
                 </span>
                 <span className="task-launch-variant-actions">

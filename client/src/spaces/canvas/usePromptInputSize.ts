@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type PointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { promptLineHeights, resolvePromptInputHeight } from './promptInputHeight'
 
 const MIN_HEIGHT = 100
@@ -67,11 +67,14 @@ export function usePromptInputSize(input: {
     textarea.style.height = `${next}px`
     // ⚠️ Полосу решает НАСТОЯЩИЙ размер поля, а не `next`: min-height и
     // max-height из стилей его поправляют, и сравнение с `next` рисовало
-    // полосу у пустого поля. В покое поле — превью: прокрутка начинается,
-    // когда в него встали.
-    const resting = !isFocused && (chatOpen || !(isResizing || manuallySized))
+    // полосу у пустого поля. В покое промпт — превью; черновик чата всегда
+    // доступен целиком через собственную прокрутку, даже без фокуса.
+    const resting = !chatOpen && !isFocused && !(isResizing || manuallySized)
     textarea.style.overflowY = !resting && textarea.scrollHeight > textarea.clientHeight + 1 ? 'auto' : 'hidden'
   }, [chatOpen, isFocused, isResizing, manuallySized, maxHeight, prompt, textareaRef])
+
+  const adjustHeightRef = useRef(adjustHeight)
+  adjustHeightRef.current = adjustHeight
 
   useEffect(() => {
     window.addEventListener('resize', adjustHeight)
@@ -81,6 +84,26 @@ export function usePromptInputSize(input: {
   useEffect(() => {
     adjustHeight()
   }, [adjustHeight])
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    let lastWidth = textarea.getBoundingClientRect().width
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      const width = textarea.getBoundingClientRect().width
+      // Height is changed by adjustHeight itself. Observe wrapping changes
+      // only, so autosizing never creates a ResizeObserver feedback loop.
+      if (Math.abs(width - lastWidth) < 1) return
+      lastWidth = width
+      adjustHeightRef.current()
+    })
+    observer?.observe(textarea)
+    let disposed = false
+    const fontsChanged = () => { if (!disposed) adjustHeightRef.current() }
+    void document.fonts?.ready.then(fontsChanged)
+    document.fonts?.addEventListener('loadingdone', fontsChanged)
+    return () => { disposed = true; observer?.disconnect(); document.fonts?.removeEventListener('loadingdone', fontsChanged) }
+  }, [chatOpen, textareaRef])
 
   return { isFocused, setIsFocused, startResize, adjustHeight }
 }

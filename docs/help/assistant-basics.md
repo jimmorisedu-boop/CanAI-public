@@ -8,9 +8,9 @@ Turn a suggestion into a prompt, run all suggestions, or place text on the Canva
 
 ### 1. Use prompt
 
-Choose Use prompt to copy a suggestion into the composer for review.
+Use prompt restores the prepared model, settings and references. Review again after changing models.
 
-![Use Assistant actions: Use prompt](../../client/public/help/assistant-basics-1.svg)
+![Assistant applies relevant prompt guidance while preserving the user's requirements](../../client/public/help/assistant-prompt-guidance.svg)
 
 ### 2. Generate all
 
@@ -26,9 +26,9 @@ Choose Add to canvas to place the assistant response as a text card.
 
 ### 4. Adjust the panel
 
-Drag the top handle to resize Assistant. Use − to collapse it; click the bottom handle to open it again. Your draft and conversation stay in place.
+Enter sends; Shift+Enter adds a line. The draft grows as you type; drag the top handle to resize. Collapse (inward corners) keeps the draft in both modes. Scroll short panels to reach controls. Profiles sit beside Send when space allows.
 
-![Assistant height resize handle and collapsed panel handle](../../client/public/help/assistant-panel-size.svg)
+![Assistant with a resize handle, an expanding draft, and the same inward-corners Collapse icon as Prompt](../../client/public/help/assistant-panel-size.svg)
 
 ## Notes
 

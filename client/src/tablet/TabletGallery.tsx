@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { InlineNotice } from '../ui/InlineNotice'
 import { LocalRecoveryNotice } from '../ui/LocalRecoveryNotice'
 import { api } from '../api'
-import { IconPlus, IconSearch, IconSettings, IconTrash } from '../ui/icons'
+import { IconPlus, IconSearch, IconSettings, IconTrash, IconMenu } from '../ui/icons'
 import type { BoardHolder } from '../types'
 import { notify } from '../spaces/canvas/notifications'
 import { previewSrc } from './remoteSession'
@@ -103,7 +103,7 @@ export function TabletGallery({
               <span className="tablet-card-name">{board.name}</span>
               {holder && <span className="tablet-card-holder">{t('open on “{0}”', { 0: holder.device })}</span>}
             </button>
-            {board.permissions.canManage && <button type="button" className="tablet-card-more ui-icon-btn" aria-label={t('What to do with board “{0}”', { 0: board.name })} onClick={(event) => { setMenuFor(board); menu.open(event) }}><span className="tablet-more-dots" aria-hidden="true">•••</span></button>}
+            {board.permissions.canManage && <button type="button" className="tablet-card-more ui-icon-btn" aria-label={t('What to do with board “{0}”', { 0: board.name })} onClick={(event) => { setMenuFor(board); menu.open(event) }}><IconMenu size={20} aria-hidden="true" /></button>}
           </div>
         })}
       </div>

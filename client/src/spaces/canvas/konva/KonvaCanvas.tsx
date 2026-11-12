@@ -216,7 +216,7 @@ export function KonvaCanvas({
 
   const items = store.getItems()
   const renderItems = store.getRenderableItems()
-  const pending = store.getPending()
+  const pending = store.getRenderablePending()
   const cam = store.getCamera()
   // Ступень масштаба для экранных превью: одна на все фигуры и огрублённая,
   // иначе каждая картинка перезапрашивалась бы на каждом кадре зума.
@@ -1018,8 +1018,9 @@ export function KonvaCanvas({
   // одиночное выделение картинки/видео → плавающее меню; групповое (2+) →
   // компактный тулбар с массовым скачиванием, над общим bbox выделения
   const sel = store.getRenderableSelectedItems()
-  const solo = sel.length === 1 && isItemToolbarEligible(sel[0]) ? sel[0] : null
-  const selectionBox = sel.length > 1 ? selectionTopBounds(sel) : null
+  const selectionEntries = store.getRenderableSelectedEntries()
+  const solo = selectionEntries.length === 1 && sel.length === 1 && isItemToolbarEligible(sel[0]) ? sel[0] : null
+  const selectionBox = selectionEntries.length > 1 ? selectionTopBounds(selectionEntries) : null
   const transformAnchors = sel.length === 1 && sel[0].kind === 'text' ? TEXT_ANCHORS : CORNER_ANCHORS
   const cropItem = cropTarget ? store.getItem(cropTarget) : null
   const cropSession = cropItem ? cropSessionForItem(cropItem) : null
@@ -1312,6 +1313,7 @@ export function KonvaCanvas({
       {selectionBox && interactive && editableSelection && (
         <SelectionToolbar
           items={sel}
+          entries={selectionEntries}
           store={store}
           box={{ x: selectionBox.x, y: selectionBox.y, right: selectionBox.right, bottom: selectionBox.bottom }}
         />

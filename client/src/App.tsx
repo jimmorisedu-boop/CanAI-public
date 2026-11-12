@@ -17,6 +17,7 @@ import { withViewTransition } from './ui/viewTransition'
 import { requestTimelineLeave } from './spaces/canvas/timeline/timelineLeaveGuard'
 import { OperationState } from './ui/OperationState'
 import { GlobalNotifications } from './ui/GlobalNotifications'
+import { NoticeCorner } from './ui/NoticeCorner'
 import { falBalancePresentation } from './ui/falBalancePresentation'
 import { Tooltip } from './ui/Tooltip'
 import { TopbarActions, useTopbarAttention } from './ui/TopbarActions'
@@ -122,7 +123,7 @@ function FalBalanceIndicator({
   const presentation = falBalancePresentation({ mockMode, balance, currency, errorMsg })
   return (
     <Tooltip title={t('fal.ai balance')} hint={t('{0} Click to view spending history.', { 0: presentation.tooltip })}>
-      <button type="button" className={`fal-balance-btn ${loading ? 'loading' : ''} ${balance == null ? 'no-balance' : ''}`} onClick={onClick}>
+      <button type="button" aria-label={t('fal.ai balance')} className={`fal-balance-btn ${loading ? 'loading' : ''} ${balance == null ? 'no-balance' : ''}`} onClick={onClick}>
         <span className="fal-balance-icon" aria-hidden="true"><IconBalance size={14} weight="fill" /></span>
         <span className="fal-balance-val">{presentation.label}</span>
       </button>
@@ -401,7 +402,7 @@ export function App() {
       onStop={stopExternalEdit}
     />
   )
-  const noticeCorner = <div className="notice-corner">{externalEditStatus}<GlobalNotifications /></div>
+  const noticeCorner = <NoticeCorner>{externalEditStatus}<GlobalNotifications /></NoticeCorner>
 
   if (routeResolving) return <>{noticeCorner}<div className="route-error-page"><div role="status">{t('Opening board…')}</div></div></>
   if (routeError) return <><div className="route-error-page"><OperationState title={routeError} detail={t('Your link is saved. Try connecting again or return to the board list.')} action={{ label: t('Retry'), onClick: () => setRouteAttempt((attempt) => attempt + 1) }} secondary={{ label: t('Boards'), onClick: () => { window.history.replaceState(null, '', '/'); setRouteError(null); setView('gallery') } }} /></div>{noticeCorner}</>

@@ -2,10 +2,11 @@ import crypto, { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { createReadStream, createWriteStream } from 'node:fs'
 import path from 'node:path'
+import sharp from 'sharp'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { extForMime } from '../mediaTypes.js'
-import { mediaWritePath } from '../mediaLayout.js'
+import { mediaWritePath, mediaWritePathIn } from '../mediaLayout.js'
 import type { AgentArtifact } from '../../../packages/agent-protocol/index.js'
 import type { AgentTaskRecord } from './types.js'
 import { AgentToolError, MAX_ARTIFACT_BYTES, artifactKind, mime, safeSegment, stableId, text } from './tool-shared.js'
@@ -97,10 +98,14 @@ async function describeArtifact(
   if ((kind === 'text' || kind === 'plan') && sizeBytes <= 16_000) {
     artifact.text = await fs.readFile(file.filePath, 'utf8')
   }
+  if (kind === 'image') {
+    const metadata = await sharp(file.filePath, { limitInputPixels: 100_000_000 }).metadata()
+    artifact.width = metadata.width; artifact.height = metadata.height
+  }
   return artifact
 }
 
-export async function copyArtifact(task: AgentTaskRecord, args: Record<string, unknown>, operationId: string): Promise<AgentArtifact> {
+export async function copyArtifact(task: AgentTaskRecord, args: Record<string, unknown>, operationId: string, mediaDir?: string): Promise<AgentArtifact> {
   const relativePath = checkRelativePath(args.path, 'artifact.publish.path')
   const kind = artifactKind(args.kind)
   const caption = text(args.caption, 'caption')
@@ -118,7 +123,7 @@ export async function copyArtifact(task: AgentTaskRecord, args: Record<string, u
   // retaining the same collision resistance as the protocol ID.
   const artifactId = stableId('artifact', task.taskId, operationId)
   const fileName = `${safeSegment(artifactId)}.${extForMime(mimeType)}`
-  const filePath = await mediaWritePath(fileName)
+  const filePath = mediaDir ? await mediaWritePathIn(mediaDir, fileName) : await mediaWritePath(fileName)
   const file = { fileName, filePath }
 
   // A retry after a lost receipt must return the already published bytes even

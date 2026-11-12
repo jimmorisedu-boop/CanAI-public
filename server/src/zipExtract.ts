@@ -64,7 +64,8 @@ export function listZipEntries(zip: Buffer): ZipEntry[] {
   return entries
 }
 
-export function readZipEntry(zip: Buffer, entry: ZipEntry): Buffer {
+export function readZipEntry(zip: Buffer, entry: ZipEntry, maxOutputBytes?: number): Buffer {
+  if (maxOutputBytes !== undefined && (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1 || entry.uncompressedSize > maxOutputBytes)) throw new Error('Archive entry exceeds the reading limit')
   const header = entry.localHeaderOffset
   if (header + 30 > zip.length || zip.readUInt32LE(header) !== LOCAL_SIGNATURE) {
     throw new Error(`Archive is corrupted: missing file header ${entry.name}`)
@@ -83,7 +84,7 @@ export function readZipEntry(zip: Buffer, entry: ZipEntry): Buffer {
   const raw = zip.subarray(start, end)
   let data: Buffer
   try {
-    data = entry.method === 0 ? Buffer.from(raw) : inflateRawSync(raw)
+    data = entry.method === 0 ? Buffer.from(raw) : inflateRawSync(raw, maxOutputBytes === undefined ? {} : { maxOutputLength: maxOutputBytes })
   } catch {
     // Сырое сообщение zlib («invalid code lengths set») ничего не говорит тому,
     // кто просто нажал «Скачать»: причина всегда одна — доехало не то.

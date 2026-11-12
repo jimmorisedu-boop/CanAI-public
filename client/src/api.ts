@@ -22,6 +22,11 @@ import { quoteConfirmationRequest } from './ui/quotePresentation'
 import { MAX_MEDIA_UPLOAD_BYTES, MEDIA_UPLOAD_TOO_LARGE } from '../../packages/mediaUploadLimits'
 import type { FfmpegStateResponse } from './settings/mediaToolsState'
 import type { MacroRunState } from './spaces/canvas/macroRunClient'
+import { cutVideoInBatches } from './mediaCutBatches'
+import type { WorkspaceChangeAction, WorkspaceFileChangeView } from '../../packages/workspace-changes/contract.js'
+import type { WorkspaceTaskChangesView } from '../../packages/workspace-changes/taskContract.js'
+import type { WorkspaceCheckRunView } from '../../packages/workspace-checks/contract.js'
+import type { WorkspaceBudgetQuote, WorkspaceChatTaskView } from '../../packages/workspace-tasks/contract.js'
 
 import {
   JOB_FAILED,
@@ -483,6 +488,19 @@ export interface CloudAssistantsState {
   activeId: string | null
 }
 
+
+function workspaceChangePath(projectId: string, conversationId: string, messageId: string, operationId: string): string {
+  if (projectId.startsWith('cloud:')) throw new Error('File changes are available only on this computer')
+  const localId = projectId.startsWith('local:') ? projectId.slice(6) : projectId
+  return `/api/prompt-chats/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/file-changes/${encodeURIComponent(operationId)}?project=${encodeURIComponent(localId)}`
+}
+
+function workspaceTaskPath(projectId: string, conversationId: string, messageId: string, action?: string): string {
+  if (projectId.startsWith('cloud:')) throw new Error('File tasks are available only on this computer')
+  const localId = projectId.startsWith('local:') ? projectId.slice(6) : projectId
+  return `/api/prompt-chats/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/workspace-task${action ? '/' + action : ''}?project=${encodeURIComponent(localId)}`
+}
+
 export interface CloudMacroQuote {
   quoteHash: string
   amountMicro: number
@@ -566,6 +584,41 @@ async function confirmGenerationQuote(quote: GenerationQuote, model?: string): P
 }
 
 export const api = {
+  workspacePackageCycle:(projectId:string,conversationId:string,messageId:string)=>request<{cycle:import('../../packages/workspace-drafts/cycle').PackageCycleView|null}>(workspaceTaskPath(projectId,conversationId,messageId,'cycle').replace('/workspace-task/','/draft/')),
+  controlWorkspacePackageCycle:(projectId:string,conversationId:string,messageId:string,action:'pause'|'resume'|'stop',requestId:string)=>post<{cycle:import('../../packages/workspace-drafts/cycle').PackageCycleView|null}>(workspaceTaskPath(projectId,conversationId,messageId,'cycle/'+action).replace('/workspace-task/','/draft/'),{requestId}),
+  workspacePackageQuality:(projectId:string,conversationId:string,messageId:string)=>request<{quality:import('../../packages/workspace-drafts/quality').PackageQualityView}>(workspaceTaskPath(projectId,conversationId,messageId,'quality').replace('/workspace-task/','/draft/')),
+  checkWorkspacePackage:(projectId:string,conversationId:string,messageId:string,action:'local'|'start'|'resume',body:Record<string,unknown>={})=>post<{quality:import('../../packages/workspace-drafts/quality').PackageQualityView}>(workspaceTaskPath(projectId,conversationId,messageId,'quality/'+action).replace('/workspace-task/','/draft/'),body),
+  quoteWorkspacePackage:(projectId:string,conversationId:string,messageId:string,requirements:string)=>post<{quote:import('../../packages/workspace-drafts/quality').PackageQualityQuote}>(workspaceTaskPath(projectId,conversationId,messageId,'quality/quote').replace('/workspace-task/','/draft/'),{requirements}),
+  workspaceDraft: (projectId: string, conversationId: string, messageId: string) =>
+    request<{ draft: import('../../packages/workspace-drafts/contract').WorkspaceDraftView }>(workspaceTaskPath(projectId, conversationId, messageId).replace('/workspace-task?', '/draft?')),
+  updateWorkspaceDraft: (projectId: string, conversationId: string, messageId: string, action: 'apply' | 'discard' | 'keep' | 'verify' | 'stop-checks' | 'include-material' | 'exclude-material' | 'choose-material-version' | 'adopt-refinement', requestId: string, expectedRevision?: number, path?: string) =>
+    post<{ draft: import('../../packages/workspace-drafts/contract').WorkspaceDraftView }>(workspaceTaskPath(projectId, conversationId, messageId, action).replace('/workspace-task/', '/draft/'), { requestId, expectedRevision, path }),
+  promptChatWorkspaceCommands: (projectId: string, conversationId: string, messageId: string) => request<{ runs: import('../../packages/workspace-exec/contract').WorkspaceRunView[] }>(`/api/prompt-chats/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/commands?project=${encodeURIComponent(projectId.replace(/^local:/u, ''))}`),
+  stopPromptChatWorkspaceCommand: (projectId: string, conversationId: string, messageId: string, runId: string) => request<{ runs: import('../../packages/workspace-exec/contract').WorkspaceRunView[] }>(`/api/prompt-chats/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/commands/${encodeURIComponent(runId)}/stop?project=${encodeURIComponent(projectId.replace(/^local:/u, ''))}`, { method: 'POST', body: '{}' }),
+  workspaceProjectChecks: (projectId: string, conversationId: string, messageId: string) =>
+    request<{ runs: WorkspaceCheckRunView[] }>(workspaceTaskPath(projectId, conversationId, messageId).replace('/workspace-task?', '/project-checks?')),
+  workspaceTaskChanges: (projectId: string, conversationId: string, messageId: string) =>
+    request<{ changes: WorkspaceTaskChangesView }>(workspaceTaskPath(projectId, conversationId, messageId).replace('/workspace-task?', '/task-changes?')),
+  revertWorkspaceTaskChanges: (projectId: string, conversationId: string, messageId: string, action: WorkspaceChangeAction, requestId: string, expectedRevision?: number, itemId?: string) =>
+    post<{ changes: WorkspaceTaskChangesView }>(workspaceTaskPath(projectId, conversationId, messageId, action).replace('/workspace-task/', '/task-changes/'), { requestId, expectedRevision, ...(itemId ? {itemId} : {}) }),
+  workspaceTask: (projectId: string, conversationId: string, messageId: string) => {
+    return request<{ task: WorkspaceChatTaskView }>(workspaceTaskPath(projectId, conversationId, messageId))
+  },
+  controlWorkspaceTask: (projectId: string, conversationId: string, messageId: string, action: 'pause' | 'resume' | 'cancel', requestId: string) => {
+    return post<{ task: WorkspaceChatTaskView }>(workspaceTaskPath(projectId, conversationId, messageId, action), { requestId })
+  },
+  estimateWorkspaceBudget: (projectId: string, conversationId: string, messageId: string, requestId: string, additionalCalls = 8) =>
+    post<{ quote: WorkspaceBudgetQuote }>(workspaceTaskPath(projectId, conversationId, messageId, 'budget/estimate'), { requestId, additionalCalls }),
+  extendWorkspaceBudget: (projectId: string, conversationId: string, messageId: string, requestId: string, quoteId: string, confirmedCostUsd: number) =>
+    post<{ task: WorkspaceChatTaskView; resumed: true; quote: WorkspaceBudgetQuote }>(workspaceTaskPath(projectId, conversationId, messageId, 'budget/extend'), { requestId, quoteId, confirmedCostUsd }),
+  workspaceFileChange: (projectId: string, conversationId: string, messageId: string, operationId: string) =>
+    request<{ change: WorkspaceFileChangeView }>(workspaceChangePath(projectId, conversationId, messageId, operationId)),
+  revertWorkspaceFileChange: (projectId: string, conversationId: string, messageId: string, operationId: string,
+    action: WorkspaceChangeAction, requestId: string) => {
+    const path = workspaceChangePath(projectId, conversationId, messageId, operationId)
+    const query = path.indexOf('?')
+    return post<{ change: WorkspaceFileChangeView }>(`${path.slice(0, query)}/${action}${path.slice(query)}`, { requestId })
+  },
   status: () => request<ServerStatus>('/api/status'),
 
   /**
@@ -841,10 +894,15 @@ export const api = {
     text: string,
     attachments: BeginTurnInput['attachments'],
     boardMemoryEnabled?: boolean,
+    projectContextEnabled?: boolean,
+    projectMemoryEnabled?: boolean,
+    generationTarget?: BeginTurnInput['generationTarget'],
+    workspaceAgent?: boolean,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
   ) =>
     post<PromptChatEstimate>(
       `/api/prompt-chats/${encodeURIComponent(conversationId)}/estimate?project=${encodeURIComponent(projectId)}`,
-      { text, attachments, ...(boardMemoryEnabled === undefined ? {} : { boardMemoryEnabled }) },
+      { text, attachments, ...(boardMemoryEnabled === undefined ? {} : { boardMemoryEnabled }), ...(projectContextEnabled === undefined ? {} : { projectContextEnabled }), ...(projectMemoryEnabled === undefined ? {} : { projectMemoryEnabled }), ...(generationTarget ? { generationTarget } : {}), ...(workspaceAgent ? { workspaceAgent: true } : {}), ...(packageRefinement?{packageRefinement}:{}) },
     ),
 
   sendPromptChatMessage: (
@@ -880,10 +938,11 @@ export const api = {
   rebuildPromptChatContext: (
     projectId: string,
     conversationId: string,
+    input?: import('../../packages/prompt-chat/memory').RebuildChatMemoryInput,
   ) =>
-    post<{ status: 'skipped' | 'confirmation-required' | 'queued' }>(
+    post<import('../../packages/prompt-chat/memory').RebuildChatMemoryResult>(
       `/api/prompt-chats/${encodeURIComponent(conversationId)}/context/rebuild?project=${encodeURIComponent(projectId)}`,
-      {},
+      input ?? {},
     ),
 
   trashPromptChat: (
@@ -1093,11 +1152,11 @@ export const api = {
     segments: Array<{ start: number; end: number }>,
     crop?: { x: number; y: number; w: number; h: number },
   ) =>
-    post<{ pieces: Array<{ url: string; mime: string; duration: number; width?: number; height?: number }> }>(
+    cutVideoInBatches(segments, batch => post<{ pieces: Array<{ url: string; mime: string; duration: number; width?: number; height?: number }> }>(
       mediaToolUrl(src, 'cut-video'),
-      { src, segments, crop },
+      { src, segments: batch, crop },
       MEDIA_TOOL_TIMEOUT_MS,
-    ),
+    )),
 
   // Номера для экспорта: сервер выдаёт и ЗАПОМИНАЕТ их, поэтому повторный
   // экспорт той же метки продолжает нумерацию, а не начинает с единицы.

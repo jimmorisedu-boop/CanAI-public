@@ -8,6 +8,14 @@ import {
 } from './promptChatComposer'
 import type { PromptChatDraft } from './promptChatTypes'
 
+test('long text-card draft bounds the label while preserving its complete attached text', () => {
+  const text = 'A paragraph of content. '.repeat(120)
+  const saved = draftFromComposer('Shorten this card', [{ shapeId: 'content-card', kind: 'text', label: text, text }], 0, 0)
+  assert.equal(saved.attachments[0]!.label.length, 500)
+  assert.equal(saved.attachments[0]!.text, text)
+  assert.equal(refsFromConversationDraft(saved)[0]!.text, text)
+})
+
 function draft(text: string, srcs: string[], caret: number): PromptChatDraft {
   return {
     text,
@@ -44,7 +52,7 @@ test('преобразует только явные вложения и сох�
   assert.deepEqual(restored.attachments, source.attachments)
 })
 
-test('модифицированный Enter следует активной вкладке', () => {
+test('Enter в помощнике отправляет сообщение, а Shift+Enter переносит строку', () => {
   const enter = {
     key: 'Enter',
     altKey: false,
@@ -56,9 +64,12 @@ test('модифицированный Enter следует активной в�
   for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey'] as const) {
     const modified = { ...enter, [modifier]: true }
     assert.equal(resolvePromptEnterAction(modified, false), 'generate')
-    assert.equal(resolvePromptEnterAction(modified, true), 'ask')
   }
-  assert.equal(resolvePromptEnterAction(enter, true), null)
+  assert.equal(resolvePromptEnterAction(enter, false), null)
+  assert.equal(resolvePromptEnterAction(enter, true), 'ask')
+  assert.equal(resolvePromptEnterAction({ ...enter, shiftKey: true }, true), null)
+  assert.equal(resolvePromptEnterAction({ ...enter, ctrlKey: true }, true), 'ask')
+  assert.equal(resolvePromptEnterAction({ ...enter, metaKey: true }, true), 'ask')
   assert.equal(resolvePromptEnterAction({ ...enter, key: 'Escape', shiftKey: true }, true), null)
   assert.equal(resolvePromptEnterAction({ ...enter, altKey: true }, false), 'ask')
   assert.equal(resolvePromptEnterAction({ ...enter, altKey: true }, true), 'ask')

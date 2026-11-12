@@ -1,4 +1,4 @@
-import { IconArchive, IconClose, IconSound, IconText, IconVideo } from '../ui/icons'
+import { IconArchive, IconClose, IconSound, IconText, IconVideo, IconPlus } from '../ui/icons'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import type { PinnedAsset } from '../spaces/canvas/konva/types'
 import { useContentVersion } from '../spaces/canvas/konva/useStore'
@@ -48,7 +48,7 @@ export function TabletRail({
                 aria-label={asset ? t('Asset {0}: {1}', { 0: slot + 1, 1: asset.name ?? asset.kind }) : t('Free slot {0}', { 0: slot + 1 })}
                 onClick={() => { if (asset) onPickAsset(asset) }}
               >
-                {asset ? <AssetFace asset={asset} /> : <span className="tablet-slot-plus" aria-hidden="true">+</span>}
+                {asset ? <AssetFace asset={asset} /> : <IconPlus size={20} className="tablet-slot-plus" aria-hidden="true" />}
               </button>
               {asset && (
                 <button

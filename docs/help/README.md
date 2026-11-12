@@ -38,9 +38,21 @@ Open the `?` Help button in CanAI to view the same illustrated tasks.
 - [Manage Assistant chats](./assistant-chats.md) — Create, rename, archive, and restore chats; choose a model from Assistant's Chat model menu.
 - [Edit Prompt and Assistant references](./assistant-refs.md) — Add, remove, and replace references in Prompt; Assistant attachments are removed and added again.
 - [Run an Assistant request](./assistant-run.md) — Assistant explains a request, quotes it, and follows your confirmation settings.
+- [Work with project files](./assistant-files.md) — Prepare a private draft with file edits, moves and deletions; review folder and canvas changes together.
+- [Edit a linked image](./assistant-image-files.md) — Revise one existing image card and its project file with price approval, comparison and common Undo.
+- [Edit an image series](./assistant-image-series.md) — Prepare several images and their captions as one task with a total preview price, shared Apply and material Undo.
+- [Revise one series material](./assistant-material-revision.md) — Improve one applied series image and its caption with one new preview price, comparison and shared Apply.
+- [Prepare a content package](./assistant-content-package.md) — Turn existing canvas images into publication formats, captions, a project folder and a ZIP without new image generation.
+- [Revise a content package](./assistant-package-revision.md) — Change one existing publication variant and its caption, then update its manifest and ZIP together.
+- [Revise several package materials](./assistant-package-batch-revision.md) — Change several saved publication variants in one draft with a shared manifest, ZIP and canvas history.
+- [Choose package materials to apply](./assistant-package-selection.md) — Accept some proposed materials, keep others unchanged, and undo one accepted material with a consistent manifest and ZIP.
+- [Refine one draft material](./assistant-package-refinement.md) — Send feedback about one saved proposal, compare its versions, and accept the chosen version into the same package draft.
+- [Check package quality](./assistant-package-quality.md) — Check a package locally, request a priced visual review, and refine one material from a finding.
+- [Run a complete package cycle](./assistant-package-cycle.md) — Prepare, review and refine a content package within one agreed allowance, then review the result before Apply.
 
 ### Library
 
+- [Keep project materials with a board](./project-materials.md) — Choose a project folder, keep materials together, and give the Assistant confirmed project memory.
 - [Use the Assets shelf](./assets.md) — Keep reusable media on the current board without removing it from the Canvas.
 - [Keep a board tidy](./library.md) — Assets, archive, and deletion solve different jobs.
 - [Restore or delete from Trash](./archive-trash.md) — Trash gives you a recovery step before permanent deletion.
@@ -63,7 +75,7 @@ Open the `?` Help button in CanAI to view the same illustrated tasks.
 
 - [Build a Workflow](./workflow-editor.md) — Connect typed nodes in the Workflow editor; runs start from the Canvas macro controls.
 - [Run and stop macros](./macros.md) — Each macro click starts its own run; stop controls apply to that run only.
-- [Manage the Macro Library](./macro-library.md) — Keep reusable workflows in the app-wide Macro Library; duplicate, reorder, export, or import them.
+- [Manage the Macro Library](./macro-library.md) — Keep reusable workflows in the app-wide Macro Library; duplicate, reorder, save to a file, or import them.
 
 ### Edit
 
@@ -75,7 +87,7 @@ Open the `?` Help button in CanAI to view the same illustrated tasks.
 
 ### Share and export
 
-- [Export selected results](./export.md) — Download selected cards or export grouped folders without changing board data.
+- [Export selected results](./export.md) — Download selected cards or export all marked groups into ZIP folders.
 - [Navigate the Canvas quickly](./navigation-shortcuts.md) — Use pan, zoom, copy, and the Board map while you work across the Canvas and Workflow surfaces.
 
 ### Settings and access

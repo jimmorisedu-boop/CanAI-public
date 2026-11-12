@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { GenerationContractError } from '../../packages/assistant-generation/contract.js'
 import { logError } from './log.js'
 import express, { Router } from 'express'
 import { CATALOG } from './catalog.js'
 import { PromptChatCommandError, PromptChatCommands } from './promptChatCommands.js'
 import {
   estimatePromptChatTurn,
+  prepareWorkspacePromptChatInstruction,
   promptChatRepository,
   schedulePromptChatCompaction,
 } from './promptChatDelivery.js'
@@ -12,18 +14,55 @@ import { ensurePromptChatV2 } from './promptChatMigration.js'
 import { generationGate, GenerationShuttingDownError } from './generationGate.js'
 import { jobs, JobLimitError, MAX_LIVE_JOBS, type Job } from './jobs.js'
 import { loadProjectSnapshot } from './projects.js'
-import { enqueueCompactionJob, persistAndEnqueueJob } from './runner.js'
+import { cancelJobById, deliverJobResult, enqueueCompactionJob, persistAndEnqueueJob } from './runner.js'
 import { loadSettings } from './settings.js'
 import { activeAssistantContext } from './assistants.js'
 import { catalogLibrary } from './catalogLibrary.js'
 import { AssistantRulesError } from '../../packages/assistant-rules/readRules.js'
+import { ASSISTANT_MAX_OUTPUT_TOKENS } from '../../packages/assistant-rules/contract.js'
+import { ChatPreparationError } from './promptChatPreparation.js'
+import { FolderSourcesPreparing } from './folderSourcePreparation.js'
+import { ProjectContextError } from './projectContext.js'
 import type { AppendHistoryMessagesInput, PromptChatAttachment } from './promptChatTypes.js'
 import {
   generationUnavailableMessage,
   generationAvailable,
 } from './generationAvailability.js'
+import { agentHost, agentTaskJournal, workspaceChatAgent, workspaceFileTools, workspaceProjectChecks, workspaceExecution, workspaceDrafts, workspacePackageVisualQuality, workspacePackageCycle } from './agents/runtime.js'
+import { PromptChatDrafts, mountPromptChatDraftRoutes } from './promptChatDrafts.js'
+import { AgentHostError } from './agents/host-shared.js'
+import { recoverWorkspaceChatJobs } from './workspaceJobRecovery.js'
+import { workspaceFolderService } from './workspaceFolder.js'
+import { type WorkspaceAgentEstimate } from './agents/workspace-chat.js'
+import { WorkspaceError } from './projectWorkspace.js'
+import { PromptChatFileChanges } from './promptChatFileChanges.js'
+import { mountPromptChatFileChangeRoutes } from './promptChatFileChangeRoutes.js'
+import { PromptChatTaskChanges } from './promptChatTaskChanges.js'
+import { WorkspaceCombinedChanges } from './workspaceCombinedChanges.js'
+import { mountPromptChatTaskChangeRoutes } from './promptChatTaskChangeRoutes.js'
+import { PromptChatProjectChecks, mountPromptChatProjectCheckRoutes } from './promptChatProjectChecks.js'
+import { PromptChatWorkspaceCommands, mountPromptChatWorkspaceCommandRoutes } from './promptChatWorkspaceCommands.js'
+import { PromptChatWorkspaceTasks } from './promptChatWorkspaceTasks.js'
+import { mountPromptChatWorkspaceTaskRoutes } from './promptChatWorkspaceTaskRoutes.js'
 
 export const promptChatRouter = Router()
+mountPromptChatWorkspaceCommandRoutes(promptChatRouter, {
+  commands: new PromptChatWorkspaceCommands({ repository: promptChatRepository, journal: agentTaskJournal, execution: workspaceExecution }),
+  requireProject, sendError,
+})
+
+/** Workspace assistant admission is a Desktop-only capability.  The tablet
+ * server deliberately reuses this router after its own PIN/CSRF gate, so the
+ * request-surface marker is the trusted distinction here; client headers are
+ * never accepted as authority. */
+function rejectWorkspaceAgentOnTablet(res: express.Response, enabled: unknown): void {
+  if (enabled === true && res.locals.remoteTablet === true) {
+    throw new PromptChatCommandError(
+      'The workspace assistant is available only on the local Desktop app',
+      'PROMPT_CHAT_WORKSPACE_UNSUPPORTED',
+    )
+  }
+}
 
 function reqProjectId(req: express.Request): string | null {
   const raw = req.query.project
@@ -75,10 +114,11 @@ async function ensureProjectChats(projectId: string): Promise<void> {
 }
 
 const commands = new PromptChatCommands({
+  onJobCreationError: error => logError('prompt-chat-job-create', error),
   repository: promptChatRepository,
   now: Date.now,
   id: randomUUID,
-  estimateTurn: (projectId, conversationId, modelId, text, attachments, boardMemoryEnabled) => (
+  estimateTurn: (projectId, conversationId, modelId, text, attachments, boardMemoryEnabled, projectContextEnabled, contextHash, projectMemoryEnabled, generationTarget, workspaceAgent) => (
     estimatePromptChatTurn(
       promptChatRepository,
       projectId,
@@ -87,22 +127,94 @@ const commands = new PromptChatCommands({
       text,
       attachments,
       boardMemoryEnabled,
+      undefined,
+      { enabled: workspaceAgent ? false : projectContextEnabled, contextHash: workspaceAgent ? undefined : contextHash, projectMemoryEnabled, generationTarget },
     )
   ),
+  estimateWorkspaceAgent: (projectId, conversationId, modelId, text, attachments) => workspaceChatAgent.estimate({
+    projectId,
+    conversationId,
+    modelId,
+    text,
+    attachments,
+  }),
+  resolveWorkspaceAgentQuote: (projectId, conversationId, modelId, text, attachments, quoteId, packageRefinement) => workspaceChatAgent.resolveQuote({
+    projectId,
+    conversationId,
+    modelId,
+    text,
+    attachments,
+    quoteId,
+    ...(packageRefinement?{packageRefinement}:{}),
+  }),
   getBoardMemoryEnabled: (projectId) => promptChatRepository.getBoardMemoryEnabled(projectId),
   getConfirmCostAboveUsd: async () => (await loadSettings()).confirmCostAboveUsd,
   createJob: async (descriptor) => {
-    const active = await activeAssistantContext().catch(() => null)
+    if (descriptor.workspaceAgent) {
+      const budget = descriptor.workspaceAgentBudget
+      if (!budget) throw new PromptChatCommandError('Workspace assistant estimate is missing', 'PROMPT_CHAT_WORKSPACE_UNSUPPORTED')
+      const instruction = await prepareWorkspacePromptChatInstruction(promptChatRepository, {
+        projectId: descriptor.projectId,
+        conversationId: descriptor.conversationId,
+        requestMessageId: descriptor.requestMessageId,
+        modelId: descriptor.modelId,
+      })
+      const admitted = await workspaceChatAgent.createTask({
+        requestId: descriptor.requestId,
+        projectId: descriptor.projectId,
+        conversationId: descriptor.conversationId,
+        instruction,
+        modelId: descriptor.modelId,
+        budget,
+        quoteId: descriptor.workspaceAgentQuoteId!,
+        requestText: descriptor.workspaceAgentRequestText ?? descriptor.prompt,
+        attachments: descriptor.workspaceAgentAttachments ?? [],
+        ...(descriptor.packageRefinement?{packageRefinement:descriptor.packageRefinement}:{}),
+        responseMessageId: descriptor.responseMessageId,
+      })
+      let workspaceJob: Job | undefined
+      try {
+        workspaceJob = jobs.create(
+          'text', descriptor.prompt, [], descriptor.modelId, {},
+          {
+            kind: 'prompt-chat',
+            projectId: descriptor.projectId,
+            conversationId: descriptor.conversationId,
+            requestMessageId: descriptor.requestMessageId,
+            responseMessageId: descriptor.responseMessageId,
+            requestId: descriptor.requestId,
+            boardMemoryEnabled: descriptor.boardMemoryEnabled,
+            workspaceAgentTaskId: admitted.task.taskId,
+          },
+          false,
+          descriptor.id,
+        )
+        workspaceJob.workspaceAgentTaskId = admitted.task.taskId
+        await persistAndEnqueueJob(workspaceJob)
+        await agentHost.start(admitted.task.taskId)
+        return { agentTaskId: admitted.task.taskId }
+      } catch (error) {
+        if (workspaceJob) jobs.remove(workspaceJob.id)
+        await agentHost.control(admitted.task.taskId, 'cancel', {
+          requestId: `workspace-create-failed-${descriptor.requestId}`,
+          expectedRevision: admitted.task.revision,
+          reason: 'Companion chat job could not be persisted',
+        }).catch(() => undefined)
+        throw error
+      }
+    }
+    const active = descriptor.preparation ? null : await activeAssistantContext().catch(() => null)
     let job
     try {
       job = jobs.create(
       'text',
       descriptor.prompt,
       [],
-      active?.modelId ?? descriptor.modelId,
+      descriptor.preparation?.modelId ?? active?.modelId ?? descriptor.modelId,
       {
-        max_tokens: 4096,
-        ...(active?.systemPrompt ? { system_prompt: active.systemPrompt } : {}),
+        max_tokens: ASSISTANT_MAX_OUTPUT_TOKENS,
+        ...(descriptor.preparation?.systemPrompt ? { system_prompt: descriptor.preparation.systemPrompt }
+          : active?.systemPrompt ? { system_prompt: active.systemPrompt } : {}),
       },
       {
         kind: 'prompt-chat',
@@ -112,6 +224,7 @@ const commands = new PromptChatCommands({
         responseMessageId: descriptor.responseMessageId,
         requestId: descriptor.requestId,
         boardMemoryEnabled: descriptor.boardMemoryEnabled,
+        ...(descriptor.preparation ? { preparation: descriptor.preparation } : {}),
       },
       false,
       descriptor.id,
@@ -137,6 +250,12 @@ const commands = new PromptChatCommands({
 })
 
 function sendError(res: express.Response, error: unknown): void {
+  if (error instanceof WorkspaceError) { res.status(error.status).json({ error: error.message, code: error.code }); return }
+  if (error instanceof FolderSourcesPreparing) { res.status(error.status).json({ error: error.message, code: error.code }); return }
+  if (error instanceof ChatPreparationError || error instanceof ProjectContextError) {
+    res.status(error.status).json({ error: error.message, code: error.code })
+    return
+  }
   if (error instanceof AssistantRulesError) {
     res.status(503).json({ error: error.message, code: error.code })
     return
@@ -156,6 +275,10 @@ function sendError(res: express.Response, error: unknown): void {
         ? 503
       : error.code === 'PROMPT_CHAT_JOB_LIMIT'
         ? 429
+        : error.code === 'PROMPT_CHAT_WORKSPACE_UNSUPPORTED'
+          || error.code === 'PROMPT_CHAT_COST_UNAVAILABLE'
+          || error.code === 'PROMPT_CHAT_WORKSPACE_QUOTE_REQUIRED'
+          ? 409
         : error.code === 'PROMPT_CHAT_MODEL_NOT_FOUND'
           ? 400
           : error.code === 'PROMPT_CHAT_INVALID'
@@ -166,6 +289,11 @@ function sendError(res: express.Response, error: unknown): void {
       code: error.code,
       ...(error.estimate ? { estimate: error.estimate } : {}),
     })
+    return
+  }
+  if (error instanceof GenerationContractError) { res.status(400).json({ error: error.message, code: error.code }); return }
+  if (error instanceof AgentHostError) {
+    res.status(error.status).json({ error: error.message, code: error.code })
     return
   }
   const message = error instanceof Error ? error.message : ''
@@ -180,12 +308,46 @@ function sendError(res: express.Response, error: unknown): void {
   res.status(500).json({ error: 'Could not complete the chat operation' })
 }
 
+mountPromptChatFileChangeRoutes(promptChatRouter, {
+  changes: new PromptChatFileChanges({ repository: promptChatRepository, journal: agentTaskJournal, files: workspaceFileTools }),
+  requireProject,
+  sendError,
+})
+
+mountPromptChatTaskChangeRoutes(promptChatRouter, {
+  changes: new PromptChatTaskChanges({ repository: promptChatRepository, journal: agentTaskJournal, files: workspaceFileTools, drafts: workspaceDrafts, combined: new WorkspaceCombinedChanges(agentTaskJournal) }),
+  requireProject, sendError,
+})
+
+mountPromptChatDraftRoutes(promptChatRouter, {
+  drafts: new PromptChatDrafts({ repository: promptChatRepository, journal: agentTaskJournal, drafts: workspaceDrafts, visualQuality:workspacePackageVisualQuality, cycle:workspacePackageCycle }), requireProject, sendError,
+})
+
+mountPromptChatProjectCheckRoutes(promptChatRouter, {
+  checks: new PromptChatProjectChecks({ repository: promptChatRepository, journal: agentTaskJournal, checks: { listRuns: task => task.workspaceDraft ? workspaceDrafts.checks.listRuns(task) : workspaceProjectChecks.listRuns(task) } }),
+  requireProject, sendError,
+})
+
+mountPromptChatWorkspaceTaskRoutes(promptChatRouter, {
+  tasks: new PromptChatWorkspaceTasks({ repository: promptChatRepository, host: agentHost,
+    afterControl: async (task, action) => {
+      if(action==='resume')for(const job of await recoverWorkspaceChatJobs(jobs,agentHost,task.taskId))await persistAndEnqueueJob(job)
+      if (action !== 'cancel') return
+      const job = jobs.all().find(row => row.workspaceAgentTaskId === task.taskId
+        && row.target?.kind === 'prompt-chat' && row.target.projectId === task.projectRef.id
+        && row.target.conversationId === task.input.conversationId && row.target.responseMessageId === task.input.responseMessageId)
+      if (job) await cancelJobById(job.id)
+    },
+  }), requireProject, sendError,
+})
+
 promptChatRouter.get('/prompt-chats', async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   try {
     await ensureProjectChats(projectId)
-    res.json({ index: await promptChatRepository.list(projectId), boardMemoryControlSupported: true })
+    const folder = await workspaceFolderService.status(projectId).catch(() => ({ supported: false, connected: false }))
+    res.json({ index: await promptChatRepository.list(projectId), boardMemoryControlSupported: true, projectContextSupported: true, automaticProjectMemorySupported: true, workspaceAgentSupported: res.locals.remoteTablet !== true && folder.supported })
   } catch (error) {
     sendError(res, error)
   }
@@ -201,7 +363,8 @@ promptChatRouter.patch('/prompt-chats/preferences', async (req, res) => {
   try {
     await ensureProjectChats(projectId)
     const index = await promptChatRepository.setBoardMemoryEnabled(projectId, boardMemoryEnabled)
-    res.json({ index, boardMemoryControlSupported: true })
+    const folder = await workspaceFolderService.status(projectId).catch(() => ({ supported: false, connected: false }))
+    res.json({ index, boardMemoryControlSupported: true, projectContextSupported: true, automaticProjectMemorySupported: true, workspaceAgentSupported: res.locals.remoteTablet !== true && folder.supported })
   } catch (error) {
     sendError(res, error)
   }
@@ -286,13 +449,24 @@ promptChatRouter.post('/prompt-chats/:conversationId/activate', async (req, res)
   }
 })
 
+function projectPreparationInput(body: Record<string, unknown>): { enabled: boolean; contextHash?: string; projectMemoryEnabled?: boolean } {
+  if ((body.projectContextEnabled !== undefined && typeof body.projectContextEnabled !== 'boolean')
+    || (body.contextHash !== undefined && (typeof body.contextHash !== 'string' || !/^[a-f0-9]{64}$/u.test(body.contextHash)))
+    || (body.contextHash !== undefined && body.projectContextEnabled !== true)
+    || (body.projectMemoryEnabled !== undefined && typeof body.projectMemoryEnabled !== 'boolean')) {
+    throw new PromptChatCommandError('Invalid prepared project context', 'PROMPT_CHAT_INVALID')
+  }
+  return { enabled: body.projectContextEnabled === true, projectMemoryEnabled: body.projectMemoryEnabled === true, ...(typeof body.contextHash === 'string' ? { contextHash: body.contextHash } : {}) }
+}
+
 promptChatRouter.post('/prompt-chats/:conversationId/estimate', async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
-  const { text, attachments, boardMemoryEnabled } = (req.body ?? {}) as {
+  const { text, attachments, boardMemoryEnabled, workspaceAgent } = (req.body ?? {}) as {
     text?: unknown
     attachments?: unknown
     boardMemoryEnabled?: unknown
+    workspaceAgent?: unknown
   }
   if (typeof text !== 'string' || !text.trim() || text.length > 12_000 || !Array.isArray(attachments)) {
     return res.status(400).json({ error: 'Invalid message or references' })
@@ -300,12 +474,18 @@ promptChatRouter.post('/prompt-chats/:conversationId/estimate', async (req, res)
   if (boardMemoryEnabled !== undefined && typeof boardMemoryEnabled !== 'boolean') {
     return res.status(400).json({ error: 'boardMemoryEnabled must be boolean', code: 'PROMPT_CHAT_INVALID' })
   }
+  if (workspaceAgent !== undefined && typeof workspaceAgent !== 'boolean') {
+    return res.status(400).json({ error: 'workspaceAgent must be boolean', code: 'PROMPT_CHAT_INVALID' })
+  }
+  try { rejectWorkspaceAgentOnTablet(res, workspaceAgent) } catch (error) { return sendError(res, error), undefined }
   try {
     await ensureProjectChats(projectId)
     const meta = await promptChatRepository.loadMeta(projectId, req.params.conversationId)
     const resolvedBoardMemoryEnabled = boardMemoryEnabled === undefined
       ? await promptChatRepository.getBoardMemoryEnabled(projectId)
       : boardMemoryEnabled
+    if(req.body?.packageRefinement!==undefined&&workspaceAgent!==true)return res.status(400).json({error:'Material revision requires project files mode',code:'PROMPT_CHAT_INVALID'})
+    const preparation = projectPreparationInput(req.body ?? {})
     const estimate = await estimatePromptChatTurn(
       promptChatRepository,
       projectId,
@@ -314,11 +494,27 @@ promptChatRouter.post('/prompt-chats/:conversationId/estimate', async (req, res)
       text,
       attachments as PromptChatAttachment[],
       resolvedBoardMemoryEnabled,
+      undefined,
+      { ...preparation, enabled: workspaceAgent === true ? false : preparation.enabled, generationTarget: req.body?.generationTarget },
     )
+    if (workspaceAgent === true) {
+      const workspaceEstimate = await workspaceChatAgent.estimate({
+        projectId,
+        conversationId: req.params.conversationId,
+        modelId: meta.selectedModelId,
+        text,
+        attachments: attachments as PromptChatAttachment[],
+        ...(req.body?.packageRefinement?{packageRefinement:req.body.packageRefinement}:{}),
+      })
+      if (workspaceEstimate.estimatedCostUsd !== null) {
+        estimate.workspaceAgent = workspaceEstimate
+        estimate.costUsd = workspaceEstimate.estimatedCostUsd
+      }
+    }
     const threshold = (await loadSettings()).confirmCostAboveUsd
     res.json({
       ...estimate,
-      requiresConfirmation: estimate.costUsd !== null
+      requiresConfirmation: estimate.requiresConfirmation || estimate.costUsd !== null
         && estimate.costUsd > 0
         && estimate.costUsd >= threshold,
     })
@@ -348,12 +544,14 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
       code: 'PROMPT_CHAT_JOB_LIMIT',
     })
   }
-  const { requestId, text, attachments, confirmedCostUsd, boardMemoryEnabled } = (req.body ?? {}) as {
+  const { requestId, text, attachments, confirmedCostUsd, boardMemoryEnabled, workspaceAgent, workspaceAgentQuoteId } = (req.body ?? {}) as {
     requestId?: unknown
     text?: unknown
     attachments?: unknown
     confirmedCostUsd?: unknown
     boardMemoryEnabled?: unknown
+    workspaceAgent?: unknown
+    workspaceAgentQuoteId?: unknown
   }
   if (typeof requestId !== 'string' || typeof text !== 'string' || !Array.isArray(attachments)) {
     return res.status(400).json({ error: 'Invalid message' })
@@ -361,14 +559,35 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
   if (boardMemoryEnabled !== undefined && typeof boardMemoryEnabled !== 'boolean') {
     return res.status(400).json({ error: 'boardMemoryEnabled must be boolean', code: 'PROMPT_CHAT_INVALID' })
   }
+  if (workspaceAgent !== undefined && typeof workspaceAgent !== 'boolean') {
+    return res.status(400).json({ error: 'workspaceAgent must be boolean', code: 'PROMPT_CHAT_INVALID' })
+  }
+  if (workspaceAgentQuoteId !== undefined && (typeof workspaceAgentQuoteId !== 'string' || workspaceAgentQuoteId.length < 1 || workspaceAgentQuoteId.length > 200)) {
+    return res.status(400).json({ error: 'Invalid workspace assistant quote', code: 'PROMPT_CHAT_INVALID' })
+  }
+  if (workspaceAgent !== true && workspaceAgentQuoteId !== undefined) {
+    return res.status(400).json({ error: 'Workspace assistant quote requires workspaceAgent', code: 'PROMPT_CHAT_INVALID' })
+  }
+  if (workspaceAgent === true && workspaceAgentQuoteId === undefined) {
+    return res.status(409).json({ error: 'Confirm a current workspace assistant estimate before sending', code: 'PROMPT_CHAT_WORKSPACE_QUOTE_REQUIRED' })
+  }
+  try { rejectWorkspaceAgentOnTablet(res, workspaceAgent) } catch (error) { return sendError(res, error), undefined }
   try {
     await ensureProjectChats(projectId)
+    const preparation = projectPreparationInput(req.body ?? {})
     res.json(await commands.beginTurn(projectId, req.params.conversationId, {
       requestId,
       text,
+      ...(req.body?.packageRefinement?{packageRefinement:req.body.packageRefinement}:{}),
       attachments: attachments as PromptChatAttachment[],
       ...(typeof confirmedCostUsd === 'number' ? { confirmedCostUsd } : {}),
       ...(boardMemoryEnabled !== undefined ? { boardMemoryEnabled } : {}),
+      projectContextEnabled: preparation.enabled,
+      generationTarget: req.body?.generationTarget,
+      projectMemoryEnabled: preparation.projectMemoryEnabled,
+      ...(workspaceAgent === true ? { workspaceAgent: true } : {}),
+      ...(workspaceAgent === true ? { workspaceAgentQuoteId: workspaceAgentQuoteId as string } : {}),
+      ...(preparation.contextHash ? { contextHash: preparation.contextHash } : {}),
     }))
   } catch (error) {
     sendError(res, error)
@@ -477,12 +696,23 @@ promptChatRouter.post('/prompt-chats/:conversationId/context/rebuild', async (re
   }
   try {
     await ensureProjectChats(projectId)
+    const meta = await promptChatRepository.loadMeta(projectId, req.params.conversationId)
+    const { confirmedCostUsd, modelId } = req.body ?? {}
+    if ((confirmedCostUsd !== undefined && (typeof confirmedCostUsd !== 'number' || !Number.isFinite(confirmedCostUsd) || confirmedCostUsd < 0))
+      || (modelId !== undefined && typeof modelId !== 'string')) return res.status(400).json({ error: 'Invalid memory confirmation' })
+    if (modelId !== undefined && modelId !== meta.selectedModelId) return res.status(409).json({ error: 'The chat model changed. Review the memory price again.' })
+    const context = await promptChatRepository.loadContext(projectId, req.params.conversationId)
+    const saved = context.compaction.jobId ? jobs.get(context.compaction.jobId) : undefined
+    if (saved?.target?.kind === 'prompt-chat-compaction' && saved.target.projectId === projectId && saved.target.conversationId === req.params.conversationId && saved.result?.text) {
+      await deliverJobResult(saved)
+      return res.json({ status: 'skipped', memoryUpdate: (await promptChatRepository.loadContext(projectId, req.params.conversationId)).compaction })
+    }
     const sourceJob: Job = {
       id: randomUUID(),
       kind: 'text',
       prompt: 'Retry memory',
       refs: [],
-      model: 'qwen',
+      model: meta.selectedModelId,
       params: {},
       status: 'done',
       createdAt: Date.now(),
@@ -500,8 +730,10 @@ promptChatRouter.post('/prompt-chats/:conversationId/context/rebuild', async (re
       reserveId: randomUUID,
       createJob: enqueueCompactionJob,
       force: true,
+      confirmedCostUsd,
+      confirmedModelId: modelId,
     })
-    res.json({ status: result })
+    res.json({ status: result, memoryUpdate: (await promptChatRepository.loadContext(projectId, req.params.conversationId)).compaction })
   } catch (error) {
     sendError(res, error)
   }

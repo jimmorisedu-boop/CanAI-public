@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 430" role="img" aria-labelledby="title desc">
+  <title id="title">One image card and linked file</title><desc id="desc">Approve the exact image preview price, compare before and after, then apply one existing card and hero.png together. Shared Undo and Redo preserve the original.</desc>
+  <rect width="760" height="430" rx="18" fill="#f5f6f8"/>
+  <g font-family="Arial,sans-serif" fill="#202329">
+    <text x="24" y="36" font-size="20" font-weight="700">Assistant · Linked image edit</text>
+    <rect x="24" y="54" width="712" height="66" rx="9" fill="white" stroke="#d5dbe3"/>
+    <text x="40" y="79" font-size="14" font-weight="700">Review image edit · hero.png</text>
+    <text x="40" y="103" font-size="13">Lighten the background; preserve the cup.</text>
+    <rect x="533" y="69" width="186" height="36" rx="7" fill="#cf4328"/>
+    <text x="548" y="92" font-size="13" fill="white" font-weight="700">Generate preview · $0.080</text>
+    <text x="27" y="149" font-size="14" font-weight="700">Before</text><text x="391" y="149" font-size="14" font-weight="700">After</text>
+    <rect x="24" y="160" width="346" height="163" rx="10" fill="#505963"/>
+    <rect x="390" y="160" width="346" height="163" rx="10" fill="#e5eff7"/>
+    <g fill="#fcfaf5" stroke="#d1cbc0" stroke-width="3"><path d="M148 204h84v62q-42 37-84 0z"/><path d="M232 214h16q25 27-16 36" fill="none"/><ellipse cx="190" cy="204" rx="42" ry="10"/><path d="M514 204h84v62q-42 37-84 0z"/><path d="M598 214h16q25 27-16 36" fill="none"/><ellipse cx="556" cy="204" rx="42" ry="10"/></g>
+    <rect x="24" y="341" width="140" height="36" rx="7" fill="#cf4328"/><text x="47" y="364" font-size="14" fill="white" font-weight="700">Apply draft</text>
+    <text x="186" y="364" font-size="14">Same card + hero.png</text><text x="477" y="364" font-size="14">Undo task   ·   Redo task</text>
+    <text x="24" y="407" font-size="13" fill="#56616e">Original retained · Manual edits protected · Paid job resumes after restart</text>
+  </g>
+</svg>

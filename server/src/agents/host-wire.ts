@@ -71,15 +71,91 @@ export function writeHostAck(
   })
 }
 
-export function wireReceipt(receipt: AgentTaskRecord['receipts'][number]): Record<string, unknown> {
+function compactContextResult(result: unknown): Record<string, unknown> | undefined {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined
+  const value = result as Record<string, unknown>
+  const sources = [...(Array.isArray(value.instructions) ? value.instructions : []), ...(Array.isArray(value.documents) ? value.documents : [])]
+    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object' && !Array.isArray(row)))
+    .map((row) => ({
+      ...(typeof row.path === 'string' ? { path: row.path } : {}),
+      ...(typeof row.checksum === 'string' ? { checksum: row.checksum } : {}),
+    }))
+    .filter((row) => typeof row.path === 'string' && typeof row.checksum === 'string')
+    .slice(0, 128)
+  return {
+    ...(typeof value.path === 'string' ? { path: value.path } : {}),
+    ...(typeof value.fingerprint === 'string' ? { fingerprint: value.fingerprint } : {}),
+    ...(typeof value.refreshedAt === 'number' ? { refreshedAt: value.refreshedAt } : {}),
+    ...(typeof value.changed === 'boolean' ? { changed: value.changed } : {}),
+    ...(typeof value.truncated === 'boolean' ? { truncated: value.truncated } : {}),
+    ...(sources.length > 0 ? { sources } : {}),
+  }
+}
+
+function compactResumeResult(tool: string, result: unknown): Record<string, unknown> | undefined {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined
+  const value = result as Record<string, unknown>
+  if (tool === 'workspace.project_context') return compactContextResult(result)
+  if (tool === 'workspace.read_text') {
+    return {
+      ...(typeof value.path === 'string' ? { path: value.path } : {}),
+      ...(typeof value.checksum === 'string' ? { checksum: value.checksum } : {}),
+      ...(typeof value.bytes === 'number' ? { bytes: value.bytes } : {}),
+      ...(typeof value.truncated === 'boolean' ? { truncated: value.truncated } : {}),
+    }
+  }
+  if (tool === 'workspace.search' || tool === 'workspace.list' || tool === 'workspace.list_checks') {
+    return {
+      ...(typeof value.path === 'string' ? { path: value.path } : {}),
+      ...(typeof value.query === 'string' ? { query: value.query } : {}),
+      ...(Array.isArray(value.matches) ? { matchCount: value.matches.length } : {}),
+      ...(Array.isArray(value.entries) ? { entryCount: value.entries.length } : {}),
+      ...(typeof value.truncated === 'boolean' ? { truncated: value.truncated } : {}),
+    }
+  }
+  if (tool === 'workspace.run_check') {
+    return {
+      ...(typeof value.projectPath === 'string' ? { projectPath: value.projectPath } : {}),
+      ...(typeof value.check === 'string' ? { check: value.check } : {}),
+      ...(typeof value.checkStatus === 'string' ? { checkStatus: value.checkStatus } : {}),
+      ...(typeof value.exitCode === 'number' ? { exitCode: value.exitCode } : {}),
+      ...(typeof value.finishedAt === 'number' ? { finishedAt: value.finishedAt } : {}),
+      ...(typeof value.truncated === 'boolean' ? { truncated: value.truncated } : {}),
+    }
+  }
+  if (tool === 'llm.request') {
+    return {
+      text: '[replayed model response retained in the durable checkpoint]',
+      ...(value.usage && typeof value.usage === 'object' ? { usage: value.usage } : {}),
+      ...(value.charged && typeof value.charged === 'object' ? { charged: value.charged } : {}),
+    }
+  }
+  return value
+}
+
+/** Completed read/context/check/model bodies can be compacted on restart.
+ * Operation IDs and write receipts stay intact; preserveResult keeps the full
+ * body when the checkpoint still needs to consume an operation result. */
+export function wireReceipt(receipt: AgentTaskRecord['receipts'][number], options: { compactContext?: boolean; compactResume?: boolean; preserveResult?: boolean } = {}): Record<string, unknown> {
+  const result = options.preserveResult
+    ? receipt.result
+    : options.compactResume
+      ? compactResumeResult(receipt.tool, receipt.result)
+      : options.compactContext && receipt.tool === 'workspace.project_context'
+        ? compactContextResult(receipt.result)
+        : receipt.result
   return {
     operationId: receipt.operationId,
     tool: receipt.tool,
     receiptId: receipt.receiptId,
     status: receipt.status,
-    ...(receipt.result ? { result: receipt.result } : {}),
+    ...(result ? { result } : {}),
     ...(receipt.error ? { error: receipt.error } : {}),
   }
+}
+
+export function wireReceiptForResume(receipt: AgentTaskRecord['receipts'][number], options: { preserveResult?: boolean } = {}): Record<string, unknown> {
+  return wireReceipt(receipt, { compactResume: true, preserveResult: options.preserveResult })
 }
 
 export function writeToolResult(

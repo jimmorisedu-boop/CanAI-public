@@ -63,6 +63,8 @@ test('open compact topbar presents local actions in a stable order', () => {
     cursor = next
   }
   assert.equal((html.match(/id="top-bar-export-portal"/g) ?? []).length, 1)
+  assert.match(html, /class="compact-topbar-export" data-overflow-keep-open/)
+  assert.match(html, /class="compact-topbar-tasks" data-overflow-keep-open/)
 })
 
 test('attention is enabled only for states requiring action', () => {

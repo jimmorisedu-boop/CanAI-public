@@ -1,6 +1,9 @@
 import type { SelectionRef } from './konva/selection'
 
 export type PromptChatDropEvent =
+  | { kind: 'text'; text: string; deduplicate?: boolean }
+  /** Выбор из ответа помощника: уходит сразу, минуя поле ввода. */
+  | { kind: 'send'; text: string; refs?: SelectionRef[] }
   | { kind: 'reference'; ref: SelectionRef }
   | { kind: 'references'; refs: SelectionRef[] }
   | { kind: 'error'; message: string }

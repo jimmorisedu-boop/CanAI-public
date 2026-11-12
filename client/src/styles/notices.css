@@ -84,15 +84,22 @@ html.is-offline #root {
 }
 
 .recovery-modal {
+  display: flex;
+  flex-direction: column;
   width: min(620px, calc(100vw - 32px));
-  max-height: min(680px, calc(100vh - 32px));
-  overflow: hidden;
-  padding: 22px;
+  max-height: min(680px, calc(100dvh - 32px));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .recovery-modal > header,
 .recovery-list article,
-.recovery-list article > div:last-child,
 .undo-toast {
   display: flex;
   align-items: center;
@@ -199,6 +206,12 @@ html.is-offline #root {
   pointer-events: none;
 }
 
+/* Нижняя правая кнопка архива вместе с подписью занимает 88px.
+   Стопка растёт вверх из свободной области, не перехватывая её нажатия. */
+body:has(.canvas-main) .notice-corner {
+  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+}
+
 .global-notifications,
 .external-edit-status-host {
   display: flex;
@@ -276,6 +289,11 @@ html.is-offline #root {
   white-space: nowrap;
 }
 
+.global-toast.error > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* тон — точкой слева, а не рамкой вокруг всей плашки */
 .global-toast.error,
 .global-toast.success {
@@ -296,6 +314,10 @@ html.is-offline #root {
 .global-toast.error { color: var(--text); }
 
 .global-toast-action {
+  max-width: min(170px, 40vw);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: none;
   min-height: 24px;
   padding: 3px 10px;
@@ -448,11 +470,12 @@ html.is-offline #root {
   z-index: 2;
   display: grid;
   width: 270px;
+  box-sizing: border-box;
   gap: 4px;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--surface);
+  background: var(--surface-solid);
   box-shadow: var(--shadow-md);
   color: var(--text);
   font-size: var(--text-secondary);
@@ -465,6 +488,10 @@ html.is-offline #root {
     transform 120ms ease 300ms,
     visibility 0s linear 420ms;
   pointer-events: none;
+}
+
+.export-hotkey-tooltip strong {
+  font-weight: 600;
 }
 
 .export-control:hover .export-hotkey-tooltip,
@@ -485,19 +512,25 @@ html.is-offline #root {
   right: 0;
   z-index: 3;
   width: 330px;
+  max-width: calc(100vw - var(--space-4));
+  max-height: min(560px, calc(100dvh - 80px));
+  overflow: auto;
+  box-sizing: border-box;
   padding: var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
-  background: var(--surface);
-  box-shadow: var(--shadow-lg);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   font-family: var(--font-sans);
 }
 
 .export-panel header strong {
   font-size: var(--text-control);
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.25;
-  letter-spacing: -0.01em;
+  letter-spacing: normal;
 }
 
 .export-panel header small {
@@ -516,7 +549,13 @@ html.is-offline #root {
   gap: 8px;
 }
 
+.export-panel > header {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
 .export-panel p {
+  margin: var(--space-2) 0;
   color: var(--text-3);
   font-size: var(--text-secondary);
 }
@@ -534,11 +573,16 @@ html.is-offline #root {
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control-h-standard);
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
   box-sizing: border-box;
+}
+
+.export-group-row:first-child {
+  border-top: 0;
 }
 
 .export-group-row > span {
@@ -547,7 +591,7 @@ html.is-offline #root {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-secondary);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
 }
 
@@ -561,13 +605,42 @@ html.is-offline #root {
 
 /* Форма — из канона (controls.css). Здесь остаётся только то, чем эта кнопка
    действительно отличается: она главная в панели экспорта. */
-.export-panel-actions button {
-  font-weight: 600;
+.export-panel .export-panel-actions button {
+  border-radius: var(--radius-control);
+  font-weight: 500;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .export-panel-actions {
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 600px) {
+  .compact-topbar-export .export-panel {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(420px, calc(100dvh - 180px));
+    margin-top: var(--space-2);
+    overflow: auto;
+  }
+
+  .compact-topbar-export .export-panel-actions button {
+    height: var(--compact-target);
+    min-height: var(--compact-target);
+  }
+}
+
+@media (min-width: 601px) and (max-width: 768px) {
+  .export-panel {
+    position: fixed;
+    top: calc(52px + var(--space-2));
+    right: var(--space-2);
+    width: min(330px, calc(100vw - var(--space-4)));
+    max-height: calc(100dvh - 68px);
+    overflow: auto;
+  }
 }
 
 .macro-library {
@@ -674,19 +747,21 @@ html.is-offline #root {
 
 .versions-modal > header {
   flex: none;
-  padding: 20px 22px 16px;
-  border-bottom: 1px solid var(--border);
 }
 
 
 .versions-modal-body {
   min-height: 0;
   overflow: auto;
-  padding: 0 22px 18px;
+  overscroll-behavior: contain;
+  padding: 0 20px 16px;
+}
+
+.versions-modal-body > p {
+  margin-top: var(--space-4);
 }
 
 .version-thumb-slot {
-  flex: none;
   width: 56px;
   height: 56px;
   border-radius: var(--radius-compact);
@@ -712,7 +787,7 @@ html.is-offline #root {
 
 .recovery-list {
   display: grid;
-  margin-top: 4px;
+  margin: 0;
 }
 
 .recovery-list article {
@@ -729,16 +804,16 @@ html.is-offline #root {
   background: var(--surface-2);
 }
 
-.recovery-list article > div:last-child {
-  gap: 6px;
-}
-
 .recovery-list button,
 .undo-toast button {
 }
 
-.version-action {
-  min-height: 40px;
+.recovery-modal .recovery-list article button:not(.icon-btn) {
+  height: var(--control-h-standard);
+  min-height: var(--control-h-standard);
+  border-radius: var(--radius-control);
+  font-weight: 500;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .recovery-list button.danger {
@@ -757,8 +832,37 @@ html.is-offline #root {
    в библиотеке макросов. */
 
 .recovery-modal > header {
+  flex: none;
   align-items: flex-start;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  padding: 20px 20px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.recovery-modal > header > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.recovery-modal > header .icon-btn {
+  width: var(--control-h-compact);
+  min-width: var(--control-h-compact);
+  height: var(--control-h-compact);
+}
+
+.recovery-modal > p,
+.recovery-modal > .recovery-error,
+.recovery-modal > .inline-notice {
+  flex: none;
+  margin: 16px 20px;
+}
+
+/* В корзине нет отдельного body: прокручивается список, шапка остаётся доступной. */
+.recovery-modal > .recovery-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 16px;
 }
 
 .trash-head-text {
@@ -766,10 +870,14 @@ html.is-offline #root {
   flex: 1 1 auto;
 }
 
-.recovery-modal h2 {
+.recovery-modal > header h2 {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 4px 8px;
+  font-weight: 600;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Число досок — справка при заголовке, а не второй заголовок. */
@@ -783,10 +891,11 @@ html.is-offline #root {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: var(--space-1);
+  min-height: var(--control-h-compact);
+  padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-secondary);
@@ -804,27 +913,39 @@ html.is-offline #root {
 
 /* Строка: превью, имя с меткой, действия. Одна высота у всех — список не
    прыгает от того, есть у доски картинка или нет. */
-.recovery-list article {
+.recovery-modal .recovery-list article {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-2);
-  padding: 8px 0;
+  gap: var(--space-3);
+  padding: 12px 0;
 }
 
-.recovery-list article > div:first-of-type {
+.recovery-modal .recovery-list article > div {
   min-width: 0;
-  flex: 1 1 auto;
 }
 
-.recovery-list strong {
+.recovery-modal .recovery-list strong {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.recovery-modal .recovery-list small {
+  font-size: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.recovery-modal .version-thumb-slot {
+  width: 56px;
+  min-width: 56px;
+  height: 56px;
+  flex: none;
 }
 
 .trash-thumb {
-  width: 52px;
-  height: 36px;
+  width: 56px;
+  height: 56px;
   flex: 0 0 auto;
   object-fit: cover;
   border-radius: var(--radius-compact);
@@ -843,7 +964,7 @@ html.is-offline #root {
 .trash-row-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex: none;
 }
 
@@ -868,9 +989,10 @@ html.is-offline #root {
    команды доска убрана со списка, у локальной — удалена, и путать эти две
    вещи нельзя — «удалить навсегда» есть только у второй. */
 .trash-section {
-  margin: 14px 0 8px;
+  flex: none;
+  margin: 16px 20px 8px;
   font-size: var(--text-secondary);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-2);
 }
 

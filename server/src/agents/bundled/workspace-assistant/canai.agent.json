@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "id": "canai.workspace-assistant",
+  "name": "CanAI Workspace Assistant",
+  "description": "Answers a chat request by selectively inspecting and editing the connected local project folder.",
+  "version": "1.0.0",
+  "protocolVersion": "1.0",
+  "runtime": {
+    "kind": "node",
+    "version": "20.0",
+    "entrypoint": {
+      "kind": "file",
+      "path": "index.mjs"
+    },
+    "dependencies": {
+      "kind": "stdlib"
+    },
+    "maxParallelTasks": 1
+  },
+  "taskTypes": [
+    {
+      "id": "workspace-chat",
+      "label": "Work in the connected folder",
+      "description": "Use bounded local file tools to answer the current chat request.",
+      "inputSchema": "schemas/workspace-chat.input.json",
+      "outputKinds": [
+        "text",
+        "image",
+        "video",
+        "audio"
+      ],
+      "llmCalls": 24,
+      "generation": {
+        "kinds": [
+          "image"
+        ],
+        "maxCalls": 6
+      }
+    }
+  ],
+  "permissions": [
+    "llm.request",
+    "workspace.list",
+    "workspace.search",
+    "workspace.read_text",
+    "workspace.create_directory",
+    "workspace.write_text",
+    "workspace.patch_text",
+    "workspace.edit_canvas_text",
+    "workspace.list_checks",
+    "workspace.run_check",
+    "workspace.project_context",
+    "workspace.update_plan",
+    "workspace.import_canvas",
+    "workspace.stage_files",
+    "workspace.run_command",
+    "workspace.read_output",
+    "workspace.publish_output",
+    "canvas.read_selected",
+    "artifact.publish",
+    "canvas.create_results",
+    "workspace.inspect_path",
+    "workspace.move_path",
+    "workspace.delete_path",
+    "workspace.edit_canvas_image",
+    "workspace.stage_image_edit",
+    "workspace.prepare_content_package",
+    "workspace.stage_content_package",
+    "generation.request",
+    "review.request",
+    "workspace.edit_image_series"
+  ],
+  "connections": [
+    {
+      "id": "local-fal",
+      "label": "This computer",
+      "kind": "llm",
+      "required": true
+    }
+  ],
+  "lifecycle": {
+    "pause": "checkpoint",
+    "resume": true,
+    "cancel": true
+  }
+}

@@ -1,6 +1,28 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cropFilter, encoderArgs, parseEncoders, pickEncoder } from './videoEncoder.js'
+import { cropFilter, encoderArgs, parseEncoders, pickEncoder, withVideoEncoderFallback, type VideoEncoder } from './videoEncoder.js'
+import { ToolError } from './ffmpegRun.js'
+
+test('отказ инициализации GPU повторяет кодирование программно ровно один раз', async () => {
+  const calls: VideoEncoder[] = []
+  const result = await withVideoEncoderFallback('h264_nvenc', async encoder => {
+    calls.push(encoder)
+    if (encoder === 'h264_nvenc') throw new ToolError('Failed', 'InitializeEncoder failed: Frame Dimension less than the minimum supported value')
+  }, async () => 'libopenh264')
+  assert.equal(result, 'libopenh264')
+  assert.deepEqual(calls, ['h264_nvenc', 'libopenh264'])
+})
+
+test('отмена, таймаут, повреждённый файл и ошибка software не запускают повторное кодирование', async () => {
+  for (const error of [new ToolError('Cancelled', '', 'aborted'), new ToolError('Timeout', 'Error while opening encoder', 'timeout'), new ToolError('Bad input', 'Invalid data found when processing input')]) {
+    let calls = 0
+    await assert.rejects(withVideoEncoderFallback('h264_nvenc', async () => { calls++; throw error }, async () => 'libopenh264'), candidate => candidate === error)
+    assert.equal(calls, 1)
+  }
+  let calls = 0
+  await assert.rejects(withVideoEncoderFallback('libopenh264', async () => { calls++; throw new ToolError('Failed', 'Error while opening encoder') }, async () => 'libopenh264'))
+  assert.equal(calls, 1)
+})
 
 const ENCODERS_OUTPUT = [
  'Encoders:',

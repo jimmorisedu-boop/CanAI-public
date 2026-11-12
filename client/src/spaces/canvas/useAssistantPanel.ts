@@ -29,9 +29,11 @@ export function useAssistantPanel(input: {
   // стабильный ключ состава референсов: сами массивы создаются каждый рендер
   composerRefsKey: string
   activeConversationId: string | null
+  selectedModelId?: string
   hasConversation: boolean
   boardMemoryEnabled: boolean
   boardMemorySaving: boolean
+  workspaceAgent?: boolean
   textareaRef: RefObject<HTMLTextAreaElement>
 }) {
   const {
@@ -41,9 +43,11 @@ export function useAssistantPanel(input: {
     composerRefs,
     composerRefsKey,
     activeConversationId,
+    selectedModelId,
     hasConversation,
     boardMemoryEnabled,
     boardMemorySaving,
+    workspaceAgent,
     textareaRef,
   } = input
 
@@ -52,6 +56,10 @@ export function useAssistantPanel(input: {
   const [estimate, setEstimate] = useState<PromptChatEstimate | null>(null)
   // какой ответ пользователь уже видел — чтобы «ответил» не горел вечно
   const [seenAssistantId, setSeenAssistantId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!chatOpen) setDropActive(false)
+  }, [chatOpen])
 
   const activeAssistantId = useActiveAssistantMessageId(projectId)
   const messages = useAssistantMessages(projectId)
@@ -68,8 +76,8 @@ export function useAssistantPanel(input: {
   // цена вопроса считается с задержкой: набор текста не должен слать запрос
   // на каждый символ
   useEffect(() => {
+    setEstimate(null)
     if (!chatOpen || !hasConversation || activeAssistantId || boardMemorySaving || !prompt.trim()) {
-      setEstimate(null)
       return
     }
     let alive = true
@@ -81,7 +89,7 @@ export function useAssistantPanel(input: {
         textareaRef.current?.selectionEnd ?? prompt.length,
       )
       void promptChatStore
-        .estimate(projectId, prompt, draft.attachments)
+        .estimate(projectId, prompt, draft.attachments, undefined, workspaceAgent)
         .then((next) => {
           if (alive) setEstimate(next)
         })
@@ -94,7 +102,7 @@ export function useAssistantPanel(input: {
       window.clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAssistantId, boardMemoryEnabled, boardMemorySaving, chatOpen, composerRefsKey, projectId, prompt, activeConversationId])
+  }, [activeAssistantId, boardMemoryEnabled, boardMemorySaving, workspaceAgent, chatOpen, composerRefsKey, projectId, prompt, activeConversationId, hasConversation, selectedModelId])
 
   // уход с доски и размонтирование не должны оставить цепочку висеть
 

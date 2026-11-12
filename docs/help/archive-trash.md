@@ -8,21 +8,21 @@ Trash gives you a recovery step before permanent deletion.
 
 ### 1. Open Trash
 
-Choose Trash in the board list to see deleted boards.
+Choose Trash in the board list to open the recovery dialog. The header shows the board count; Empty appears only when deleted boards are present.
 
-![Restore or delete from Trash: Open Trash](../../client/public/help/archive-trash-1.svg)
+![Trash dialog with one deleted board, its object count, Restore, and Empty](../../client/public/help/archive-trash-1.svg)
 
 ### 2. Restore
 
-Choose Restore to return a board to the active list with its local files.
+Choose Restore to return the board to the active list with its chats and backups.
 
-![Restore or delete from Trash: Restore](../../client/public/help/archive-trash-2.svg)
+![Trash dialog row with a board preview, object count, and Restore action](../../client/public/help/archive-trash-2.svg)
 
 ### 3. Delete permanently
 
-Choose Delete permanently only when you are sure the board and its data are no longer needed.
+Choose Delete permanently only when you are sure; confirmation removes the board, its chats, and backups and cannot be undone.
 
-![Restore or delete from Trash: Delete permanently](../../client/public/help/archive-trash-3.svg)
+![Trash dialog row with Restore and the icon-only Delete permanently action](../../client/public/help/archive-trash-3.svg)
 
 ## Notes
 

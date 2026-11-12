@@ -1,6 +1,6 @@
 # Export selected results
 
-Download selected cards or export grouped folders without changing board data.
+Download selected cards or export all marked groups into ZIP folders.
 
 **Category:** [Share and export](./README.md#share-and-export)
 
@@ -12,23 +12,23 @@ Select one or more image, video, audio, or text cards on the Canvas.
 
 ![Export selected results: Select cards](../../client/public/help/export-1.svg)
 
-### 2. Choose a group
+### 2. Mark groups
 
-Assign a marker from 1 to 999 to selected cards; enter 0 to remove a marker. Grouped export uses the selected marker.
+Assign a marker from 1 to 999 to each object you want grouped; enter 0 to clear it. Group export collects every marked object, not only the current selection.
 
-![Export selected results: Choose a group](../../client/public/help/export-2.svg)
+![Canvas objects with numeric group marks 1 and 7; 0 clears a mark](../../client/public/help/export-2.svg)
 
-### 3. Download
+### 3. Download grouped ZIP
 
-Choose Download selected or export a ZIP folder to a real local destination.
+Open Group export and choose Download ZIP to download every marked object as one archive, with Images, Video, Audio, or Text folders and marker-sequence filenames. This is separate from the selection toolbar’s other export flow.
 
-![Export selected results: Download](../../client/public/help/export-3.svg)
+![Export groups panel with Group 1, Group 7, three marked objects, and Download ZIP](../../client/public/help/export-3.svg)
 
 ## Notes
 
 - Export copies user content. It does not publish a board or grant provider rights.
-- Markers are selection metadata for grouped export; 0 clears the marker.
-- System labels follow the selected interface language; source filenames and clip names remain as entered.
+- Markers are saved on board objects for grouped export; 0 clears the marker.
+- The interface language does not rename board titles or source media.
 
 ## Related topics
 

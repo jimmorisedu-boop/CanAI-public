@@ -19,8 +19,12 @@ export function resolvePromptEnterAction(
 ): PromptEnterAction | null {
   if (event.key !== 'Enter') return null
   if (event.altKey) return 'ask'
+  if (chatOpen) {
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey) return null
+    return 'ask'
+  }
   if (!event.ctrlKey && !event.metaKey && !event.shiftKey) return null
-  return chatOpen ? 'ask' : 'generate'
+  return 'generate'
 }
 
 export function activateConversationDraft(
@@ -37,7 +41,7 @@ function attachmentFromRef(ref: SelectionRef): PromptChatAttachment {
     shapeId: ref.shapeId,
     ...(ref.assetId !== undefined ? { assetId: ref.assetId } : {}),
     kind: ref.kind,
-    label: ref.label,
+    label: ref.label?.slice(0, 500),
     ...(ref.src !== undefined ? { src: ref.src } : {}),
     ...(ref.text !== undefined ? { text: ref.text } : {}),
     ...(ref.w !== undefined ? { width: ref.w } : {}),

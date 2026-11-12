@@ -15,7 +15,7 @@ import { LOCAL_EDITION, assertLocalEditionRuntime } from './local-edition.mjs'
 import { assertNoSymlinkPath, assertPublicCheckout, lstatOrNull } from './prepare-public-release-guards.mjs'
 
 export function git(root, args, { encoding = 'utf8' } = {}) {
-  return execFileSync('git', ['-C', root, ...args], {
+  return execFileSync('git', ['-c', 'core.longpaths=true', '-C', root, ...args], {
     encoding,
     maxBuffer: 64 * 1024 * 1024,
   })
@@ -106,12 +106,12 @@ export async function createCandidate({ publicRoot, candidateRoot, publicInfo })
   if (await lstatOrNull(target)) throw new Error(`Candidate checkout already exists: ${target}`)
   await fs.mkdir(path.dirname(target), { recursive: true })
   if (publicInfo?.exists) {
-    execFileSync('git', ['clone', '--config', 'core.autocrlf=false', '--config', 'core.longpaths=true', '--local', '--no-hardlinks', publicRoot, target], { stdio: 'pipe' })
+    execFileSync('git', ['-c', 'core.longpaths=true', 'clone', '--config', 'core.autocrlf=false', '--config', 'core.longpaths=true', '--local', '--no-hardlinks', publicRoot, target], { stdio: 'pipe' })
     configureFreshRepo(target)
     return target
   }
   await fs.mkdir(target, { recursive: true })
-  execFileSync('git', ['-C', target, 'init', '--initial-branch=main'], { stdio: 'pipe' })
+  git(target, ['init', '--initial-branch=main'])
   configureFreshRepo(target)
   return target
 }
@@ -234,7 +234,7 @@ export async function publishCandidate({ candidateRoot, publicRoot, publicInfo, 
     return { root: target, commit: git(target, ['rev-parse', 'HEAD']).trim(), branch: current.branch }
   }
   if (await lstatOrNull(target)) throw new Error(`Public checkout appeared during release: ${target}`)
-  execFileSync('git', ['clone', '--config', 'core.autocrlf=false', '--config', 'core.longpaths=true', '--local', '--no-hardlinks', candidateRoot, target], { stdio: 'pipe' })
+  execFileSync('git', ['-c', 'core.longpaths=true', 'clone', '--config', 'core.autocrlf=false', '--config', 'core.longpaths=true', '--local', '--no-hardlinks', candidateRoot, target], { stdio: 'pipe' })
   git(target, ['remote', 'remove', 'origin'])
   configureFreshRepo(target)
   const remotes = git(target, ['remote']).trim()

@@ -1,4 +1,5 @@
 import { mutateProjectSnapshot } from '../projects.js'
+import { canonicalAgentCanvasItem } from '../../../packages/workspace-changes/canvas.js'
 import { boardBusy, presenceWarmingUp } from '../boardPresence.js'
 import type { AgentTaskRecord } from './types.js'
 import {
@@ -40,8 +41,10 @@ function prepareCanvasResults(task: AgentTaskRecord, args: Record<string, unknow
     const offset = entry.offset && typeof entry.offset === 'object' && !Array.isArray(entry.offset)
       ? entry.offset as Record<string, unknown>
       : {}
-    const x = finiteOffset(offset.x, 80 + cursor * 48)
-    const y = finiteOffset(offset.y, 80 + cursor * 48)
+    const anchor = task.input.workspaceStage7 && task.input.canvasPlacement && typeof task.input.canvasPlacement === 'object'
+      ? task.input.canvasPlacement as Record<string, unknown> : null
+    const x = anchor ? finiteOffset(anchor.x, 80) + finiteOffset(offset.x, cursor * 480) : finiteOffset(offset.x, 80 + cursor * 48)
+    const y = anchor ? finiteOffset(anchor.y, 80) + finiteOffset(offset.y, 0) : finiteOffset(offset.y, 80 + cursor * 48)
     const caption = text(entry.caption, 'caption')
     const body = artifact.text ?? caption
 
@@ -110,30 +113,11 @@ function localCanvasSnapshot(prepared: PreparedCanvasResult, task: AgentTaskReco
       if (existing.agentTaskId !== task.taskId || existing.agentArtifactId !== entry.artifactId) {
         throw new AgentToolError('OPERATION_CONFLICT', 'Object ' + entry.itemId + ' already belongs to another task', false)
       }
+      entry.index = items.indexOf(existing)
       continue
     }
-    const itemData: Record<string, unknown> = {
-      id: entry.itemId,
-      kind: entry.kind,
-      x: entry.x,
-      y: entry.y,
-      w: entry.w,
-      h: entry.h,
-      name: entry.name,
-      agentTaskId: task.taskId,
-      agentOperationId: 'canvas.create_results',
-      agentArtifactId: entry.artifactId,
-    }
-    if (entry.kind === 'text') {
-      itemData.text = entry.text
-    } else {
-      if (entry.src) itemData.src = entry.src
-      if (entry.mime) itemData.mime = entry.mime
-      if (entry.naturalWidth !== undefined) itemData.naturalWidth = entry.naturalWidth
-      if (entry.naturalHeight !== undefined) itemData.naturalHeight = entry.naturalHeight
-      if (entry.duration !== undefined) itemData.duration = entry.duration
-    }
-    items.push(itemData)
+    entry.index = items.length
+    items.push(canonicalAgentCanvasItem(entry, task.taskId))
     changed = true
   }
   return changed ? { ...snapshot, items } : null

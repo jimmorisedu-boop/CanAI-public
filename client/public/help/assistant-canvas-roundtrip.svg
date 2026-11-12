@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" role="img" aria-labelledby="title desc">
+<title id="title">Combined folder and canvas history</title><desc id="desc">Review task changes lists saved files and canvas object versions. Undo task changes both after checking for manual edits. A conflict preserves manual work; saved progress can resume after restart.</desc>
+<rect width="720" height="400" rx="18" fill="#f6f7f8"/>
+<g font-family="Arial, sans-serif" fill="#202124">
+<text x="24" y="35" font-size="19" font-weight="700">Assistant · Files · Use selection</text>
+<rect x="24" y="58" width="312" height="310" rx="10" fill="#fff" stroke="#d6d9dd"/>
+<text x="40" y="85" font-size="15" font-weight="700">Canvas</text>
+<rect x="42" y="108" width="112" height="104" rx="5" fill="#dbe8df" stroke="#d33f21" stroke-width="2"/>
+<path d="M43 190l35-42 27 30 24-49 24 61" fill="#7ea98a"/>
+<text x="42" y="232" font-size="13">Original</text>
+<path d="M162 158h34m-7-6 7 6-7 6" fill="none" stroke="#d33f21" stroke-width="2"/>
+<rect x="208" y="108" width="96" height="72" rx="5" fill="#dbe8df"/>
+<path d="M208 169l28-29 24 24 22-38 22 43" fill="#7ea98a"/>
+<text x="208" y="204" font-size="13">Processed</text>
+<rect x="208" y="240" width="96" height="78" rx="5" fill="#f3f4f6"/>
+<text x="218" y="265" font-size="12">Report</text><path d="M218 281h72m-72 12h58" stroke="#a6abb2" stroke-width="3"/>
+<text x="40" y="347" font-size="12" fill="#62676e">Show results on canvas</text>
+<rect x="356" y="58" width="340" height="310" rx="10" fill="#fff" stroke="#d6d9dd"/>
+<text x="374" y="85" font-size="15" font-weight="700">File activity</text>
+<text x="374" y="117" font-size="13">Files + canvas · one task history</text>
+<rect x="372" y="135" width="308" height="91" rx="7" fill="#f7f8fa"/>
+<text x="384" y="158" font-size="13" font-weight="700">Review task changes</text>
+<text x="384" y="181" font-size="12">2 files + 2 canvas objects · Applied</text>
+<text x="384" y="209" font-size="11" fill="#62676e">Saved versions · before / after</text>
+<text x="374" y="254" font-size="13">Manual edits? Stop and show conflict.</text>
+<text x="374" y="282" font-size="13">Restart? Resume saved progress.</text>
+<rect x="374" y="308" width="166" height="32" rx="6" fill="#fff3ee" stroke="#d33f21"/>
+<text x="387" y="329" font-size="12" fill="#a62f1b">Undo task · Files + Canvas</text>
+</g></svg>

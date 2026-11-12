@@ -5,8 +5,8 @@ import {
   IconCrop,
   IconDownload,
   IconDuplicate,
-  IconFit,
-  IconFitAll,
+  IconExpand,
+  IconResize,
   IconGrid,
   IconPin,
   IconSketch,
@@ -17,6 +17,7 @@ import {
   IconToFront,
   IconTrash,
   IconMagic,
+  IconMenu,
 } from '../ui/icons'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import type { CanvasItem } from '../spaces/canvas/konva/types'
@@ -32,8 +33,8 @@ import { useT } from '../i18n/context.js'
 
 
 const ICONS: Record<ContextAction, React.ReactNode> = {
-  view: <IconFit size={19} />,
-  resize: <IconFitAll size={19} />,
+  view: <IconExpand size={19} />,
+  resize: <IconResize size={19} />,
   grid: <IconGrid size={19} />,
   sketch: <IconSketch size={19} />,
   crop: <IconCrop size={19} />,
@@ -198,7 +199,7 @@ export function TabletContextBar({
         })}
         {overflow.length > 0 && (
           <button type="button" className="tablet-context-more" aria-label={t('More actions')} title={t('More actions')} onClick={more.open}>
-            <span aria-hidden="true">•••</span>
+            <IconMenu size={19} aria-hidden="true" />
           </button>
         )}
         {busyNote && <span className="tablet-context-progress" role="status">{tabletSystemMessage(busyNote, t('Working…'))}</span>}

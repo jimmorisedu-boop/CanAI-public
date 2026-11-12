@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   IconArchive,
   IconCompare,
@@ -39,6 +39,10 @@ import { downloadItemsAsZip } from './zipExport'
 import { api } from '../../../api'
 import { canvasItemFileName } from './mediaFileName'
 import { useT } from '../../../i18n/context.js'
+import { placeContextMenu, type ContextMenuPlacement } from './contextMenuPlacement'
+
+const useMenuLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+const MENU_INSET = 8
 
 
 export interface MenuState {
@@ -63,6 +67,88 @@ export function ContextMenu({
   onClose: () => void
 }) {
   const t = useT()
+  const menuRef = useRef<HTMLDivElement>(null)
+  const minimumMenuWidth = useRef<number | null>(null)
+  const [placement, setPlacement] = useState<(ContextMenuPlacement & { key: string }) | null>(null)
+  const placementKey = `${menu.x}:${menu.y}:${menu.itemId ?? ''}`
+  const activePlacement = placement?.key === placementKey ? placement : null
+
+  useMenuLayoutEffect(() => {
+    const menuElement = menuRef.current
+    if (!menuElement) return
+    const owner = menuElement.closest<HTMLElement>('.konva-wrap')
+      ?? (menuElement.offsetParent instanceof HTMLElement ? menuElement.offsetParent : menuElement.parentElement)
+    if (!owner) return
+
+    const measure = () => {
+      const ownerRect = owner.getBoundingClientRect()
+      const menuRect = menuElement.getBoundingClientRect()
+      const scaleX = owner.clientWidth > 0 ? ownerRect.width / owner.clientWidth : 1
+      const scaleY = owner.clientHeight > 0 ? ownerRect.height / owner.clientHeight : 1
+      // The pop-in animation applies a temporary transform to the rendered
+      // rectangle. Offset dimensions/position describe the layout box instead,
+      // so the clamp does not drift by a few pixels while the animation settles.
+      const layoutMenu = menuElement.offsetParent === owner
+        ? {
+            left: ownerRect.left + menuElement.offsetLeft * scaleX,
+            top: ownerRect.top + menuElement.offsetTop * scaleY,
+            width: menuElement.offsetWidth * scaleX,
+            height: menuElement.offsetHeight * scaleY,
+          }
+        : menuRect
+      if (minimumMenuWidth.current === null) {
+        const cssMinimum = Number.parseFloat(window.getComputedStyle(menuElement).minWidth)
+        const measuredWidth = Math.max(0, layoutMenu.width / scaleX)
+        minimumMenuWidth.current = Math.max(
+          measuredWidth,
+          Number.isFinite(cssMinimum) && cssMinimum >= 0 ? cssMinimum : 0,
+        )
+      }
+      const visualViewport = window.visualViewport
+      const next = placeContextMenu({
+        owner: ownerRect,
+        menu: layoutMenu,
+        visible: {
+          left: visualViewport?.offsetLeft ?? 0,
+          top: visualViewport?.offsetTop ?? 0,
+          width: visualViewport?.width ?? window.innerWidth,
+          height: visualViewport?.height ?? window.innerHeight,
+        },
+        scaleX,
+        scaleY,
+        inset: MENU_INSET,
+        minMenuWidth: minimumMenuWidth.current ?? undefined,
+      })
+      setPlacement((previous) => {
+        if (
+          previous?.key === placementKey
+          && previous.left === next.left
+          && previous.top === next.top
+          && previous.maxWidth === next.maxWidth
+          && previous.maxHeight === next.maxHeight
+          && previous.minWidth === next.minWidth
+        ) return previous
+        return { ...next, key: placementKey }
+      })
+    }
+
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(owner)
+    observer?.observe(menuElement)
+    window.addEventListener('resize', measure)
+    window.addEventListener('scroll', measure, true)
+    window.visualViewport?.addEventListener('resize', measure)
+    window.visualViewport?.addEventListener('scroll', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('scroll', measure, true)
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.visualViewport?.removeEventListener('scroll', measure)
+    }
+  }, [placementKey])
+
   useEffect(() => {
     const close = () => onClose()
     window.addEventListener('click', close)
@@ -118,9 +204,20 @@ export function ContextMenu({
 
   return (
     <div
+      ref={menuRef}
       className="add-menu canvas-context-menu"
-      style={{ left: menu.x, top: menu.y }}
+      style={{
+        position: 'absolute',
+        left: activePlacement?.left ?? menu.x,
+        top: activePlacement?.top ?? menu.y,
+        maxWidth: activePlacement?.maxWidth,
+        maxHeight: activePlacement?.maxHeight,
+        minWidth: activePlacement?.minWidth ?? undefined,
+        overflowY: activePlacement ? 'auto' : undefined,
+        overscrollBehavior: activePlacement ? 'contain' : undefined,
+      }}
       onClick={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
     >
       {hasTarget ? (
         <>

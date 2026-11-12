@@ -111,7 +111,7 @@
   background: none;
   font: inherit;
   font-size: var(--text-secondary);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
   text-align: left;
   cursor: pointer;
@@ -122,15 +122,16 @@
   background: var(--surface-3);
 }
 
-/* Выбранное ЗАЛИТО акцентом, а не помечено рамкой — как все переключатели
-   канона (styles/controls.css). */
+/* Выбранное остаётся тихим шагом поверхности: акцентная кромка видна, но не
+   конкурирует с единственной основной кнопкой сохранения. */
 .settings-nav-item.on {
-  color: var(--accent-ink);
-  background: var(--accent);
+  color: var(--text);
+  background: var(--surface-3);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .settings-nav-item.on:hover {
-  background: var(--accent);
+  background: var(--surface-3);
 }
 
 .settings-nav-item:focus-visible {
@@ -216,7 +217,7 @@
   margin: 0;
   color: var(--text);
   font-size: var(--text-body);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .settings-section-heading p {
@@ -229,7 +230,7 @@
 .settings-connection {
   flex: none;
   font-size: var(--text-secondary);
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text-2);
 }
 
@@ -273,7 +274,7 @@
   color: var(--text-2);
   cursor: pointer;
   font-size: var(--text-control);
-  font-weight: 650;
+  font-weight: 500;
   padding: var(--space-4) var(--space-1);
 }
 
@@ -297,7 +298,7 @@
 .settings-label {
   display: block;
   font-size: var(--text-secondary);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-2);
   margin-top: var(--space-4);
   margin-bottom: var(--space-2);
@@ -401,14 +402,14 @@
   color: var(--text-2);
   background: var(--surface-2);
   font-size: var(--text-control);
-  font-weight: 650;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .settings-segmented input:checked + span {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
-  color: var(--accent-text);
-  background: var(--accent-soft);
+  border-color: var(--accent-soft-border);
+  color: var(--text);
+  background: var(--surface-3);
 }
 
 .settings-segmented input:focus-visible + span {
@@ -419,6 +420,25 @@
 .settings-segmented:disabled span {
   cursor: default;
   opacity: 0.55;
+}
+
+/* Settings-specific labels and catalog headings stay readable without
+   turning every row into a bold badge. The status colors below remain
+   semantic and are intentionally left to their existing rules. */
+.settings-modal .settings-checkbox b,
+.settings-modal .model-default-field {
+  font-weight: 500;
+}
+
+.settings-modal .settings-header h2,
+.settings-modal .settings-editor-summary > strong,
+.settings-modal .catalog-panel-heading h3,
+.settings-modal .catalog-model-title h4,
+.settings-modal .catalog-impact h4,
+.settings-modal .fal-wizard h4,
+.settings-modal .fal-wizard h5 {
+  font-weight: 600;
+  letter-spacing: normal;
 }
 
 .settings-visually-hidden {
@@ -584,6 +604,21 @@
 
   .settings-pairing-active {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  /* The desktop body height is intentionally fixed so sections do not move
+     the sidebar. On a short mobile modal the grid track already accounts for
+     the header, nav and footer; letting this child be auto-sized keeps its
+     scrollport inside that track instead of extending beneath the footer. */
+  .settings-layout > .settings-body {
+    height: auto;
+    min-height: 0;
+  }
+
+  .settings-nav-item {
+    min-height: var(--compact-target);
   }
 }
 

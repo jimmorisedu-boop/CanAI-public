@@ -368,10 +368,16 @@
 
 }
 
+/* Let the chat list use the panel height, including the composer area. */
+.assistant-shelf:has(> .prompt-chat-drawer-layer) {
+  position: static;
+  overflow: visible;
+}
+
 .prompt-chat-drawer-layer {
   position: absolute;
   z-index: 20;
-  inset: 10px 0 0;
+  inset: 56px 0 0;
   display: flex;
   align-items: stretch;
   overflow: hidden;
@@ -381,13 +387,12 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  width: min(290px, 86%);
+  width: min(320px, 100%);
   min-width: 0;
-  overflow: hidden;
+  overflow: hidden auto;
   border-right: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(20px) saturate(140%);
+  background: var(--surface-solid);
+  box-shadow: none;
   animation: prompt-chat-drawer-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -397,16 +402,22 @@
 }
 
 .prompt-chat-drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-solid);
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 46px;
-  padding: 5px 8px 5px 12px;
+  min-height: 48px;
+  padding: 4px 8px 4px 12px;
   border-bottom: 1px solid var(--border);
 }
 
 .prompt-chat-drawer-head strong {
-  font-size: var(--text-control);
+  font-size: var(--text-body);
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
@@ -425,16 +436,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 38px;
+  min-height: var(--control-h-standard);
   margin: 8px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
   font-size: var(--text-secondary);
-  font-weight: 750;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -450,7 +461,7 @@
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control-h-standard);
-  margin: 0 8px 6px;
+  margin: 0 8px 8px;
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
@@ -475,16 +486,26 @@
 
 .prompt-chat-conversation-list {
   flex: 1;
-  min-height: 0;
+  min-height: 72px;
   overflow: auto;
-  padding: 0 6px 8px;
+  padding: 0 8px 8px;
+  overscroll-behavior: contain;
+}
+
+.prompt-chat-search-empty {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--text-2);
+  font-size: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .prompt-chat-conversation {
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--control-h-compact);
   align-items: center;
-  min-height: 54px;
+  min-height: 64px;
   border-radius: var(--radius-control);
 }
 
@@ -498,8 +519,8 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 54px;
-  padding: 7px 34px 7px 8px;
+  min-height: 64px;
+  padding: 8px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -510,14 +531,14 @@
 
 .prompt-chat-conversation-main:hover,
 .prompt-chat-conversation-main:focus-visible {
-  background: color-mix(in srgb, var(--surface-3) 72%, transparent);
+  background: var(--surface-3);
 }
 
 .prompt-chat-conversation-copy {
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 3px;
+  gap: 4px;
 }
 
 .prompt-chat-conversation-copy strong,
@@ -528,8 +549,13 @@
 }
 
 .prompt-chat-conversation-copy strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
   font-size: var(--text-secondary);
-  font-weight: 750;
+  font-weight: 500;
+  line-height: 1.4;
 }
 
 .prompt-chat-conversation-copy small {
@@ -541,7 +567,7 @@
   display: grid;
   flex: none;
   justify-items: end;
-  gap: 5px;
+  gap: 4px;
   color: var(--text-3);
   font-size: var(--text-micro);
 }
@@ -562,34 +588,31 @@
 .prompt-chat-indicator.error { background: var(--danger); }
 
 .prompt-chat-row-menu {
-  position: absolute;
+  position: static;
   z-index: 1;
-  right: 3px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.prompt-chat-conversation:hover .prompt-chat-row-menu,
-.prompt-chat-conversation:focus-within .prompt-chat-row-menu {
   opacity: 1;
   pointer-events: auto;
 }
 
 .prompt-chat-row-actions {
-  position: absolute;
+  position: static;
+  grid-column: 1 / -1;
   z-index: 3;
-  top: 42px;
-  right: 4px;
-  display: grid;
-  min-width: 150px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin: 0 8px 8px;
+  padding: 4px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
   background: var(--surface-solid);
-  box-shadow: var(--shadow-md);
+  box-shadow: none;
 }
 
 .prompt-chat-row-actions button {
+  min-height: var(--control-h-compact);
   font: inherit;
   text-align: left;
 }
@@ -600,8 +623,8 @@
 .prompt-chat-rename {
   flex: 1;
   min-width: 0;
-  min-height: 34px;
-  margin: 8px 38px 8px 7px;
+  min-height: var(--control-h-standard);
+  margin: 8px;
   padding: 0 8px;
   border: 1px solid var(--accent-soft-border);
   border-radius: var(--radius-compact);
@@ -613,14 +636,17 @@
 }
 
 .prompt-chat-deleted {
-  flex: none;
-  max-height: 126px;
+  flex: 0 1 auto;
+  max-height: 35%;
   overflow: auto;
   border-top: 1px solid var(--border);
-  padding: 7px 8px;
+  padding: 0 8px 8px;
 }
 
 .prompt-chat-deleted summary {
+  box-sizing: border-box;
+  min-height: var(--control-h-standard);
+  padding: 8px 0;
   color: var(--text-3);
   font-size: var(--text-micro);
   cursor: pointer;
@@ -630,7 +656,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  min-height: 36px;
+  min-height: var(--control-h-standard);
 }
 
 .prompt-chat-deleted article > span {
@@ -646,16 +672,15 @@
 .prompt-chat-deleted .danger { color: var(--danger); }
 
 .prompt-chat-undo {
-  position: absolute;
+  position: static;
+  flex: none;
+  margin: 8px;
   z-index: 4;
-  right: 8px;
-  bottom: 8px;
-  left: 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: 40px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   background: var(--surface-solid);
@@ -669,7 +694,8 @@
   background: transparent;
   color: var(--accent-text);
   font: inherit;
-  font-weight: 750;
+  font-weight: 500;
+  min-height: var(--control-h-standard);
   cursor: pointer;
 }
 
@@ -677,6 +703,9 @@
   position: absolute;
   z-index: 5;
   inset: auto 8px 8px;
+  box-sizing: border-box;
+  max-height: calc(100% - 16px);
+  overflow: auto;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
   border-radius: var(--radius-control);
@@ -684,11 +713,12 @@
   box-shadow: var(--shadow-lg);
 }
 
-.prompt-chat-permanent strong { font-size: var(--text-secondary); }
+.prompt-chat-permanent strong { font-size: var(--text-secondary); font-weight: 600; overflow-wrap: anywhere; }
 .prompt-chat-permanent p { margin: 5px 0 10px; color: var(--text-3); font-size: var(--text-micro); line-height: 1.4; }
-.prompt-chat-permanent > div { display: flex; justify-content: flex-end; gap: 6px; }
+.prompt-chat-permanent > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 
 .prompt-chat-permanent button {
+  min-height: var(--control-h-standard);
   font: inherit;
 }
 
@@ -697,18 +727,20 @@
   color: var(--danger);
 }
 
-@media (pointer: coarse) {
-  .prompt-chat-row-menu {
-    opacity: 1;
-    pointer-events: auto;
+@media (max-width: 600px) {
+  .prompt-chat-drawer .icon-btn,
+  .prompt-chat-drawer .prompt-chat-new,
+  .prompt-chat-drawer .prompt-chat-search,
+  .prompt-chat-drawer .prompt-chat-rename,
+  .prompt-chat-drawer .prompt-chat-deleted summary,
+  .prompt-chat-drawer .prompt-chat-row-actions button,
+  .prompt-chat-drawer .prompt-chat-permanent button,
+  .prompt-chat-drawer .prompt-chat-undo button {
+    min-height: var(--control-h-emphasis);
   }
-}
 
-@media (max-width: 899px) {
-  .prompt-chat-drawer {
-    width: 86%;
-    max-width: none;
-  }
+  .prompt-chat-drawer .icon-btn { min-width: var(--control-h-emphasis); }
+  .prompt-chat-conversation { grid-template-columns: minmax(0, 1fr) var(--control-h-emphasis); }
 }
 
 @media (prefers-reduced-motion: reduce) {

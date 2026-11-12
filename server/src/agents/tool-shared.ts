@@ -6,6 +6,7 @@ import type {
   AgentLlmBudgetView,
   AgentMediaRenderManifest,
   AgentSpendBudgetView,
+  AgentTool,
 } from '../../../packages/agent-protocol/index.js'
 import type { AgentTaskRecord } from './types.js'
 
@@ -23,14 +24,55 @@ export interface ToolBrokerOptions {
   workspaceRoot: string
   llm?: import('./llm-broker.js').AgentLlmBroker
   generation?: import('./generation-broker.js').AgentGenerationBroker
+  workspaceChecks?: import('../workspaceProjectChecks.js').WorkspaceProjectChecks
+  workspaceExecution?: import('../workspaceExecution.js').WorkspaceExecution
+  workspaceDrafts?: import('../workspace-drafts/engine.js').WorkspaceDraftEngine
+  /** Host-owned project context bootstrap; returns metadata plus bounded source excerpts. */
+  workspaceProjectContext?: {
+    execute(
+      task: AgentTaskRecord,
+      args: unknown,
+      operationId?: string,
+      execution?: WorkspaceFileExecutionOptions,
+    ): Promise<Record<string, unknown>>
+  }
+  /** Local desktop project-folder tools. Cloud tasks are rejected by broker. */
+  workspaceFiles?: {
+    /** Revalidate a captured folder before any paid model recovery/call. */
+    assertBinding?(
+      projectId: string,
+      expectedBinding: { projectId: string; root: string; bindingId: string; rootIdentity?: { dev: number; ino: number; birthtimeMs: number } },
+    ): Promise<string>
+    execute(
+      projectId: string,
+      tool: Extract<AgentTool, `workspace.${string}`>,
+      args: unknown,
+      operationId: string,
+      expectedBinding?: { projectId: string; root: string; bindingId: string },
+      options?: WorkspaceFileExecutionOptions,
+    ): Promise<Record<string, unknown>>
+  }
   /** Testable Host-owned FFmpeg boundary; production resolves installed tools. */
   mediaRender?: MediaRenderRuntime
   /** Подмена жёсткой ссылки для media.read в тестах (тома без ссылок). */
   linkFile?: (existingPath: string, newPath: string) => Promise<void>
 }
 
+/** Host-owned lifecycle hooks for project-folder mutations. */
+export interface WorkspaceFileExecutionOptions {
+  /** Fast state check used before admitting a workspace operation. */
+  assertTaskActive?: () => Promise<void>
+  /** Linearization barrier for the visible filesystem mutation itself. */
+  canCommit?: <T>(operation: () => Promise<T>) => Promise<T>
+}
+
+/** Per-call execution context supplied by AgentHost; optional for old callers. */
+export type ToolExecutionContext = WorkspaceFileExecutionOptions
+
 export interface ToolResult {
   result: Record<string, unknown>
+  /** Host-only layout metadata; tool protocol results remain stable. */
+  canvasItems?: PreparedCanvasItem[]
   /** The operation is accepted but waits for an attached local canvas save. */
   pending?: { waitId: string }
   /** Internal Host commit metadata; never serialized into the agent receipt. */
@@ -112,6 +154,7 @@ export function sharedSpendStatusFor(
 export type CanvasResultItem = { slotId: string; itemId: string; revision: number; artifactId: string }
 
 export interface PreparedCanvasItem {
+  index?: number
   itemId: string
   artifactId: string
   slotId: string

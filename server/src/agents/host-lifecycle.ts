@@ -25,7 +25,11 @@ export interface HostLifecycleContext {
   actorId(): string
   now(): number
   require(taskId: string): Promise<AgentTaskRecord>
+  /** Fail closed before a paused workspace task is moved back to queued. */
+  assertResumeBinding?(task: AgentTaskRecord): Promise<void>
   cancelExternal(task: AgentTaskRecord): Promise<void>
+  /** Resolve after protocol broker calls have written their receipts. */
+  waitForTaskOperations?(taskId: string): Promise<void>
   start(taskId: string): Promise<AgentTaskRecord>
   sendOrQueue(taskId: string, message: AgentEnvelope): void
   makeHostEnvelope(task: AgentTaskRecord, type: AgentMessageType, payload: Record<string, unknown>): AgentEnvelope
@@ -43,9 +47,11 @@ export class AgentTaskLifecycle {
     let duplicate = false
     let resumed = false
     let processRunning = false
+    let cancelWithoutProcess = false
+    let pauseWithoutProcess = false
     const changed = await this.context.journal.withTaskLock(taskId, async () => {
       processRunning = this.context.processes.has(taskId)
-      return this.context.journal.mutate(taskId, (entry) => {
+      return this.context.journal.mutate(taskId, async (entry) => {
       const seen = entry.controlReceipts[requestId]
       if (seen) {
         if (seen.action !== action || seen.expectedRevision !== request.expectedRevision || seen.reason !== request.reason) {
@@ -61,6 +67,7 @@ export class AgentTaskLifecycle {
         if (entry.state !== 'paused' && entry.state !== 'queued') {
           throw new AgentHostError('INPUT_INVALID', 'Only a paused or queued task can be resumed', 409)
         }
+        await this.context.assertResumeBinding?.(entry)
         entry.state = 'queued'
         entry.revision += 1
         entry.controlReceipts[requestId] = {
@@ -77,10 +84,16 @@ export class AgentTaskLifecycle {
         action, expectedRevision: request.expectedRevision, reason: request.reason, resultRevision: entry.revision,
       }
       if (action === 'cancel' && !processRunning) {
-        entry.state = 'cancelled'
-        entry.revision += 1
-        entry.controlReceipts[requestId]!.resultRevision = entry.revision
-        return { event: { type: 'task.cancelled', payload: { requestId, reason: request.reason } } }
+        // Keep the task in `cancelling` until an in-flight broker call has
+        // written its receipt.  With no child process there is no onExit hook
+        // to provide that barrier, so control() finalises it below.
+        cancelWithoutProcess = true
+      }
+      if (action === 'pause' && !processRunning) {
+        // A queued task has no child-process on which to deliver task.pause;
+        // finish the checkpoint barrier here instead of leaving it forever in
+        // pausing (and therefore impossible to resume).
+        pauseWithoutProcess = true
       }
       return { event: { type: 'task.' + action + '.requested', payload: { requestId, reason: request.reason } } }
       })
@@ -88,6 +101,28 @@ export class AgentTaskLifecycle {
     if (duplicate || TERMINAL.has(changed.state)) return changed
     if (action === 'cancel') {
       await this.context.cancelExternal(await this.context.require(taskId)).catch(() => undefined)
+      await this.context.waitForTaskOperations?.(taskId)
+      if (cancelWithoutProcess) {
+        return this.context.journal.mutate(taskId, (entry) => {
+          if (entry.state !== 'cancelling') return { changed: false }
+          entry.state = 'cancelled'
+          entry.revision += 1
+          entry.controlReceipts[requestId]!.resultRevision = entry.revision
+          return { event: { type: 'task.cancelled', payload: { requestId, reason: request.reason } } }
+        })
+      }
+    }
+    if (action === 'pause') {
+      await this.context.waitForTaskOperations?.(taskId)
+      if (pauseWithoutProcess) {
+        return this.context.journal.mutate(taskId, (entry) => {
+          if (entry.state !== 'pausing') return { changed: false }
+          entry.state = 'paused'
+          entry.revision += 1
+          entry.controlReceipts[requestId]!.resultRevision = entry.revision
+          return { event: { type: 'task.paused', payload: { requestId, reason: request.reason } } }
+        })
+      }
     }
     if (resumed) {
       void this.context.start(taskId).catch(() => undefined)
@@ -131,6 +166,7 @@ export class AgentTaskLifecycle {
         throw new AgentHostError('INPUT_INVALID', 'This decision requires a non-empty comment')
       }
       let grants: AgentGrant[] = []
+      if(input.decision==='approved'&&review.generationSpecs&&opts.tablet===true)throw new AgentHostError('GENERATION_LOCAL_ONLY','Image series approval is available only on this computer',403)
       if (input.decision === 'approved' && review.generationSpec && entry.generationBudget) {
         // ПЛАТНОЕ одобрение: с планшета требуется явное согласие на оплату и
         // действует дневной лимит подтверждений. Счётчик списывается здесь, в

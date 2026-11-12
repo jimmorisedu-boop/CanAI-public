@@ -2,6 +2,23 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { readAllStyles } from '../../testStyles'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { AssistantPreparationProgress } from './AssistantPreparationProgress'
+import { languageStore } from '../../i18n/language'
+
+test('file preparation is a localized inline status that disappears when idle', () => {
+  assert.equal(renderToStaticMarkup(React.createElement(AssistantPreparationProgress)), '')
+  const previous = languageStore.getSnapshot()
+  try {
+    languageStore.set('ru')
+    const html = renderToStaticMarkup(React.createElement(AssistantPreparationProgress, { message: 'Uploading project files (33/80)…' }))
+    assert.match(html, /role="status"/)
+    assert.match(html, /aria-live="polite"/)
+    assert.match(html, /Загрузка файлов проекта \(33\/80\)/)
+    assert.doesNotMatch(html, /<button|position:\s*fixed/)
+  } finally { languageStore.set(previous) }
+})
 
 test('помощник — второе окно того же промпт-бара, а не колонка', () => {
   const promptBar = readFileSync(new URL('./PromptBar.tsx', import.meta.url), 'utf8')
@@ -82,7 +99,7 @@ test('drawer остаётся компактным и не возвращает 
   const drawer = styles.match(/\.prompt-chat-drawer\s*\{([^}]+)\}/)?.[1]
   const head = styles.match(/\.assistant-shelf-head\s*\{([^}]+)\}/)?.[1]
 
-  assert.match(drawer ?? '', /width:\s*min\(290px,\s*86%\)/)
+  assert.match(drawer ?? '', /width:\s*min\(320px,\s*100%\)/)
   assert.match(head ?? '', /min-height:\s*48px/)
   assert.ok(!promptBar.includes("window.confirm('Начать новый диалог?"))
   assert.ok(!assistantShelf.includes('archives'))

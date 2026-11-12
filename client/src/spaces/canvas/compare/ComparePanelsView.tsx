@@ -13,9 +13,11 @@ import { useT } from '../../../i18n/context.js'
 export function ComparePanelsView({
   items,
   labels,
+  showOptions = true,
 }: {
   items: CanvasItem[]
   labels: string[]
+  showOptions?: boolean
 }) {
   const t = useT()
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
@@ -70,6 +72,7 @@ export function ComparePanelsView({
         rate={player.rate}
         alternate={player.alternate}
         canAlternate={canAlternate}
+        showOptions={showOptions}
         onToggle={player.togglePlay}
         onSeek={player.seek}
         onRate={player.changeRate}

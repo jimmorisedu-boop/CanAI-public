@@ -55,3 +55,14 @@ test('delivers fill and generate only to the current composer', async () => {
 
   registerGenerationComposer(null)
 })
+
+test('preparing a single proposed result passes the batch reset without launching it', () => {
+  let filled = false
+  const unregister = registerGenerationComposer({
+    fill: request => { filled = true; assert.equal(request.singleResult, true) },
+    generate: async () => { assert.fail('preparation must not generate') },
+  })
+  assert.equal(requestGenerationComposerFill({ ...request, singleResult: true }), true)
+  assert.equal(filled, true)
+  unregister()
+})

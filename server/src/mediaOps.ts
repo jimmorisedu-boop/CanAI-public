@@ -8,7 +8,7 @@ import { requireFfmpeg } from './ffmpegTools.js'
 import { parseShotScores, peakCandidates, type ShotCandidate } from './shotDetect.js'
 import { mediaFilePath, saveBuffer } from './storage.js'
 import { mediaWritePath } from './mediaLayout.js'
-import { cropFilter, encoderArgs, parseEncoders, pickEncoder, type VideoEncoder } from './videoEncoder.js'
+import { cropFilter, encoderArgs, parseEncoders, pickEncoder, withVideoEncoderFallback, type VideoEncoder } from './videoEncoder.js'
 import { parseVideoFacts, type VideoFacts } from './videoProbe.js'
 
 // Операции над медиа, которые делает ffmpeg. Каждая — отдельная короткая
@@ -296,7 +296,7 @@ export async function cutVideoFile(
   // пережимаем — делаем обе операции одной командой, а не режем и потом
   // кропаем: второй проход стоил бы столько же и ещё раз потерял качество.
   let filter: string | null = null
-  const encoder = await selectEncoder()
+  let encoder = await selectEncoder()
   if (!encoder) throw new Error('No suitable encoder is available — nothing to cut')
   if (crop) {
     filter = cropFilter(crop, { width: source.width, height: source.height })
@@ -308,7 +308,7 @@ export async function cutVideoFile(
     const target = await mediaWritePath(fileName)
     const temporary = `${target}.tmp${extension}`
     try {
-      await runTool(ffmpeg, [
+      encoder = await withVideoEncoderFallback(encoder, (candidate) => runTool(ffmpeg, [
         '-v', 'error', '-y',
         // -ss ДО -i: быстрая перемотка по контейнеру. После -i ffmpeg
         // декодировал бы всё от начала файла до точки реза.
@@ -319,7 +319,7 @@ export async function cutVideoFile(
         '-t', Math.max(0.05, segment.end - segment.start).toFixed(3),
         ...(filter ? ['-vf', filter] : []),
         '-map', '0:v:0', '-map', '0:a:0?',
-        '-c:v', encoder, ...encoderArgs(encoder), '-pix_fmt', 'yuv420p',
+        '-c:v', candidate, ...encoderArgs(candidate), '-pix_fmt', 'yuv420p',
         // AAC сохраняем без потерь, другие дорожки (например, Opus из WebM)
         // приводим к поддерживаемому вместе с H.264 браузерному формату.
         ...(source.audioCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']),
@@ -327,7 +327,7 @@ export async function cutVideoFile(
         // Без -avoid_negative_ts make_zero: ранний AAC-пакет сдвинул бы
         // всё видео и растянул точный рез на разницу временных меток.
         temporary,
-      ], { timeoutMs: 600_000 })
+      ], { timeoutMs: 600_000 }), () => selectEncoder(true))
       // У контейнера может быть длинный аудиохвост после последнего кадра.
       // Успешный exit ffmpeg ещё не означает, что получился видеоклип.
       const facts = await probeVideoFile(temporary)

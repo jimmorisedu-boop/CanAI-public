@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { IconMinus, IconPlus } from '../ui/icons'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import { applyCropInBackground } from '../spaces/canvas/konva/cropApply'
 import { notify } from '../spaces/canvas/notifications'
@@ -237,7 +238,7 @@ export function TabletCrop({
               aria-label={t('Zoom preview out')}
               disabled={display.zoom <= 0.5}
               onClick={() => setViewZoom((value) => Math.max(0.5, value / 1.25))}
-            >−</button>
+            ><IconMinus size={18} /></button>
             <span className="tablet-zoom-value" aria-live="polite">{Math.round(display.zoom * 100)} %</span>
             <button
               type="button"
@@ -245,7 +246,7 @@ export function TabletCrop({
               aria-label={t('Zoom preview in')}
               disabled={display.zoom >= 1}
               onClick={() => setViewZoom((value) => Math.min(1, value * 1.25))}
-            >+</button>
+            ><IconPlus size={18} /></button>
             <button type="button" className="ui-btn quiet" onClick={() => setViewZoom(1)}>{t('Fit')}</button>
           </div>
         </div>

@@ -14,9 +14,9 @@ Drop image or video files up to 2 GiB each on the Canvas, or paste a screenshot 
 
 ### 2. Align or arrange a selection
 
-Select several cards and open Arrange. Align their edges or centres, or choose Row, Column, or Grid. Columns and Gap update the preview immediately. Click outside the panel or press Escape to keep the result as one Undo step.
+Arrange controls sit above your selection, including generating cards. Choose Row, Column, or Grid. Use the arrows beside Columns and Gap, or type numbers. Click outside or press Enter/Escape to keep one Undo step. Results stay in their reserved places.
 
-![Arrange a selection: controls beside the cards, live preview, and one Undo step when the panel closes](../../client/public/help/import-2.svg)
+![Single selection toolbar with alignment, Row, Column, Grid and visible number arrows for Columns and Gap](../../client/public/help/import-2.svg)
 
 ### 3. Download a link
 
@@ -27,7 +27,7 @@ Paste one HTTPS URL to make a link card, then choose Download to save a local co
 ## Notes
 
 - Imported media stays in the local media library. Text pasted into a prompt remains text.
-- All adjustments made while Arrange is open become one Undo step when it closes. Sizes and rotations are preserved. On tablet, select several cards and choose Arrange in the selection actions.
+- Arrangement controls stay in the original selection toolbar. All adjustments in one editing session become one Undo step when you click outside or press Enter/Escape. Ready and generating cards take part together; job progress is preserved. On tablet, choose Arrange in the selection actions.
 - System labels follow the selected interface language; board names, prompts, and generated content keep their original language.
 
 ## Related topics

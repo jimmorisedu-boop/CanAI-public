@@ -130,6 +130,36 @@ test('canonical effect survives a receipt write failure and Host journal restart
   assert.deepEqual(receipts.map((receipt) => receipt.status), ['succeeded'])
 })
 
+test('failed workspace receipts retain only a safe relative path', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-protocol-workspace-failure-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }))
+  const validator = new AgentProtocolValidator(schemaDir)
+  const packages = new AgentPackageRegistry(validator, bundledRoot)
+  await packages.loadBundled()
+  const pkg = packages.get('canai.demo')
+  const task = taskRecord(pkg)
+  task.workspaceBinding = { projectId: 'protocol-board', root: path.join(root, 'workspace'), bindingId: 'binding-1' }
+  const journalFile = path.join(root, 'journal.json')
+  const journalOptions = { workspaceRoot: path.join(root, 'work'), checkpointRoot: path.join(root, 'checkpoints') }
+  const journal = new AgentTaskJournal(journalFile, journalOptions)
+  await journal.create(task)
+  const managed = managedProcess(task, pkg)
+  const broker = {
+    execute: async () => { throw new AgentHostError('TASK_NOT_RUNNING', 'Task stopped before the file operation committed', 409) },
+  }
+  const d = dispatcher(journal, validator, broker)
+  const message: AgentEnvelope = {
+    protocolVersion: '1.0', messageId: 'workspace-failure-1', taskId: task.taskId, executionId: task.currentExecutionId!, type: 'tool.request',
+    payload: { operationId: 'workspace-read-failure', tool: 'workspace.read_text', arguments: { path: 'notes/brief.md' } },
+  }
+  await d.handleLine(task.taskId, managed, JSON.stringify(message))
+  const persisted = await journal.get(task.taskId)
+  const receipt = persisted?.receipts.find(candidate => candidate.operationId === 'workspace-read-failure')
+  assert.equal(receipt?.status, 'failed')
+  assert.equal((receipt?.result as Record<string, unknown>)?.path, 'notes/brief.md')
+  assert.equal((receipt?.result as Record<string, unknown>)?.root, undefined)
+})
+
 test('review.request rejects tampered generationSpec in multi-operation task with GENERATION_SPEC_INVALID', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-protocol-review-'))
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }))

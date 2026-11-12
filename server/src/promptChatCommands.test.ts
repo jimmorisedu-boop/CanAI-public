@@ -5,6 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { PromptChatCommands, PromptChatCommandError } from './promptChatCommands.js'
 import { PromptChatRepository } from './promptChatStorage.js'
+import type { PromptChatAttachment } from './promptChatTypes.js'
 
 async function fixture(t: test.TestContext, options?: {
   estimateCostUsd?: number
@@ -88,6 +89,54 @@ test('первое сообщение переименовывает и стар
     attachments: [],
   })
   assert.equal((await repo.loadMeta('p1', created.conversation.id)).title, 'Use the legacy title')
+})
+
+function mixedCanvasAndShelfImages(): PromptChatAttachment[] {
+  return [
+    ...Array.from({ length: 5 }, (_, index) => ({ shapeId: `canvas-image-${index + 1}`, kind: 'image' as const, label: `Reference ${index + 1}`, src: `/media/reference-${index + 1}.png`, width: 1600, height: 900 })),
+    ...[1, 2, 3].map(slot => ({ shapeId: `asset:${slot}`, kind: 'image' as const, label: `Asset ${slot}`, src: `/media/asset-${slot}.png`, width: 2048, height: 2048 })),
+  ]
+}
+
+test('sends five canvas images and three shelf assets without losing identity, order or original media', async t => {
+  const { repo, commands, createdJobs } = await fixture(t)
+  const { conversation } = await commands.create('p1', { requestId: 'create-mixed', defaultModelId: 'gemini' })
+  const attachments = mixedCanvasAndShelfImages()
+  await commands.patch('p1', conversation.id, { requestId: 'draft-mixed', patch: { draft: { text: 'Use images 6, 7, 8 as character references', attachments, selectionStart: 0, selectionEnd: 0 } } })
+  const turn = await commands.beginTurn('p1', conversation.id, { requestId: 'send-mixed', text: 'Use images 6, 7, 8 as character references', attachments })
+  assert.deepEqual(turn.userMessage.attachments, attachments)
+  assert.deepEqual((await repo.loadAll('p1', conversation.id))[0].attachments, attachments)
+  assert.equal(createdJobs.length, 1)
+  const replay = await commands.beginTurn('p1', conversation.id, { requestId: 'send-mixed', text: 'Use images 6, 7, 8 as character references', attachments })
+  assert.equal(replay.jobId, turn.jobId)
+  assert.equal(createdJobs.length, 1)
+})
+
+test('records the same mixed references for a scenario without submitting an extra assistant job', async t => {
+  const { repo, commands, createdJobs } = await fixture(t)
+  const { conversation } = await commands.create('p1', { requestId: 'create-record-assets', defaultModelId: 'gemini' })
+  const attachments = mixedCanvasAndShelfImages()
+  const recorded = await commands.recordUserMessage('p1', conversation.id, { requestId: 'record-assets', text: 'Use this character', attachments })
+  assert.deepEqual(recorded.userMessage.attachments, attachments)
+  assert.deepEqual((await repo.loadAll('p1', conversation.id))[0].attachments, attachments)
+  assert.equal(createdJobs.length, 0)
+})
+
+test('shelf IDs never loosen request IDs, reference limits or media path validation', async t => {
+  const { commands, createdJobs } = await fixture(t)
+  const { conversation } = await commands.create('p1', { requestId: 'create-shelf-guards', defaultModelId: 'gemini' })
+  const send = async (requestId: string, attachments: PromptChatAttachment[]) => commands.beginTurn('p1', conversation.id, { requestId, text: 'Use these references', attachments })
+  await assert.rejects(send('asset:1', []), /Invalid requestId/)
+  await assert.rejects(send('too-many-assets', [...mixedCanvasAndShelfImages(), {shapeId:'asset:4', kind:'image', label:'Extra', src:'/media/extra.png'}]), /at most 8 references/)
+  for (const [index, attachment] of [
+    {shapeId:'asset:../file', src:'/media/safe.png'},
+    {shapeId:'asset:1', src:'/media/../private.png'},
+    {shapeId:'asset:1', src:'https://example.invalid/image.png'},
+    {shapeId:'asset:1', src:'data:image/png;base64,AAAA'},
+  ].entries()) {
+    await assert.rejects(send(`unsafe-asset-${index}`, [{kind:'image',label:'Unsafe',...attachment}]), /Invalid reference|Base64 and data URLs/)
+  }
+  assert.equal(createdJobs.length, 0)
 })
 
 test('замораживает выключенную память в оценке, сообщениях и durable job', async (t) => {

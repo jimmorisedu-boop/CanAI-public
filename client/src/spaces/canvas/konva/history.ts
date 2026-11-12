@@ -15,6 +15,8 @@ const LIMIT = HISTORY_LIMIT
 export interface CanvasSnapshot {
   items: CanvasItem[]
   archive: ArchivedItem[]
+  /** Geometry only: undo cannot restart, resurrect or overwrite a generation. */
+  pendingPositions?: Array<{ id: string; x: number; y: number; h: number; retainResult: boolean }>
 }
 
 export class History {
@@ -31,15 +33,22 @@ export class History {
   undo(current: CanvasSnapshot): CanvasSnapshot | null {
     const prev = this.undoStack.pop()
     if (!prev) return null
-    this.redoStack.push(current)
+    this.redoStack.push(this.reverseSnapshot(current, prev))
     return prev
   }
 
   redo(current: CanvasSnapshot): CanvasSnapshot | null {
     const next = this.redoStack.pop()
     if (!next) return null
-    this.undoStack.push(current)
+    this.undoStack.push(this.reverseSnapshot(current, next))
     return next
+  }
+
+  private reverseSnapshot(current: CanvasSnapshot, step: CanvasSnapshot): CanvasSnapshot {
+    if (!current.pendingPositions) return current
+    const { pendingPositions, ...content } = current
+    const ids = new Set(step.pendingPositions?.map(position => position.id))
+    return ids.size ? { ...content, pendingPositions: pendingPositions.filter(position => ids.has(position.id)) } : content
   }
 
   clear(): void {

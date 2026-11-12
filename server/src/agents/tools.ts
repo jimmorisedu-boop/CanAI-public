@@ -10,6 +10,7 @@ import {
   AgentToolError,
     type ToolBrokerOptions,
   type ToolResult,
+  type ToolExecutionContext,
   createSharedSpendBudget,
   record,
 } from './tool-shared.js'
@@ -21,16 +22,69 @@ export {
 } from './tool-shared.js'
 import type { AgentLlmBroker } from './llm-broker.js'
 import { artifactForRef, estimateMicros, modelParamCheck, validateModelRefs } from './generation-broker-helpers.js'
+import { WORKSPACE_EXEC_TOOLS } from '../../../packages/workspace-exec/contract.js'
+
+function workspacePlanArguments(raw: unknown, now: number): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AgentToolError('INPUT_INVALID', 'workspace.update_plan.arguments must be an object')
+  const value = raw as Record<string, unknown>
+  const source = value.plan && typeof value.plan === 'object' && !Array.isArray(value.plan)
+    ? value.plan as Record<string, unknown>
+    : value
+  if (!Array.isArray(source.steps) || source.steps.length > 32) throw new AgentToolError('INPUT_INVALID', 'workspace.update_plan.steps must contain at most 32 steps')
+  const ids = new Set<string>()
+  const steps = source.steps.map((step, index) => {
+    if (!step || typeof step !== 'object' || Array.isArray(step)) throw new AgentToolError('INPUT_INVALID', `workspace.update_plan.steps[${index}] is invalid`)
+    const row = step as Record<string, unknown>
+    const id = typeof row.id === 'string' ? row.id.trim() : ''
+    const title = typeof row.title === 'string' ? row.title.trim() : ''
+    if (!/^[A-Za-z0-9_.:-]{1,80}$/u.test(id) || ids.has(id)) throw new AgentToolError('INPUT_INVALID', `workspace.update_plan.steps[${index}].id is invalid`)
+    if (!title || title.length > 240 || /[<>]/u.test(title)) throw new AgentToolError('INPUT_INVALID', `workspace.update_plan.steps[${index}].title is invalid`)
+    if (row.status !== 'pending' && row.status !== 'in_progress' && row.status !== 'completed') throw new AgentToolError('INPUT_INVALID', `workspace.update_plan.steps[${index}].status is invalid`)
+    ids.add(id)
+    return { id, title, status: row.status }
+  })
+  const explanation = source.explanation === undefined ? undefined : typeof source.explanation === 'string' ? source.explanation.trim().slice(0, 1_000) : null
+  if (explanation === null || (typeof explanation === 'string' && /[<>]/u.test(explanation))) throw new AgentToolError('INPUT_INVALID', 'workspace.update_plan.explanation is invalid')
+  return { plan: { steps, updatedAt: now, ...(explanation ? { explanation } : {}) } }
+}
 
 export class AgentToolBroker {
   constructor(private readonly options: ToolBrokerOptions) {}
 
-  prepareLlmTask(taskId: string, projectSource: 'local', permissions: string[], authorization?: AgentLlmAuthorization): AgentLlmBudgetView | undefined {
+  async recoverContentPackageReply(task:AgentTaskRecord):Promise<string|undefined>{
+    if(task.packageId!=='canai.workspace-assistant'||task.installationId||task.taskType!=='workspace-chat'||task.projectRef.source!=='local'||task.input.workspaceStage16!==true||task.workspaceDraft?.status!=='working'||task.workspaceDraft.contentPackage?.status!=='ready'||!this.options.workspaceDrafts||task.llmOperations?.some(op=>!['succeeded','failed'].includes(op.status)))return undefined
+    try { await this.options.workspaceDrafts.contentPackages.assertForApply(task,await this.options.workspaceDrafts.review(task)) } catch { return undefined }
+    return 'Content package draft is ready. Review the image variants, captions, folder and ZIP, then Apply. Originals are unchanged.'
+  }
+
+  /** A completed private material and its paid final answer need no new model turn. */
+  async recoverMaterialRevisionReply(task:AgentTaskRecord):Promise<string|undefined> {
+    if(task.packageId!=='canai.workspace-assistant'||task.installationId||task.projectRef.source!=='local'||task.input.workspaceStage15!==true||!this.options.workspaceDrafts||task.workspaceDraft?.status!=='working'||task.generationOperations?.length!==1||task.generationOperations[0]?.status!=='succeeded'||task.llmOperations?.some(op=>!['succeeded','failed'].includes(op.status)))return undefined
+    const pin=(task.input.workspaceImageSeries as unknown as import('../../../packages/workspace-changes/image.js').WorkspaceImageSeriesQuote)?.materialRevision,series=task.workspaceDraft.imageSeries
+    if(!pin||series?.materials.length!==1||series.materials[0]?.itemId!==pin.itemId)return undefined
+    const stage=task.receipts.find(row=>row.tool==='workspace.stage_image_edit'&&row.status==='succeeded'&&row.result?.itemId===pin.itemId&&row.result.staged===true)
+    if(!stage)return undefined
+    const view=await this.options.workspaceDrafts.review(task),paths=[pin.path,...(pin.caption?[pin.caption.path]:[])].sort()
+    if(view.conflict||view.pendingRequestId||view.files.length!==paths.length||JSON.stringify(view.files.map(row=>row.path).sort())!==JSON.stringify(paths)||view.canvas?.length!==paths.length)return undefined
+    for(const op of [...task.llmOperations??[]].reverse()){
+      if(op.status!=='succeeded'||typeof op.result?.text!=='string')continue
+      try{const result=JSON.parse(op.result.text);if(Array.isArray(result.toolCalls)&&result.toolCalls.length===0&&typeof result.answer==='string'&&result.answer.trim())return result.answer.trim().slice(0,16000)}catch{/* A partial model reply cannot finish a task. */}
+    }
+    return undefined
+  }
+
+  prepareLlmTask(
+    taskId: string,
+    projectSource: 'local',
+    permissions: string[],
+    authorization?: AgentLlmAuthorization,
+    policy?: { allowReasoning?: boolean },
+  ): AgentLlmBudgetView | undefined {
     if (!this.options.llm) {
       if (permissions.includes('llm.request') || authorization) throw new AgentToolError('LLM_UNAVAILABLE', 'LLM broker is not configured in this Host')
       return undefined
     }
-    return this.options.llm.prepareTask(taskId, projectSource, permissions, authorization)
+    return this.options.llm.prepareTask(taskId, projectSource, permissions, authorization, policy)
   }
 
   prepareGenerationTask(
@@ -165,8 +219,31 @@ export class AgentToolBroker {
     // Платные брокеры — строго по очереди, как и было: их отмена ходит к
     // провайдеру и пишет в общий журнал расходов.
     cancelMediaRenders(task.taskId)
+    await this.options.workspaceChecks?.cancelTask(task.taskId)
+    await this.options.workspaceExecution?.stop(task.taskId)
     await this.options.llm?.cancelTask(task)
     await this.options.generation?.cancelTask(task)
+  }
+
+  async closeWorkspaceChecks(): Promise<void> { await this.options.workspaceChecks?.close() }
+
+  /**
+   * Revalidate the server-captured physical workspace binding.  Workspace
+   * chat tasks carry this pin so automatic restart/recovery cannot silently
+   * send paid text to a rebound folder.
+   */
+  async assertWorkspaceBinding(task: AgentTaskRecord): Promise<void> {
+    if (!task.workspaceBinding || task.projectRef.source !== 'local') return
+    const files = this.options.workspaceFiles
+    if (!files?.assertBinding) throw new AgentToolError('WORKSPACE_BINDING_REQUIRED', 'This task has no workspace binding validator')
+    try {
+      await files.assertBinding(task.projectRef.id, task.workspaceBinding)
+    } catch (error) {
+      const code = typeof (error as { code?: unknown })?.code === 'string'
+        ? String((error as { code: string }).code)
+        : 'WORKSPACE_FOLDER_REBOUND'
+      throw new AgentToolError(code, error instanceof Error ? error.message : 'The connected project folder changed')
+    }
   }
 
   /**
@@ -181,10 +258,67 @@ export class AgentToolBroker {
     ])
   }
 
-  async execute(task: AgentTaskRecord, tool: AgentTool, rawArguments: unknown, operationId = 'operation'): Promise<ToolResult> {
+  async execute(task: AgentTaskRecord, tool: AgentTool, rawArguments: unknown, operationId = 'operation', execution?: ToolExecutionContext): Promise<ToolResult> {
+    if (task.input.workspaceStage9 === true) {
+      if (!this.options.workspaceDrafts) throw new AgentToolError('WORKSPACE_DRAFT_UNAVAILABLE', 'Private task drafts are unavailable')
+      task = await this.options.workspaceDrafts.scope(task, execution?.assertTaskActive)
+    }
     const args = record(rawArguments, 'arguments')
+    if(task.input.workspaceStage16===true&&!['workspace.list','workspace.search','workspace.read_text','workspace.inspect_path','workspace.project_context','workspace.update_plan','workspace.prepare_content_package','workspace.stage_content_package','llm.request','canvas.read_selected'].includes(tool))throw new AgentToolError('WORKSPACE_PACKAGE_SCOPE','A content package can only create its approved variants, captions, manifest and ZIP')
+    if(tool==='workspace.prepare_content_package'||tool==='workspace.stage_content_package'){
+      if(!this.options.workspaceDrafts)throw new AgentToolError('WORKSPACE_DRAFT_UNAVAILABLE','Private content packages are unavailable')
+      try{return {result:tool==='workspace.prepare_content_package'?await this.options.workspaceDrafts.contentPackages.prepare(task,args,operationId,execution):await this.options.workspaceDrafts.contentPackages.stage(task,args,operationId,execution)}}catch(error){if(tool==='workspace.stage_content_package'&&['EACCES','EBUSY','EIO','ENOSPC','EPERM','WORKSPACE_FILE_IO'].includes(String((error as {code?:string}).code)))throw new AgentToolError('WORKSPACE_PACKAGE_STAGE_INTERRUPTED','Saved package progress can be resumed without rewriting completed outputs',true);throw error}
+    }
+    if(task.input.workspaceStage15===true&&!['workspace.list','workspace.search','workspace.read_text','workspace.inspect_path','workspace.project_context','workspace.update_plan','workspace.edit_image_series','workspace.stage_image_edit','generation.quote','generation.request','llm.request','canvas.read_selected'].includes(tool))throw new AgentToolError('WORKSPACE_REVISION_SCOPE','A material revision can only stage its admitted image, caption and linked files')
+    if (tool === 'workspace.edit_canvas_image' || tool === 'workspace.edit_image_series' || tool === 'workspace.stage_image_edit') {
+      if (!this.options.workspaceDrafts) throw new AgentToolError('WORKSPACE_DRAFT_UNAVAILABLE', 'Private image editing is unavailable')
+      try {
+        return { result: tool === 'workspace.edit_image_series' ? await this.options.workspaceDrafts.imageEdits.prepareSeries(task,args,operationId,execution) : tool === 'workspace.edit_canvas_image' ? await this.options.workspaceDrafts.imageEdits.prepare(task,args,operationId,execution) : await this.options.workspaceDrafts.imageEdits.stage(task,args,operationId,execution) }
+      } catch (error) {
+        if (tool === 'workspace.stage_image_edit' && ['EACCES','EBUSY','EIO','ENOSPC','EPERM','WORKSPACE_FILE_IO'].includes(String((error as {code?:string}).code))) throw new AgentToolError('WORKSPACE_IMAGE_STAGE_INTERRUPTED',error instanceof Error?error.message:'Image staging was interrupted',true)
+        throw error
+      }
+    }
+    if ((tool === 'generation.quote' || tool === 'generation.request') && (task.input.workspaceStage13 === true || task.input.workspaceStage14 === true)) {
+      await this.options.workspaceDrafts!.imageEdits.assertGeneration(task,args)
+      const spec = this.computeGenerationSpec(task,args)
+      const quote = task.input.workspaceStage14===true ? (task.input.workspaceImageSeries as unknown as import('../../../packages/workspace-changes/image.js').WorkspaceImageSeriesQuote).items.find(row=>task.inputs.find(input=>input.itemId===row.itemId)?.artifactId===(args.refs as Array<{artifactId:string}>|undefined)?.[0]?.artifactId)! : task.input.workspaceImageEdit as unknown as import('../../../packages/workspace-changes/image.js').WorkspaceImageEditQuote
+      if (spec.estimateMicros > quote.estimateMicros) throw new AgentToolError('GENERATION_COST_INVALID','The image price exceeds the approved quote')
+    }
+    if (tool === 'workspace.edit_canvas_text') {
+      if (!this.options.workspaceDrafts) throw new AgentToolError('WORKSPACE_DRAFT_UNAVAILABLE', 'Private text editing is unavailable')
+      return { result: await this.options.workspaceDrafts.textEdits.execute(task, args, operationId, execution) }
+    }
+    if ((WORKSPACE_EXEC_TOOLS as readonly string[]).includes(tool)) {
+      if (!this.options.workspaceExecution) throw new AgentToolError('WORKSPACE_EXEC_UNAVAILABLE', 'Project command and canvas tools are unavailable')
+      return { result: await this.options.workspaceExecution.execute(task, tool, args, operationId, execution) }
+    }
+    if (tool === 'workspace.update_plan') {
+      await execution?.assertTaskActive?.()
+      if (task.projectRef.source !== 'local') throw new AgentToolError('WORKSPACE_LOCAL_ONLY', 'Workspace tools are available only to the local project')
+      return { result: workspacePlanArguments(args, Date.now()) }
+    }
+    if (tool === 'workspace.project_context') {
+      await execution?.assertTaskActive?.()
+      if (task.projectRef.source !== 'local') throw new AgentToolError('WORKSPACE_LOCAL_ONLY', 'Workspace tools are available only to the local project')
+      if (!task.workspaceBinding) throw new AgentToolError('WORKSPACE_BINDING_REQUIRED', 'This task has no pinned local workspace folder')
+      if (!this.options.workspaceProjectContext) throw new AgentToolError('WORKSPACE_CONTEXT_UNAVAILABLE', 'Project context is unavailable')
+      return { result: await this.options.workspaceProjectContext.execute(task, args, operationId, execution) }
+    }
+    if (tool === 'workspace.list_checks' || tool === 'workspace.run_check') {
+      if (!this.options.workspaceChecks) throw new AgentToolError('WORKSPACE_CHECKS_UNAVAILABLE', 'Project checks are unavailable')
+      await execution?.assertTaskActive?.()
+      if (task.input.workspaceStage9 === true) return { result: await this.options.workspaceDrafts!.checks.execute(task, tool, args, operationId, execution) }
+      return { result: await this.options.workspaceChecks.execute(task, tool, args, operationId, execution) }
+    }
+    if (tool === 'workspace.inspect_path' || tool === 'workspace.move_path' || tool === 'workspace.delete_path') {
+      if (!this.options.workspaceDrafts) throw new AgentToolError('WORKSPACE_DRAFT_UNAVAILABLE', 'Private task path operations are unavailable')
+      return { result: await this.options.workspaceDrafts.pathOperations.execute(task, tool, args, operationId, execution) }
+    }
     if (tool === 'artifact.publish') {
-      const artifact = await copyArtifact(task, args, operationId)
+      await execution?.assertTaskActive?.()
+      const publish = () => copyArtifact(task, args, operationId, this.options.mediaDir)
+      const artifact = execution?.canCommit ? await execution.canCommit(publish) : await publish()
       return { result: { artifact } }
     }
     if (tool === 'media.read') {
@@ -194,14 +328,16 @@ export class AgentToolBroker {
       return renderMedia(task, this.options.mediaDir, args, operationId, this.options.mediaRender)
     }
     if (tool === 'canvas.create_results') {
+      if (task.input.workspaceStage7) await execution?.assertTaskActive?.()
       requireDeliverableResults(task, args)
-      return createResults(task, args, operationId, this.options)
+      return execution?.canCommit ? execution.canCommit(() => createResults(task, args, operationId, this.options)) : createResults(task, args, operationId, this.options)
     }
     if (tool === 'canvas.read_selected') {
       return { result: { items: structuredClone(Array.isArray(task.inputs) ? task.inputs : []) } }
     }
     if (tool === 'llm.request') {
       if (!this.options.llm) throw new AgentToolError('LLM_UNAVAILABLE', 'LLM broker is not configured in this Host')
+      await this.assertWorkspaceBinding(task)
       return this.options.llm.execute(task, rawArguments, operationId)
     }
     if (tool === 'generation.quote') {
@@ -210,7 +346,24 @@ export class AgentToolBroker {
     }
     if (tool === 'generation.request') {
       if (!this.options.generation) throw new AgentToolError('GENERATION_UNAVAILABLE', 'Generation broker is not configured in this Host')
+      await this.assertWorkspaceBinding(task)
       return this.options.generation.execute(task, rawArguments, operationId)
+    }
+    if (tool === 'workspace.list' || tool === 'workspace.search' || tool === 'workspace.read_text'
+      || tool === 'workspace.create_directory' || tool === 'workspace.write_text' || tool === 'workspace.patch_text') {
+      await execution?.assertTaskActive?.()
+      if (task.projectRef.source !== 'local') throw new AgentToolError('WORKSPACE_LOCAL_ONLY', 'Workspace tools are available only to the local project')
+      if (!task.workspaceBinding) throw new AgentToolError('WORKSPACE_BINDING_REQUIRED', 'This task has no pinned local workspace folder')
+      if (!this.options.workspaceFiles) throw new AgentToolError('WORKSPACE_UNAVAILABLE', 'Workspace file tools are not configured')
+      const result = await this.options.workspaceFiles.execute(
+        task.projectRef.id,
+        tool,
+        rawArguments as Record<string, unknown>,
+        operationId,
+        task.workspaceBinding,
+        execution,
+      )
+      return { result }
     }
     throw new AgentToolError('UNSUPPORTED_TOOL', 'Tool ' + tool + ' is not yet supported by the local Host')
   }

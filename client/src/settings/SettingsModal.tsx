@@ -24,7 +24,7 @@ import {
   IconDownload,
   IconList,
   IconEdit,
-  IconGenerate,
+  IconCoins,
   IconLLM,
   IconOpenExternal,
   IconSettings,
@@ -49,7 +49,7 @@ import type { DesktopUpdateGuardResult } from './desktopUpdateGuards'
 // приём у NODE_META.icon в нодах.
 const SECTION_ICONS: Record<SettingsSectionId, CanAIIcon> = {
   general: IconSettings,
-  generation: IconGenerate,
+  generation: IconCoins,
   agents: IconLLM,
   editor: IconEdit,
   components: IconDownload,

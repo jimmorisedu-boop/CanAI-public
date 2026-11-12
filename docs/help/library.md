@@ -14,9 +14,9 @@ Pin a useful card in Assets when you want it available in future prompts on this
 
 ### 2. Archive objects
 
-Select objects and drag them to Archive to clear the canvas. Open Archive to preview or return them. Archived objects stay with the board after reopening.
+Drag selected objects to Archive to keep them with the board. On small screens, open Archive in the expanded Prompt header; collapse Prompt to use the corner tile. Notifications leave Archive accessible; Show in a local-only warning reveals its card.
 
-![Archived objects saved with the board and ready to return to the canvas](../../client/public/help/library-2.svg)
+![Desktop Archive tile and the Archive button in the compact Prompt header](../../client/public/help/library-2.svg)
 
 ### 3. Delete a board
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Focused image edits and prompt review</title>
+  <desc id="desc">A request preserves clothing and changes the background. Relevant PromptBase guidance supports Assistant without changing project requirements.</desc>
+  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+  <rect x="24" y="24" width="592" height="312" rx="14" fill="#fff" stroke="#d7dce1"/>
+  <g font-family="Arial,sans-serif" fill="#17181a">
+    <text x="46" y="57" font-size="18" font-weight="700">Assistant</text>
+    <text x="594" y="56" text-anchor="end" font-size="12" fill="#626970">Local + network boards</text>
+    <rect x="160" y="77" width="434" height="52" rx="10" fill="#edeff2"/>
+    <text x="176" y="99" font-size="14">Change the background to blue.</text>
+    <text x="176" y="119" font-size="14">Preserve the clothing and appearance.</text>
+    <rect x="46" y="149" width="548" height="40" rx="8" fill="#fff4ef"/>
+    <text x="60" y="174" font-size="13" fill="#b1371e">Relevant guidance: focused edit · reference roles · prompt review</text>
+    <text x="46" y="220" font-size="15" font-weight="700">Your requirements guide the result</text>
+    <text x="46" y="245" font-size="14">One clear change, explicit details to preserve.</text>
+    <text x="46" y="268" font-size="14">Review the prompt before starting generation.</text>
+    <path d="M46 291h548" stroke="#e5e8eb"/>
+    <text x="46" y="315" font-size="12" fill="#626970">Model, settings and references travel with the prompt.</text>
+    <rect x="480" y="300" width="114" height="26" rx="6" fill="#d33f21"/>
+    <text x="537" y="318" text-anchor="middle" font-size="12" fill="#fff">Use prompt</text>
+  </g>
+</svg>

@@ -44,6 +44,8 @@ export interface AgentLlmOperation {
    * saved request must still resume against the same provider contract.
    */
   modelSnapshot?: CatalogModel
+  /** Frozen before submission; legacy provider operations retain their 1024-token contract. */
+  maxOutputTokens?: number
   reservedMicros: number
   providerRequestId?: string
   providerEndpoint?: string
@@ -98,6 +100,7 @@ export interface AgentReviewRecord extends AgentReviewView {
 }
 
 export interface AgentTaskRecord {
+  packageCycle?:import('../workspace-drafts/cycle-types.js').PackageCycleState
   taskId: string
   requestId: string
   requestHash: string
@@ -117,8 +120,32 @@ export interface AgentTaskRecord {
   inputs: AgentTaskView['inputs']
   workspaceId: string
   workspacePath: string
+  /** Server-captured local project folder binding used by workspace tools. */
+  workspaceBinding?: {
+    draftTaskId?: string
+    packageCycle?:import('../workspace-drafts/cycle-types.js').PackageCyclePin
+    projectId: string
+    root: string
+    bindingId: string
+    rootIdentity?: { dev: number; ino: number; birthtimeMs: number }
+    quoteVersion?: 1
+    requestFingerprint?: string
+    conversationId?: string
+    modelId?: string
+    catalogRevision?: number
+    maxCostMicros?: number
+    checksEnabled?: boolean
+    maxCheckRuns?: number
+    execEnabled?: boolean
+  }
+  /** Package-returned final response (kept in the durable journal). */
+  output?: Record<string, unknown>
   state: AgentTaskState
   progress?: { stageId: string; label: string; status: string; completed?: number; total?: number }
+  /** Number of automatic process/journal restores, excluding manual resume. */
+  recoveryCount?: number
+  /** Timestamp of the last automatic restore attempt. */
+  lastRecoveryAt?: number
   revision: number
   eventCursor: number
   checkpoint?: AgentCheckpointPayload
@@ -128,6 +155,25 @@ export interface AgentTaskRecord {
   operationIntents: Record<string, { tool: string; argumentsHash: string; createdAt: number }>
   controlReceipts: Record<string, { action: 'pause' | 'resume' | 'cancel'; expectedRevision: number; reason: string; resultRevision: number }>
   decisionReceipts: Record<string, { reviewId: string; requestHash: string; resultRevision: number }>
+  workspaceChangeRequests?: Record<string, {
+    operationId: string
+    action: 'undo' | 'redo'
+    status: 'requested' | 'done' | 'error'
+  }>
+  workspaceTaskChangeRequests?: Record<string, {
+    itemId?: string
+    action: 'undo' | 'redo'
+    operations: string[]
+    status: 'requested' | 'done' | 'error'
+    filesDone?: boolean
+    canvas?: boolean
+    canvasOrder?: string[]
+    at?: number
+    error?: string
+  }>
+  workspaceCanvasChanges?: import('../../../packages/workspace-changes/canvas.js').WorkspaceCanvasChange[]
+  workspaceCanvasOrder?: string[]
+  workspaceDraft?: import('../workspace-drafts/types.js').WorkspaceDraftRecord
   llmBudget?: AgentLlmBudgetView
   llmOperations?: AgentLlmOperation[]
   generationBudget?: AgentGenerationBudgetView
@@ -152,6 +198,9 @@ export interface AgentTaskRecord {
    * project route reports the durable revision back to the Host.
    */
   pendingCanvasItems: Array<{
+    snapshot?: Record<string, unknown>
+    x?: number
+    y?: number
     operationId: string
     waitId: string
     workspaceId: string
@@ -200,6 +249,7 @@ export function publicTask(task: AgentTaskRecord): AgentTaskView {
     revision: task.revision,
     eventCursor: task.eventCursor,
     ...(task.checkpoint ? { checkpoint: structuredClone(task.checkpoint) } : {}),
+    ...(task.output ? { output: structuredClone(task.output) } : {}),
     reviews: structuredClone(task.reviews),
     receipts: structuredClone(task.receipts),
     artifacts: structuredClone(task.artifacts),

@@ -1,9 +1,11 @@
 import { legacyParamRefusal, paramRefusalMessage } from './paramRefusal'
-import { t } from '../i18n/translate.js'
+import { sourceForKnownTranslation, t } from '../i18n/translate.js'
 
 /** English presentation for system errors from older servers and saved state.
  * Never run this over user content or whole response documents. */
 const LEGACY_MESSAGES: Readonly<Record<string, string>> = {
+  'provider-error': 'The model provider could not complete the request. Try again later or choose another Assistant model.',
+  'job-missing': 'The saved Assistant task is unavailable. Send the message again.',
   'тип файла не поддерживается': 'This file type is not supported.',
   'неподдерживаемый тип файла': 'This file type is not supported.',
   'не удалось прочитать индекс досок': 'Could not read the board index.',
@@ -65,6 +67,11 @@ const LEGACY_MESSAGES: Readonly<Record<string, string>> = {
   'провайдер не ответил за отведённое время': 'The provider did not respond in time.',
   'подтвердите котировку': 'Confirm the price estimate.',
   'подтвердите стоимость': 'Confirm the estimated cost.',
+  // Older Cloud jobs persisted this Russian message directly. Keep this
+  // mapping narrow: only the known quote-expiry wording is translated here;
+  // arbitrary provider Cyrillic still falls through to the guarded fallback.
+  'срок котировки истёк — запросите новую': 'The price estimate expired before launch. Try again to get a new price. No generation was started.',
+  'срок котировки истек — запросите новую': 'The price estimate expired before launch. Try again to get a new price. No generation was started.',
   'недостаточно средств': 'Insufficient balance.',
   'пустой файл': 'The file is empty.',
   // помощник сетевой доски: без перевода эти отказы сервера команды
@@ -77,6 +84,14 @@ const LEGACY_MESSAGES: Readonly<Record<string, string>> = {
 }
 
 export const SYSTEM_ERROR_FALLBACK = 'Request failed. Open the diagnostic log for details.'
+
+function folderProgress(message: string): string | undefined {
+  const preparation = /^(Preparing project files|Uploading project files|Подготовка файлов проекта|Загрузка файлов проекта) \((\d+)\/(\d+)\)…$/u.exec(message)
+  if (preparation) return t(/^(Uploading|Загрузка)/u.test(preparation[1]!) ? 'Uploading project files ({0}/{1})…' : 'Preparing project files ({0}/{1})…', { 0: preparation[2]!, 1: preparation[3]! })
+  const analysis = /^(?:Analyzing project files|Анализ файлов проекта) \((\d+)\/(\d+)\) · (?:part|часть) (\d+)\/(\d+)…$/u.exec(message)
+  if (analysis) return t('Analyzing project files ({0}/{1}) · part {2}/{3}…', { 0: analysis[1]!, 1: analysis[2]!, 2: analysis[3]!, 3: analysis[4]! })
+  return undefined
+}
 
 const CODE_MESSAGES: Readonly<Record<string, string>> = {
   MEDIA_LINK_LOGIN_REQUIRED: 'Sign in to the source website to download this file.',
@@ -105,9 +120,21 @@ export function systemMessage(
   const refusal = paramRefusalMessage(code, details) ?? (message ? legacyParamRefusal(message) : null)
   if (refusal) return refusal
   if (!message?.trim()) return t(fallback)
+  if (/\bPROHIBITED_CONTENT\b/iu.test(message)) return t("The model's content filter blocked the request (PROHIBITED_CONTENT). Review the message and reference files, or choose another Assistant model.")
+  const progress = folderProgress(message)
+  if (progress) return progress
   const key = message.trim().replace(/[.!]+$/u, '').toLowerCase()
   const translated = Object.hasOwn(LEGACY_MESSAGES, key) ? LEGACY_MESSAGES[key] : undefined
   if (translated) return t(translated)
+
+  // ApiError and the final toast/notice both present errors. Recognize only
+  // fixed catalogue translations so a second pass retains the explanation,
+  // including when the device language changed between the two boundaries.
+  const source = sourceForKnownTranslation(message.trim())
+  if (source !== message.trim()) return t(source)
+
+  const localMedia = /^Only you have this object: (embedded file instead of link|the file has not yet been uploaded to the team server)\.$/u.exec(message)
+  if (localMedia) return t('Only you have this object: {0}.', { 0: t(localMedia[1]!) })
 
   // A local action may prefix an upstream error with its English context.
   const separator = message.lastIndexOf(': ')
@@ -179,6 +206,8 @@ export function systemStatusMessage(
   fallback = 'Working…',
 ): string {
   if (!status?.trim()) return t(fallback)
+  const progress = folderProgress(status)
+  if (progress) return progress
   const key = status.trim().replace(/[.!]+$/u, '').toLowerCase()
   const translated = Object.hasOwn(LEGACY_STATUS_MESSAGES, key) ? LEGACY_STATUS_MESSAGES[key] : undefined
   if (translated) return t(translated)

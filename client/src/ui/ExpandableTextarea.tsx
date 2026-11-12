@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconFit } from './icons'
+import { IconExpand } from './icons'
 import { ParamTextEditor } from './ParamTextEditor'
 import { useT } from '../i18n/context.js'
 
@@ -24,6 +24,7 @@ export function ExpandableTextarea({
   className = '',
   wrapClassName = '',
   autoGrow = false,
+  compact = false,
 }: {
   // подпись поля — шапка большого редактора
   label: string
@@ -36,6 +37,8 @@ export function ExpandableTextarea({
   wrapClassName?: string
   // поле растёт под содержимое до потолка (у параметров модели)
   autoGrow?: boolean
+  /** One-line optional parameter with its expand action alongside. */
+  compact?: boolean
 }) {
   const t = useT()
   const [expanded, setExpanded] = useState(false)
@@ -46,11 +49,12 @@ export function ExpandableTextarea({
     const area = areaRef.current
     if (!area) return
     area.style.height = 'auto'
-    area.style.height = `${Math.min(area.scrollHeight, AUTO_GROW_MAX)}px`
+    const border = area.offsetHeight - area.clientHeight
+    area.style.height = `${Math.min(area.scrollHeight + border, AUTO_GROW_MAX)}px`
   }, [autoGrow, value, expanded])
 
   return (
-    <div className={`expandable-text ${wrapClassName}`.trim()}>
+    <div className={`expandable-text ${wrapClassName}${compact ? ' is-compact' : ''}`.trim()}>
       <textarea
         ref={areaRef}
         className={className}
@@ -66,12 +70,13 @@ export function ExpandableTextarea({
         type="button"
         className="param-expand nodrag"
         title={t('Open in a larger window')}
+        aria-label={`${t('Expand')} ${label}`}
         onClick={(event) => {
           event.preventDefault()
           setExpanded(true)
         }}
       >
-        <IconFit size={13} /> {t('Expand')}
+        <IconExpand size={13} /> {t('Expand')}
       </button>
       {expanded && (
         <ParamTextEditor

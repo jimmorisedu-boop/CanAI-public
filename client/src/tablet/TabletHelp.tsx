@@ -4,11 +4,12 @@ import {
   IconCursor,
   IconEyeOff,
   IconFit,
-  IconFitAll,
+  IconResize,
   IconMouse,
   IconRedo,
   IconTouchpad,
   IconUndo,
+  IconExpand,
 } from '../ui/icons'
 import { HelpPanel } from '../help/HelpPanel'
 import { TabletFullScreen } from './TabletFullScreen'
@@ -19,16 +20,16 @@ export const TABLET_GESTURES: Array<{ icon: ReactNode; title: string; note: stri
   { icon: <IconCursor size={22} />, title: 'Select', note: 'Tap an object. The “Select” button in the header enables multi-select.' },
   { icon: <IconCursor size={22} />, title: 'Marquee select', note: 'Hold an empty area and drag. With a stylus you can draw a marquee immediately; hold a finger with the stylus to start one over an object.' },
   { icon: <IconTouchpad size={22} />, title: 'Prompt panel', note: 'Drag the handle above the panel to move it. The − and + buttons change width; ↔ lets you drag the edge. “Return to bottom” resets position and width.' },
-  { icon: <IconFit size={22} />, title: 'Interface size', note: 'Open “More” and choose “Smaller interface” or “Larger interface”. You can also pinch the panels.' },
+  { icon: <IconResize size={22} />, title: 'Interface size', note: 'Open “More” and choose “Smaller interface” or “Larger interface”. You can also pinch the panels.' },
   { icon: <IconTouchpad size={22} />, title: 'Move around the canvas', note: 'Drag an empty area with one finger. Pinch with two fingers to zoom and pan without changing card size.' },
-  { icon: <IconFit size={22} />, title: 'Open large', note: 'Quickly double-tap a finished image or video. The same action is available with “Open large” in the object panel.' },
-  { icon: <IconFitAll size={22} />, title: 'Resize', note: 'Select an object and choose “Resize”. Enter width and height, then press “Apply” — this changes the canvas card in one history step.' },
+  { icon: <IconExpand size={22} />, title: 'Open large', note: 'Quickly double-tap a finished image or video. The same action is available with “Open large” in the object panel.' },
+  { icon: <IconResize size={22} />, title: 'Resize', note: 'Select an object and choose “Resize”. Enter width and height, then press “Apply” — this changes the canvas card in one history step.' },
   { icon: <IconMouse size={22} />, title: 'Object menu', note: 'Hold an object to open actions beside it.' },
   { icon: <IconUndo size={22} />, title: 'Undo', note: 'Tap with two fingers or swipe left with three. Hold two fingers to undo repeatedly.' },
   { icon: <IconRedo size={22} />, title: 'Redo', note: 'Tap with three fingers or swipe right with three. Hold three fingers to redo repeatedly.' },
   { icon: <IconCopy size={22} />, title: 'Copy and paste', note: 'Swipe down with three fingers — the menu appears where your fingers were. Paste places objects at that point.' },
   { icon: <IconEyeOff size={22} />, title: 'Hide interface', note: 'Tap with four fingers to hide and restore the panels.' },
-  { icon: <IconFitAll size={22} />, title: 'Show all', note: 'Open “More” and choose “Show all” or “1:1”.' },
+  { icon: <IconFit size={22} />, title: 'Show all', note: 'Open “More” and choose “Show all” or “1:1”.' },
 ]
 
 type TabletHelpTab = 'guides' | 'gestures'

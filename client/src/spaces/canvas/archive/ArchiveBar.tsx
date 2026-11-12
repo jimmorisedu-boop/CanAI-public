@@ -18,12 +18,17 @@ export function ArchiveBar({ store }: { store: CanvasStore }) {
   const [open, setOpen] = useState(false)
   const [over, setOver] = useState(isArchiveHover())
   const archiveRef = useRef<HTMLButtonElement>(null)
+  const target = () => {
+    const tile = archiveRef.current
+    return tile?.getBoundingClientRect().width ? tile
+      : tile?.closest('.canvas-space')?.querySelector<HTMLButtonElement>('.prompt-archive-btn') ?? null
+  }
 
   useEffect(() => onArchiveHover(setOver), [])
   useEffect(() => onOpenArchive(() => setOpen(true)), [])
   useEffect(() => registerSaveForLaterOnboardingTarget(createArchiveTarget({
-    focus: () => archiveRef.current?.focus({ preventScroll: true }),
-    pulse: () => showOnboardingTarget(archiveRef.current, {
+    focus: () => target()?.focus({ preventScroll: true }),
+    pulse: () => showOnboardingTarget(target(), {
       message: t('Archive removes objects from the canvas, while Assets keep them handy.'),
     }),
   })), [t])

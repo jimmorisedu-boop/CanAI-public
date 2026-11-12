@@ -1,0 +1,2 @@
+export interface PackageCycleQuote {requirements:string;maxRepairs:number;initialVariants:number;maxVisualCalls:number;repairTextCalls:number;additionalCostMicros:number;initialCostMicros:number;maxCostMicros:number;modelName:string}
+export interface PackageCycleView {status:'running'|'paused'|'blocked'|'ready'|'stopped';phase:'preparing'|'checking'|'repairing'|'ready';maxRepairs:number;repairs:number;maxCostMicros:number;reservedMicros:number;requirements:string;error?:string;history:Array<{at:number;action:string;detail:string}>}

@@ -4,7 +4,7 @@ import type { CanvasStore } from '../konva/canvasStore'
 import { InlineNotice } from '../../../ui/InlineNotice'
 import {
   IconCaretDown,
-  IconClose,
+  IconCollapse,
   IconLLM,
 } from '../../../ui/icons'
 import { Tooltip } from '../../../ui/Tooltip'
@@ -149,7 +149,7 @@ export function AgentPanel({
           </span>
         </div>
         <button type="button" className="agent-panel-close" aria-label={t('Collapse agents')} onClick={() => controller.setCollapsed(true)}>
-          <IconClose size={15} />
+          <IconCollapse size={15} />
         </button>
       </header>
 

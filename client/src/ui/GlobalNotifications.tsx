@@ -16,13 +16,6 @@ export function GlobalNotifications() {
 
   const boxRef = useRef<HTMLDivElement>(null)
 
-  const dismissAll = useCallback(() => {
-    for (const timer of timersRef.current.values()) window.clearTimeout(timer)
-    timersRef.current.clear()
-    keysRef.current.clear()
-    setToasts([])
-  }, [])
-
   const removeToast = useCallback((id: string) => {
     const timer = timersRef.current.get(id)
     if (timer !== undefined) {
@@ -62,7 +55,7 @@ export function GlobalNotifications() {
         keysRef.current.set(toast.replaceKey, toast.id)
       }
       setToasts((current) => applyToastEvent(current, event))
-      const delay = autoDismissDelay(toast.kind, AUTO_DISMISS_MS, Boolean(toast.action))
+      const delay = toast.persistent ? null : autoDismissDelay(toast.kind, AUTO_DISMISS_MS, Boolean(toast.action))
       if (delay !== null) {
         const timer = window.setTimeout(() => removeToast(toast.id), delay)
         timersRef.current.set(toast.id, timer)
@@ -78,7 +71,9 @@ export function GlobalNotifications() {
 
   // Клик мимо гасит показанное: сообщение уже прочитано, а ждать таймер,
   // когда хочешь работать дальше, незачем.
-  useDismissOnOutsidePointer(toasts.length > 0, boxRef, dismissAll)
+  useDismissOnOutsidePointer(toasts.some(toast => !toast.persistent), boxRef, () => {
+    toasts.filter(toast => !toast.persistent).forEach(toast => removeToast(toast.id))
+  })
 
   if (!toasts.length) return null
   return (
@@ -86,7 +81,7 @@ export function GlobalNotifications() {
       {toasts.map((toast) => {
         // крестик нужен только там, где сообщение не уйдёт само (ошибки):
         // у обычных уведомлений он был лишним шумом рядом с действием
-        const staysUntilClosed = autoDismissDelay(toast.kind, AUTO_DISMISS_MS, Boolean(toast.action)) === null
+        const staysUntilClosed = toast.persistent || autoDismissDelay(toast.kind, AUTO_DISMISS_MS, Boolean(toast.action)) === null
         return (
           <div
             className={`global-toast ${toast.kind}`}
@@ -97,6 +92,7 @@ export function GlobalNotifications() {
             {toast.action && (
               <button
                 className="global-toast-action"
+                title={toast.action.label}
                 onClick={() => {
                   toast.action?.run()
                   removeToast(toast.id)

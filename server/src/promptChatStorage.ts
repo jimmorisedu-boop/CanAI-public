@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { notifyWorkspaceSource } from './workspaceSourceEvents.js'
 import {
   EMPTY_PROMPT_CHAT_CONTEXT,
   type ConversationPage,
@@ -163,6 +164,7 @@ export class PromptChatRepository {
         conversations: index.conversations.map((item) => item.id === meta.id ? summary : item),
       } satisfies PromptChatIndexV2)
     })
+    notifyWorkspaceSource({ projectId, dataRoot: path.dirname(this.deps.rootDir) })
   }
 
   async readIndexIfExists(projectId: string): Promise<PromptChatIndexV2 | null> {
@@ -586,6 +588,7 @@ export class PromptChatRepository {
       }
 
       let contextHealth: ConversationPage['contextHealth'] = 'ready'
+      let memoryUpdate: ConversationPage['memoryUpdate']
       try {
         const context = JSON.parse(await fs.readFile(
           path.join(this.conversationDir(projectId, conversationId), 'context.json'),
@@ -593,10 +596,11 @@ export class PromptChatRepository {
         )) as Partial<PromptChatContextV1>
         if (context.version !== 1) contextHealth = 'error'
         else if (context.compaction?.status === 'error') contextHealth = 'stale'
+        if (context.version === 1 && context.compaction) memoryUpdate = { ...context.compaction }
       } catch {
         contextHealth = 'error'
       }
-      return { meta, messages: messages.slice(start, end), before, contextHealth }
+      return { meta, messages: messages.slice(start, end), before, contextHealth, ...(memoryUpdate ? { memoryUpdate } : {}) }
     })
   }
 

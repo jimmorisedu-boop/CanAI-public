@@ -31,6 +31,25 @@ export type PromptChatMessageStatus =
   | 'cancelled'
 
 export interface PromptChatMessageV2 {
+  workspaceAgent?: boolean
+  workspaceChecksEnabled?: boolean
+  agentTaskId?: string
+  workspaceTask?: import('../../packages/workspace-tasks/contract.js').WorkspaceChatTaskView
+  progressText?: string
+  workspaceOperations?: Array<{
+    operationId: string
+    changeId?: string
+    tool: string
+    path?: string
+    targetPath?: string
+    status: 'started' | 'done' | 'error'
+    error?: string
+    checksum?: string
+    bytes?: number
+  }>
+  actions?: import('../../packages/prompt-chat/actions.js').AssistantAction[]
+  generationTarget?: import('../../packages/assistant-generation/contract.js').GenerationTarget
+  projectMemoryFailed?: boolean
   id: string
   role: 'user' | 'assistant'
   text: string
@@ -47,6 +66,8 @@ export interface PromptChatMessageV2 {
   referenceNotes?: string[]
   /** Whether this turn included automatic board memory (history stays intact). */
   boardMemoryEnabled?: boolean
+  contextSources?: import('./projectContext.js').ProjectContextSource[]
+  contextHash?: string
 }
 
 export interface PromptChatSummary {
@@ -101,6 +122,7 @@ export interface PromptChatMemory {
 }
 
 export interface PromptChatCheckpoint {
+  jobId?: string
   revision: number
   summary: PromptChatMemory
   fromMessageId: string | null
@@ -110,6 +132,7 @@ export interface PromptChatCheckpoint {
 }
 
 export interface PromptChatSummaryMeta {
+  jobId?: string
   fromMessageId: string | null
   throughMessageId: string
   createdAt: number
@@ -123,15 +146,11 @@ export interface PromptChatContextV1 {
   summaryThroughMessageId: string | null
   summaryMeta?: PromptChatSummaryMeta
   checkpoints: PromptChatCheckpoint[]
-  compaction: {
-    status: 'idle' | 'queued' | 'running' | 'confirmation-required' | 'error'
-    jobId?: string
-    error?: string
-    estimatedCostUsd?: number
-  }
+  compaction: import('../../packages/prompt-chat/memory.js').PromptChatMemoryUpdate
 }
 
 export interface ConversationPage {
+  memoryUpdate?: import('../../packages/prompt-chat/memory.js').PromptChatMemoryUpdate
   meta: PromptChatMetaV2
   messages: PromptChatMessageV2[]
   before: string | null
@@ -165,6 +184,10 @@ export interface PromptChatRequestReceipt {
 }
 
 export interface PromptChatEstimate {
+  // The whole package cycle is disclosed before its first provider request.
+  workspaceAgent?: { packageCycle?:import('../../packages/workspace-drafts/cycle.js').PackageCycleQuote; imageSeries?: import('../../packages/workspace-changes/image.js').WorkspaceImageSeriesQuote
+    imageEdit?: import('../../packages/workspace-changes/image.js').WorkspaceImageEditQuote; supported: true; maxCalls: number; estimatedCostUsd: number | null; quoteId: string; checksEnabled?: boolean; maxCheckRuns?: number }
+  mediaReview?: import('../../packages/project-context/media.js').MediaReviewSummary
   modelId: string
   inputTokens: number
   outputTokens: number
@@ -173,18 +196,29 @@ export interface PromptChatEstimate {
   contextHealth: 'ready' | 'stale'
   /** Frozen preference used to calculate this estimate when known. */
   boardMemoryEnabled?: boolean
+  contextSources?: import('./projectContext.js').ProjectContextSource[]
+  contextHash?: string
 }
 
 export interface BeginTurnInput {
+  packageRefinement?:import('../../packages/workspace-changes/contentPackage.js').PackageDraftRefinement
+  workspaceAgent?: boolean
+  /** Opaque Host-owned quote returned by the workspace-agent estimate. */
+  workspaceAgentQuoteId?: string
+  generationTarget?: import('../../packages/assistant-generation/contract.js').GenerationTarget
+  projectMemoryEnabled?: boolean
   requestId: string
   text: string
   attachments: PromptChatAttachment[]
   confirmedCostUsd?: number
   /** Explicit value freezes this turn; omitted resolves the project preference. */
   boardMemoryEnabled?: boolean
+  projectContextEnabled?: boolean
+  contextHash?: string
 }
 
 export interface BeginTurnResult {
+  agentTaskId?: string
   revision: number
   jobId: string
   userMessage: PromptChatMessageV2

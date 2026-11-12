@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { IconDrag } from '../ui/icons'
 import { setExportBoardName } from '../spaces/canvas/konva/zipExport'
 import { setBoardUploadTarget } from '../spaces/canvas/konva/boardUploader'
 import { ApiError, isLocalServiceUnavailable } from '../api'
@@ -45,6 +46,8 @@ import { AgentPanel } from '../spaces/canvas/agents/AgentPanel'
 import { useAgentPanel } from '../spaces/canvas/agents/useAgentPanel'
 import { tabletSystemMessage } from './tabletSystemMessage'
 import { useT } from '../i18n/context.js'
+import { ProjectWorkspace } from '../projects/workspace/ProjectWorkspace'
+import { registerWorkspaceTransport } from '../projects/workspace/api'
 import { t as translate } from '../i18n/translate.js'
 
 
@@ -141,6 +144,10 @@ export function TabletBoard({
   const storeRef = useRef<CanvasStore>()
   if (!storeRef.current) storeRef.current = new CanvasStore()
   const store = storeRef.current
+  const workspaceProjectId = false ? `local:${projectId}` : `local:${projectId}`
+  const materialsTransport = useMemo(() => runtime.workspaceTransport?.(projectId), [runtime, projectId])
+  useEffect(() => materialsTransport ? registerWorkspaceTransport(workspaceProjectId, materialsTransport) : undefined,
+    [workspaceProjectId, materialsTransport])
 
   const [loadState, setLoadState] = useState<TabletBoardState>('loading')
   const [loadError, setLoadError] = useState<unknown>(null)
@@ -546,6 +553,7 @@ export function TabletBoard({
         }}
       />
 
+      <ProjectWorkspace projectId={workspaceProjectId} canEdit={live} visible={loadState === 'ready'} transport={materialsTransport} deviceFolder={false} />
       <input
         ref={fileInputRef}
         type="file"
@@ -665,7 +673,7 @@ export function TabletBoard({
             >
               <div className="tablet-dock-content">
                 <TabletPrompt
-                  dragHandle={<button type="button" className="ui-btn quiet tablet-dock-handle" aria-label={t('Move prompt panel')} title={t('Drag to move; double-tap to return it to the bottom')} {...dockPlacement.drag} onDoubleClick={dockPlacement.reset}><span aria-hidden="true">•••</span></button>}
+                  dragHandle={<button type="button" className="ui-btn quiet tablet-dock-handle" aria-label={t('Move prompt panel')} title={t('Drag to move; double-tap to return it to the bottom')} {...dockPlacement.drag} onDoubleClick={dockPlacement.reset}><IconDrag size={18} aria-hidden="true" /></button>}
                   store={store}
                   projectId={projectId}
                   projectSource={false ? 'local' : 'local'}

@@ -55,10 +55,10 @@ test('реальные cut/crop и mock создают совместимое в
     })
     return { status: response.status, body: await response.json() as { error?: string; pieces?: Array<{ url: string; mime: string; width: number; height: number; duration: number }> } }
   }
-  const makeVideo = async (name: string, codec: string, audio: string, videoDuration = 3) => {
+  const makeVideo = async (name: string, codec: string, audio: string, videoDuration = 3, size = '320x240') => {
     const output = await mediaWritePath(name)
     await exec(tools.ffmpeg, [
-      '-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=320x240:r=24:d=${videoDuration}`,
+      '-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=24:d=${videoDuration}`,
       '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3',
       '-c:v', codec, '-pix_fmt', 'yuv420p', '-c:a', audio, output,
     ], { windowsHide: true })
@@ -73,6 +73,21 @@ test('реальные cut/crop и mock создают совместимое в
   }
   const cutFiles = async () => (await fs.readdir(directory, { recursive: true })).filter((name) => path.basename(name).startsWith('cut-')).sort()
   const mp4 = await makeVideo('source.mp4', h264, 'aac')
+
+  await t.test('узкий кроп 9:16 и два сегмента работают при ограничении аппаратного кодировщика', async () => {
+    const src = await makeVideo('small-landscape.mp4', h264, 'aac', 3, '320x180')
+    for (const segments of [[{ start: 0, end: 3 }], [{ start: 0, end: 1 }, { start: 1, end: 3 }]]) {
+      const result = await cut(src, segments, { x: .354453125, y: .04, w: .29109375, h: .92 })
+      assert.equal(result.status, 200, JSON.stringify(result.body))
+      assert.equal(result.body.pieces?.length, segments.length)
+      for (const piece of result.body.pieces!) {
+        assert.equal(piece.width, 94)
+        assert.equal(piece.height, 166)
+        const facts = await inspect(piece.url)
+        assert.equal(facts.streams.find(stream => stream.codec_type === 'video')?.codec_name, 'h264')
+      }
+    }
+  })
 
   await t.test('звук извлекается из файла облачного кэша без media URL', async () => {
     const { extractAudioFile } = await import('./mediaOps.js')

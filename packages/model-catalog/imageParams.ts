@@ -1,7 +1,7 @@
 import type { CatalogModel } from './catalog.js'
 export interface IncomingRef { kind: string; src?: string; width?: number; height?: number }
 
-const GPT_IDS = new Set(['chatgpt-image-2', 'chatgpt-image-2-edit', 'gpt-image-2.5-flare', 'gpt-image-2.5-flare-edit', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-sunburst-edit'])
+const GPT_IDS = new Set(['chatgpt-image-2', 'chatgpt-image-2-edit', 'gpt-image-2.5-flare', 'gpt-image-2.5-flare-edit', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-sunburst-edit', 'gpt-image-2.6-flare-edit', 'gpt-image-2.6-sunburst-edit'])
 const SEEDREAM_IDS = new Set(['seedream-5-pro', 'seedream-5-pro-edit'])
 const NANO_IDS = new Set([
   'nano-banana',

@@ -14,7 +14,7 @@ Click a macro slot on the Canvas to launch a run. Click again to start another p
 
 ### 2. Stop one run
 
-Open Tasks, find the run, and choose Stop for that run; other runs continue.
+Open Tasks, find the run, and choose Stop for that run; other runs continue. Tasks show the macro name and its state, including after reopening the board.
 
 ![Run and stop macros: Stop one run](../../client/public/help/macros-2.svg)
 

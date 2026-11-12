@@ -35,6 +35,8 @@
   display: flex;
   align-items: center;
   gap: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   background: var(--surface-3);
   min-height: var(--control-h-compact);
   border-radius: var(--radius-compact);
@@ -48,7 +50,7 @@
   cursor: pointer;
   font-family: inherit;
   font-size: var(--text-micro);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-2);
   border-radius: var(--radius-pill);
   line-height: 1;
@@ -71,7 +73,7 @@
 
 .gen-count span {
   font-size: var(--text-micro);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-2);
   min-width: 16px;
   text-align: center;
@@ -112,12 +114,12 @@
   padding: 0 18px;
   font-family: inherit;
   font-size: var(--text-control);
-  font-weight: 800;
+  font-weight: 600;
   color: #fff;
   background: var(--accent);
   cursor: pointer;
-  transition: background 0.15s, box-shadow 0.15s, transform 0.05s;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: background 0.15s, transform 0.05s;
+  box-shadow: none;
   flex-shrink: 0;
   line-height: 1;
 }
@@ -143,10 +145,10 @@
   color: var(--text);
   font-family: inherit;
   font-size: var(--text-control);
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   flex-shrink: 0;
-  transition: var(--transition-smooth);
+  transition: color 0.15s, background 0.15s, border-color 0.15s, transform 0.05s;
   line-height: 1;
 }
 
@@ -172,19 +174,19 @@
   border-color: transparent;
   background: var(--accent);
   color: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
 }
 
 .ask.paid-action:not(:disabled):hover {
   border-color: transparent;
   background: var(--accent-hover);
   color: #fff;
-  box-shadow: var(--shadow-md);
+  box-shadow: none;
 }
 
 .generate:not(:disabled):hover {
   background: var(--accent-hover);
-  box-shadow: var(--shadow-md);
+  box-shadow: none;
 }
 
 .generate:not(:disabled):active {
@@ -463,4 +465,12 @@
   min-height: 0;
   height: 100%;
   min-width: var(--control-h-standard);
+  border: 1px solid transparent;
+}
+
+.prompt-bar .kind-toggle button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-border);
+  color: var(--accent-text);
+  box-shadow: none;
 }

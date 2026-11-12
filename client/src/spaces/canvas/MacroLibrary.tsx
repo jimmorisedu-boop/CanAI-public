@@ -149,7 +149,7 @@ export function MacroLibrary({
           <button className="macro-lib-add" type="button" disabled={data.loading || full} title={full ? t('All {0} slots are occupied', { 0: MACRO_SLOT_COUNT }) : undefined} onClick={() => actions.create()}>
             <IconPlus size={14} /> {t('Add macro')}
           </button>
-          <button className="macro-lib-add" type="button" disabled={data.loading || full || busy} title={full ? t('All {0} slots are occupied', { 0: MACRO_SLOT_COUNT }) : t('Upload macro from file')} onClick={() => actions.importFile()}>
+          <button className="macro-lib-add macro-lib-add-secondary" type="button" disabled={data.loading || full || busy} title={full ? t('All {0} slots are occupied', { 0: MACRO_SLOT_COUNT }) : t('Upload macro from file')} onClick={() => actions.importFile()}>
             <IconUpload size={14} />  {t('From file')}
           </button>
         </footer>

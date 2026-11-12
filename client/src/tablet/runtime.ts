@@ -50,6 +50,7 @@ export type TabletBoardState =
   | 'conflict'
 
 export interface TabletRuntime {
+  workspaceTransport?(projectId: string): import('../projects/workspace/types').WorkspaceTransport
   readonly kind: TabletRuntimeKind
   readonly capabilities?: TabletRuntimeCapabilities
   agentCapability?(projectId: string): Promise<TabletAgentCapability>

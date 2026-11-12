@@ -15,6 +15,45 @@ import { getSaveStatus, setSaveStatus } from './saveStatusBus.js'
 
 const CONFLICT_KEY = '9b2ca32f-c155-4c5e-b5db-8273070710de'
 
+test('combined task action flushes manual edits, reconciles the server revision and never autosaves removed results back', async () => {
+  let persisted: CanvasDoc = { version: 1, items: [
+    { id: 'manual', kind: 'text', text: 'My note', x: 1, y: 2, w: 100, h: 80 },
+    { id: 'agent', kind: 'text', text: 'Assistant report', x: 200, y: 2, w: 100, h: 80 },
+  ], camera: { x: 0, y: 0, scale: 1 } }
+  let revision = 4
+  const f = fixture(async (_id, snapshot, expected) => {
+    assert.equal(expected, revision)
+    persisted = structuredClone(snapshot); return { ok: true, revision: ++revision }
+  })
+  f.deps.loadProject = async () => ({ snapshot: structuredClone(persisted), revision })
+  const handle = await initProjectSync(f.store, 'combined-board', undefined, undefined, f.deps)
+  f.store.updateItem('manual', { text: 'Manual edit before undo' })
+  await handle.runTaskChange!(async expected => {
+    assert.equal(expected, 5); assert.equal(persisted.items[0]?.text, 'Manual edit before undo')
+    assert.equal(f.store.canMutateItems(['agent']), false)
+    f.store.updateItem('agent', { text: 'Must not race' })
+    assert.equal(f.store.getItem('agent')?.text, 'Assistant report')
+    assert.equal(f.store.undo(), false)
+    await assert.rejects(handle.runTaskChange!(async () => { throw new Error('unexpected') }), /already in progress/u)
+    persisted = { ...persisted, items: persisted.items.filter(item => item.id !== 'agent') }; revision++
+    return { changes: { taskId: 'task', status: 'undone', files: [], canvas: [], canUndo: false, canRedo: true, history: [], board: { snapshot: structuredClone(persisted), revision } } }
+  })
+  assert.equal(f.store.getItem('agent'), undefined)
+  assert.equal(f.store.getItem('manual')?.text, 'Manual edit before undo')
+  assert.equal(f.store.canMutateItems(['manual']), true)
+  f.store.updateItem('manual', { text: 'Manual edit after undo' })
+  await handle.flushAndWait(); await handle.dispose()
+  assert.equal(persisted.items.length, 1); assert.equal(persisted.items[0]?.text, 'Manual edit after undo')
+})
+
+test('failed combined task action releases the edit gate and preserves unsaved manual content', async () => {
+  const { store, handle } = await readyHandle(async (_id, _snapshot, revision) => ({ ok: true, revision: revision + 1 }))
+  const id = store.placeText('Keep this')
+  await assert.rejects(handle.runTaskChange!(async () => { throw new Error('Canvas conflict') }), /Canvas conflict/u)
+  assert.equal(store.getItem(id)?.text, 'Keep this'); assert.equal(store.canMutateItems([id]), true)
+  store.updateItem(id, { text: 'Still editable' }); await handle.flushAndWait(); await handle.dispose()
+})
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: unknown) => void

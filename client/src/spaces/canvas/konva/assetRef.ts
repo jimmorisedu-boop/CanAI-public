@@ -16,10 +16,11 @@ export function assetToRef(asset: PinnedAsset): SelectionRef {
     return { shapeId, kind: 'text', label: asset.text || 'text', text: asset.text }
   }
   if (asset.kind === 'audio') {
-    return { shapeId, kind: 'audio', label: asset.name || 'audio', src: asset.src }
+    return { shapeId, ...(asset.assetId ? { assetId: asset.assetId } : {}), kind: 'audio', label: asset.name || 'audio', src: asset.src }
   }
   return {
     shapeId,
+    ...(asset.assetId ? { assetId: asset.assetId } : {}),
     kind: asset.kind,
     label: asset.name || (asset.kind === 'video' ? 'video' : 'image'),
     src: asset.src,

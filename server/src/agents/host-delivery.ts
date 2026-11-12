@@ -38,7 +38,7 @@ export async function acknowledgeCanvasDelivery(context: DeliveryContext): Promi
       if (!pendingReceipt) continue
       const finalResult = {
         workspaceId: delivered[0]?.workspaceId ?? current.workspaceId,
-        items: delivered.map(({ operationId: _operationId, waitId: _waitId, workspaceId: _workspaceId, ...item }) => item),
+        items: delivered.map(({ slotId, itemId, revision, artifactId }) => ({ slotId, itemId, revision, artifactId })),
       }
       const completed = await journal.mutate(task.taskId, (entry) => {
         const receipt = [...entry.receipts].reverse().find((candidate) => candidate.operationId === operationId && candidate.status === 'pending')
@@ -47,6 +47,10 @@ export async function acknowledgeCanvasDelivery(context: DeliveryContext): Promi
         receipt.result = finalResult
         entry.pendingCanvasItems = entry.pendingCanvasItems.filter((item) => item.operationId !== operationId)
         entry.canvasItems.push(...finalResult.items)
+        for (const change of entry.workspaceCanvasChanges ?? []) if (delivered.some(item => item.itemId === change.itemId)) {
+          change.delivered = true
+          change.index ??= rawItems.findIndex(item => item && typeof item === 'object' && (item as Record<string, unknown>).id === change.itemId)
+        }
         entry.revision += 1
       }, { type: 'canvas.delivery.ack', payload: { operationId, projectId, itemIds: delivered.map((item) => item.itemId) } })
       const receipt = [...completed.receipts].reverse().find((candidate) => candidate.operationId === operationId && candidate.status === 'succeeded')

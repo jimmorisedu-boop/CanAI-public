@@ -7,6 +7,7 @@ import { config } from './config.js'
 import { DurableFileMissingError, readDurableJson } from './durableJsonRecovery.js'
 import { projectPreviewFromSnapshot, snapshotItemCount, type ProjectPreview } from './projectPreview.js'
 import { redeliverProjectJobs } from './runner.js'
+import { notifyWorkspaceSource } from './workspaceSourceEvents.js'
 
 // Доски (проекты). Каждая доска — отдельный снапшот холста в
 // data/projects/<id>/project.json. Индекс досок — data/projects.json.
@@ -951,6 +952,7 @@ async function writeSnapshotLocked(
     if (writerKey === null) delete meta.writer
     else if (previousWriter?.key !== writerKey) meta.writer = { key: writerKey, base: meta.revision - 1 }
     await writeIndex(index)
+    notifyWorkspaceSource({ projectId: id, dataRoot: dataDir })
     return meta.revision
   } catch (error) {
     try {
@@ -1026,7 +1028,7 @@ export async function saveProjectSnapshot(
  */
 export async function mutateProjectSnapshot(
   id: string,
-  mutate: (snapshot: unknown) => unknown | null,
+  mutate: (snapshot: unknown, revision: number) => unknown | null | Promise<unknown | null>,
 ): Promise<'saved' | 'not-found' | 'skipped'> {
   if (!isSafeProjectId(id)) return 'not-found'
   return withIndexLock(async () => {
@@ -1042,7 +1044,7 @@ export async function mutateProjectSnapshot(
       if (!isNotFound(error)) throw error
     }
     await reconcileSnapshotFingerprint(index, meta, snapshotText)
-    const next = mutate(snapshot)
+    const next = await mutate(snapshot, meta.revision)
     if (next === null || next === undefined) return 'skipped'
     await fs.mkdir(projectDir(id), { recursive: true })
     await writeSnapshotLocked(index, meta, id, next, snapshotText, 'server')

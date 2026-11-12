@@ -1,1 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc"><title id="title">Pick Auto or a model</title><desc id="desc">Pick Auto or a model</desc><rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/><circle cx="46" cy="44" r="7" fill="#d33f21"/><text x="64" y="50" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text><rect x="42" y="104" width="554" height="140" rx="12" fill="#ffffff" stroke="#d8d0c8"/><text x="64" y="136" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Prompt bar</text><rect x="64" y="158" width="200" height="48" rx="8" fill="#ffffff" stroke="#d8d0c8"/><text x="164" y="189" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#17181a">Auto · compatible</text><line x1="298" y1="182" x2="386" y2="182" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/><path d="M386 172 L396 182 L386 192" fill="none" stroke="#d33f21" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="416" y="158" width="180" height="48" rx="8" fill="#fff4ee" stroke="#d33f21"/><text x="506" y="189" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#d33f21">model menu</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Recover the model catalog and review queued pricing</title>
+  <desc id="desc">An empty model list with Retry models, a disabled loading state, a restored selector, and a queued price review.</desc>
+  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+  <rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/>
+  <circle cx="46" cy="44" r="7" fill="#d33f21"/>
+  <text x="64" y="50" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text>
+  <text x="548" y="50" text-anchor="end" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#6b625b">Model menu</text>
+  <g font-family="Arial, sans-serif">
+    <rect x="30" y="96" width="180" height="218" rx="12" fill="#fff" stroke="#d8d0c8"/>
+    <text x="48" y="126" font-size="17" font-weight="700" fill="#17181a">Unavailable</text>
+    <rect x="48" y="144" width="144" height="58" rx="8" fill="#f6f7f8" stroke="#d8d0c8"/>
+    <text x="120" y="168" text-anchor="middle" font-size="15" font-weight="700" fill="#17181a">No models</text>
+    <text x="120" y="188" text-anchor="middle" font-size="13" fill="#6b625b">Catalog not ready</text>
+    <rect x="48" y="230" width="144" height="38" rx="8" fill="#fff4ee" stroke="#d33f21"/>
+    <text x="120" y="254" text-anchor="middle" font-size="14" font-weight="700" fill="#d33f21">Retry models</text>
+
+    <rect x="230" y="96" width="180" height="218" rx="12" fill="#fff" stroke="#d8d0c8"/>
+    <text x="248" y="126" font-size="17" font-weight="700" fill="#17181a">Loading</text>
+    <rect x="248" y="144" width="144" height="58" rx="8" fill="#f6f7f8" stroke="#d8d0c8"/>
+    <circle cx="270" cy="173" r="10" fill="none" stroke="#d33f21" stroke-width="4"/>
+    <text x="286" y="178" font-size="14" fill="#17181a">Loading models…</text>
+    <rect x="248" y="230" width="144" height="38" rx="8" fill="#edeff2" stroke="#d8d0c8"/>
+    <text x="320" y="254" text-anchor="middle" font-size="14" font-weight="700" fill="#6b625b">Retry models</text>
+
+    <rect x="430" y="96" width="180" height="218" rx="12" fill="#fff" stroke="#d8d0c8"/>
+    <text x="448" y="126" font-size="17" font-weight="700" fill="#17181a">Restored</text>
+    <rect x="448" y="144" width="144" height="58" rx="8" fill="#fff4ee" stroke="#d33f21"/>
+    <text x="520" y="168" text-anchor="middle" font-size="14" font-weight="700" fill="#d33f21">Auto · compatible</text>
+    <text x="520" y="188" text-anchor="middle" font-size="13" fill="#6b625b">Model list ready</text>
+    <text x="520" y="208" text-anchor="middle" font-size="11" fill="#6b625b">Queue ready · review price</text>
+    <rect x="448" y="230" width="144" height="38" rx="8" fill="#fff" stroke="#d8d0c8"/>
+    <text x="520" y="254" text-anchor="middle" font-size="14" font-weight="700" fill="#17181a">No generation</text>
+  </g>
+  <text x="320" y="342" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#6b625b">Cloud queue starts without waiting · changed prices need review</text>
+</svg>

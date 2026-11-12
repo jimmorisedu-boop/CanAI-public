@@ -11,7 +11,7 @@ import {
   IconEdit,
   IconMenu,
   IconPlus,
-  IconRefresh,
+  IconRestore,
   IconSearch,
   IconTrash,
 } from '../../ui/icons'
@@ -96,6 +96,14 @@ export function PromptChatDrawer({
     return () => window.clearTimeout(timer)
   }, [undo])
 
+  useEffect(() => {
+    if (!open || !menuId) return
+    const frame = window.requestAnimationFrame(() => {
+      drawerRef.current?.querySelector('.prompt-chat-row-actions')?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [open, menuId])
+
   if (!open) return null
 
   function closeTransient(): boolean {
@@ -117,6 +125,7 @@ export function PromptChatDrawer({
   function handleKeyDown(event: ReactKeyboardEvent<HTMLElement>): void {
     if (event.key === 'Escape') {
       event.preventDefault()
+      event.stopPropagation()
       if (!closeTransient()) onClose()
       return
     }
@@ -128,6 +137,7 @@ export function PromptChatDrawer({
         ? (current <= 0 ? items.length - 1 : current - 1)
         : (current < 0 || current === items.length - 1 ? 0 : current + 1)
       event.preventDefault()
+      event.stopPropagation()
       items[next].focus()
       return
     }
@@ -136,6 +146,7 @@ export function PromptChatDrawer({
     const current = rows.findIndex((row) => row === document.activeElement)
     if (current < 0) return
     event.preventDefault()
+    event.stopPropagation()
     const direction = event.key === 'ArrowDown' ? 1 : -1
     rows[(current + direction + rows.length) % rows.length]?.focus()
   }
@@ -150,10 +161,19 @@ export function PromptChatDrawer({
     setRenameValue(item.title)
   }
 
-  function saveRename(item: PromptChatSummary): void {
+  function focusConversationRow(id: string): void {
+    window.requestAnimationFrame(() => {
+      drawerRef.current?.querySelector<HTMLElement>(
+        `[data-conversation-id="${CSS.escape(id)}"] [data-conversation-row]`,
+      )?.focus()
+    })
+  }
+
+  function saveRename(item: PromptChatSummary, restoreFocus = false): void {
     const title = renameValue.trim()
     if (title && title !== item.title) onRename(item.id, title)
     setRenameId(null)
+    if (restoreFocus) focusConversationRow(item.id)
   }
 
   async function moveToTrash(item: PromptChatSummary): Promise<void> {
@@ -191,7 +211,7 @@ export function PromptChatDrawer({
           <span>{t('New chat')}</span>
         </button>
 
-        {shouldShowConversationSearch(conversations) && (
+        {(shouldShowConversationSearch(conversations) || query.trim()) && (
           <label className="prompt-chat-search">
             <IconSearch size={15} aria-hidden="true" />
             <input
@@ -204,12 +224,16 @@ export function PromptChatDrawer({
         )}
 
         <div className="prompt-chat-conversation-list" role="list">
+          {visible.length === 0 && query.trim() && (
+            <p className="prompt-chat-search-empty" role="status">{t('No chats found')}</p>
+          )}
           {visible.map((item) => {
             const indicator = conversationStatus(item)
             const editing = renameId === item.id
             return (
               <article
                 key={item.id}
+                data-conversation-id={item.id}
                 className={`prompt-chat-conversation${item.id === activeId ? ' active' : ''}`}
                 role="listitem"
               >
@@ -224,12 +248,13 @@ export function PromptChatDrawer({
                     onKeyDown={(event) => {
                       if (event.key === 'Enter') {
                         event.preventDefault()
-                        saveRename(item)
+                        saveRename(item, true)
                       }
                       if (event.key === 'Escape') {
                         event.preventDefault()
                         event.stopPropagation()
                         setRenameId(null)
+                        focusConversationRow(item.id)
                       }
                     }}
                   />
@@ -245,7 +270,7 @@ export function PromptChatDrawer({
                   >
                     <span className="prompt-chat-conversation-copy">
                       <strong>{item.title}</strong>
-                      <small>{item.preview || "Empty chat"}</small>
+                      <small>{item.preview || t('Empty chat')}</small>
                     </span>
                     <span className="prompt-chat-conversation-meta">
                       {relativeConversationTime(item.updatedAt)}
@@ -291,7 +316,7 @@ export function PromptChatDrawer({
                   aria-label={t('Restore chat “{0}”', { 0: item.title })}
                   onClick={() => onRestore(item.id)}
                 >
-                  <IconRefresh size={14} />
+                  <IconRestore size={14} />
                 </button>
                 <button
                   className="icon-btn danger"

@@ -8,7 +8,7 @@ Use a short prompt and keep the first run easy to inspect.
 
 ### 1. Write one idea
 
-Describe the subject, style, and format in the prompt bar.
+Choose Image, Video, or Audio, then describe the subject, style, and format in Prompt. Hover over an output icon to see its name.
 
 ![Make your first result: Write one idea](../../client/public/help/first-result-1.svg)
 
@@ -20,7 +20,7 @@ Auto selects a compatible model; open the model menu to choose another one.
 
 ### 3. Run and inspect
 
-Select Generate and wait for the result card to land on the Canvas.
+Choose Generate or press Shift+Enter, then wait for the result card to land on the Canvas.
 
 ![Make your first result: Run and inspect](../../client/public/help/first-result-3.svg)
 

@@ -1,10 +1,45 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import test from 'node:test'
 import {
   isLocalServerSourcePath,
   transformLocalServerSource,
 } from './local-edition-server.mjs'
+
+test('local release keeps chat recovery and queue tests without removed Cloud fields', () => {
+  const transform = name => transformLocalServerSource(name, fs.readFileSync(name, 'utf8'))
+  const runner = transform('server/src/runner.ts')
+  assert.doesNotMatch(runner, /child\.cloudJobId/)
+  assert.match(runner, /child\.falRequestId/)
+  const delivery = transform('server/src/promptChatDelivery.ts')
+  assert.doesNotMatch(delivery, /job\.cloudJobId/)
+  assert.match(delivery, /Applied saved result/)
+  const routes = transform('server/src/routes.ts')
+  assert.doesNotMatch(routes, /\bcloudBinding\b/)
+  const queue = transform('server/src/generationQueue.test.ts')
+  assert.doesNotMatch(queue, /accountCloudRun|CloudAccount|cloudJobId/)
+  assert.match(queue, /shutdown leaves pending work unstarted/)
+  const host = transform('server/src/agents/host-create.ts')
+  assert.match(host, /prepareLlmTask\(\s*taskId,\s*input\.projectRef\.source as 'local'/)
+  assert.match(host, /prepareGenerationTask\?\.\(\s*taskId,\s*input\.projectRef\.source as 'local'/)
+})
+
+test('exported local replay still deduplicates paid requests within their board', async () => {
+  const source = transformLocalServerSource('server/src/idempotency.ts', fs.readFileSync('server/src/idempotency.ts', 'utf8'))
+  assert.doesNotMatch(source, /accountCloudQuote/)
+  const ts = createRequire(new URL('../server/package.json', import.meta.url))('typescript')
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText
+  const { findIdempotentReplay } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`)
+  const job = { idempotencyKey: 'paid-once', generationRoute: 'local', target: { kind: 'canvas', projectId: 'board-a' } }
+  const replay = { idempotencyKey: 'paid-once', generationRoute: 'local', projectId: 'board-a' }
+  assert.equal(findIdempotentReplay([job], replay), job)
+  assert.equal(findIdempotentReplay([job], { ...replay, projectId: 'board-b' }), undefined)
+  assert.equal(findIdempotentReplay([job], { ...replay, idempotencyKey: 'new-request' }), undefined)
+  const tests = transformLocalServerSource('server/src/idempotency.test.ts', fs.readFileSync('server/src/idempotency.test.ts', 'utf8'))
+  assert.doesNotMatch(tests, /accountCloudQuote/)
+  assert.match(tests, /находит повтор по тому же ключу/)
+})
 
 test('local routes and runner keep validation errors without excluded Cloud dependencies', () => {
   const routes = transformLocalServerSource('server/src/routes.ts', fs.readFileSync('server/src/routes.ts', 'utf8'))
@@ -37,6 +72,19 @@ test('local server boundary drops Cloud transport files but keeps local host/pre
   ]) assert.equal(isLocalServerSourcePath(path), true, path)
   assert.equal(isLocalServerSourcePath('../server/src/index.ts'), false)
   assert.equal(isLocalServerSourcePath('C:/repo/server/src/index.ts'), false)
+})
+
+test('local project materials retain their routes and tests without authenticated Cloud dependencies', () => {
+  const override = 'local-edition/overrides/server/src/projectWorkspaceRoutes.ts'
+  const overlay = fs.readFileSync(fs.existsSync(override) ? override : 'server/src/projectWorkspaceRoutes.ts', 'utf8')
+  assert.match(overlay, /workspace\/materials/u)
+  assert.match(overlay, /workspace\/events/u)
+  assert.doesNotMatch(overlay, /cloudAccount|workspaceRequest|workspaceStream/u)
+  const tests = fs.readFileSync('server/src/projectWorkspace.test.ts', 'utf8')
+  assert.doesNotMatch(tests, /from ['"]\.\/cloud/u)
+  const pkg = JSON.parse(transformLocalServerSource('server/package.json', fs.readFileSync('server/package.json', 'utf8')))
+  assert.match(pkg.scripts['test:workspace'], /src\/projectWorkspace\.test\.ts/u)
+  assert.doesNotMatch(pkg.scripts['test:workspace'], /cloudProjectWorkspace/u)
 })
 
 test('local server transform preserves presence, agent startup, and local routes', () => {
@@ -84,11 +132,20 @@ test('legacy shared jobs are ignored or terminally rejected before local executi
   assert.doesNotMatch(runner, /runViaAccountCloud|cloudClient|cloudAccountRuntime/u)
 })
 
-test('local job views redact provider recovery internals for every job', () => {
+test('local job views redact provider recovery internals and frozen private chat sources for every job', async () => {
   const wait = transformLocalServerSource('server/src/jobWait.ts', fs.readFileSync('server/src/jobWait.ts', 'utf8'))
   assert.match(wait, /delete publicJob\.falEndpoint/u)
   assert.match(wait, /delete publicJob\.falRequestId/u)
   assert.match(wait, /delete publicJob\.paidResult/u)
+  const ts = createRequire(new URL('../server/package.json', import.meta.url))('typescript')
+  const compiled = ts.transpileModule(wait, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
+  const { publicLocalJob } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`)
+  const view = publicLocalJob({ id: 'job01', kind: 'text', prompt: 'User request', refs: [], target: { kind: 'prompt-chat', preparation: { prompt: 'PRIVATE_CONTEXT', refs: ['PRIVATE_REFERENCE'] } } })
+  assert.equal('target' in view, false)
+  assert.doesNotMatch(JSON.stringify(view), /PRIVATE_CONTEXT|PRIVATE_REFERENCE|preparation/u)
+  const canvasTarget = { kind: 'canvas', projectId: 'board-a', placeholderId: 'result-slot' }
+  const canvas = publicLocalJob({ id: 'job02', kind: 'text', prompt: 'Ready output', refs: [], target: canvasTarget })
+  assert.deepEqual(canvas.target, canvasTarget, 'normal canvas results keep their delivery target')
 })
 
 test('local server package scripts remove excluded Cloud tests but keep local smoke/presence tests', () => {
@@ -107,6 +164,12 @@ test('local server package scripts remove excluded Cloud tests but keep local sm
 
 test('local transformations are idempotent for already-local source', () => {
   for (const path of [
+    'server/src/agents/host-create.ts',
+    'server/src/idempotency.ts',
+    'server/src/idempotency.test.ts',
+    'server/src/generationQueue.test.ts',
+    'server/src/promptChatDelivery.ts',
+    'server/src/runner.ts',
     'server/src/index.ts',
     'server/src/routes.ts',
     'server/src/jobs.ts',

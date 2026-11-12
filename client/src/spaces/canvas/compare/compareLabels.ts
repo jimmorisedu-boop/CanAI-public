@@ -15,6 +15,12 @@ export function modelName(item: CanvasItem, models: CatalogModel[]): string {
   return models.find((model) => model.id === item.modelId)?.name ?? item.modelId
 }
 
+// Имя конкретного материала, а не только модели: два результата одной модели
+// должны различаться в паре даже при одинаковом типе генерации.
+export function comparisonName(item: CanvasItem, models: CatalogModel[]): string {
+  return item.name?.trim() || shortPrompt(item.prompt, 64) || modelName(item, models)
+}
+
 export function panelLabel(
   item: CanvasItem,
   models: CatalogModel[],

@@ -1,1 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc"><title id="title">Export selected results</title><desc id="desc">Export selected results</desc><rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/><circle cx="46" cy="44" r="7" fill="#d33f21"/><text x="64" y="50" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text><rect x="42" y="104" width="554" height="140" rx="12" fill="#ffffff" stroke="#d8d0c8"/><text x="64" y="136" text-anchor="start" font-family="Arial, sans-serif" font-size="20" font-weight="700" fill="#17181a">Export</text><rect x="64" y="158" width="230" height="48" rx="8" fill="#d9eef4" stroke="#79aebd"/><text x="179" y="188" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#17181a">selected media</text><line x1="322" y1="182" x2="386" y2="182" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/><path d="M386 172 L396 182 L386 192" fill="none" stroke="#d33f21" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="414" y="158" width="172" height="48" rx="8" fill="#fff4ee" stroke="#d33f21"/><text x="500" y="188" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" font-weight="700" fill="#d33f21">local Download</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Download grouped ZIP</title>
+  <desc id="desc">The Export groups panel downloads marked objects as one ZIP with type folders and marker-sequence filenames.</desc>
+  <rect width="960" height="540" rx="24" fill="#f5f6f7"/>
+  <rect x="28" y="24" width="904" height="52" rx="12" fill="#eceff1" stroke="#d8dde1"/>
+  <circle cx="54" cy="50" r="7" fill="#d33f21"/>
+  <text x="72" y="56" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="600" fill="#17181a">CanAI</text>
+  <rect x="750" y="34" width="158" height="32" rx="8" fill="#ffffff" stroke="#cfd4d8"/>
+  <path d="M766 43h12v14h-12zM769 40h6v3h-6zM769 48h6M769 52h6" fill="none" stroke="#596168" stroke-width="1.6" stroke-linejoin="round"/>
+  <text x="788" y="55" font-family="Onest, Arial, sans-serif" font-size="13" fill="#30363b">Group export</text>
+
+  <rect x="28" y="96" width="414" height="408" rx="14" fill="#ffffff" stroke="#d8dde1"/>
+  <text x="52" y="130" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="600" fill="#17181a">Export groups</text>
+  <text x="52" y="151" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">3 objects</text>
+  <line x1="52" y1="170" x2="418" y2="170" stroke="#e1e4e6"/>
+  <text x="52" y="201" font-family="Onest, Arial, sans-serif" font-size="13" fill="#30363b">Group 1</text>
+  <text x="418" y="201" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">2 objects</text>
+  <line x1="52" y1="218" x2="418" y2="218" stroke="#e1e4e6"/>
+  <text x="52" y="249" font-family="Onest, Arial, sans-serif" font-size="13" fill="#30363b">Group 7</text>
+  <text x="418" y="249" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">1 object</text>
+  <line x1="52" y1="266" x2="418" y2="266" stroke="#e1e4e6"/>
+  <text x="52" y="302" font-family="Onest, Arial, sans-serif" font-size="12" fill="#687178">Every marked object is included</text>
+  <rect x="52" y="430" width="182" height="40" rx="8" fill="#f2f4f5" stroke="#cfd4d8"/>
+  <path d="M70 441v14m0 0l-5-5m5 5l5-5M66 437h8" fill="none" stroke="#596168" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="86" y="455" font-family="Onest, Arial, sans-serif" font-size="13" fill="#30363b">Download ZIP</text>
+
+  <line x1="462" y1="294" x2="492" y2="294" stroke="#b8bec3" stroke-width="2"/>
+  <path d="M492 286l12 8-12 8" fill="none" stroke="#b8bec3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="520" y="96" width="412" height="408" rx="14" fill="#ffffff" stroke="#d8dde1" stroke-dasharray="5 5"/>
+  <text x="548" y="130" font-family="Onest, Arial, sans-serif" font-size="16" font-weight="600" fill="#17181a">ZIP contents (schematic)</text>
+  <line x1="548" y1="151" x2="904" y2="151" stroke="#e1e4e6"/>
+  <path d="M550 180h16l5 5h19v18h-40z" fill="#eef0f2" stroke="#9da5ab" stroke-width="1.4"/>
+  <text x="598" y="196" font-family="JetBrains Mono, monospace" font-size="13" fill="#30363b">Images/</text>
+  <line x1="570" y1="203" x2="570" y2="376" stroke="#c9ced2" stroke-width="1.4"/>
+  <text x="598" y="238" font-family="JetBrains Mono, monospace" font-size="12" fill="#596168">1-1_Botanical study.png</text>
+  <text x="598" y="270" font-family="JetBrains Mono, monospace" font-size="12" fill="#596168">1-2_Botanical study.png</text>
+  <text x="598" y="302" font-family="JetBrains Mono, monospace" font-size="12" fill="#596168">7-1_Botanical study.png</text>
+  <line x1="570" y1="318" x2="570" y2="350" stroke="#c9ced2" stroke-width="1.4"/>
+  <path d="M570 350h16l5 5h19v18h-40z" fill="#eef0f2" stroke="#9da5ab" stroke-width="1.4"/>
+  <text x="618" y="366" font-family="JetBrains Mono, monospace" font-size="12" fill="#596168">Other folders: Video/ Audio/ Text/</text>
+  <text x="548" y="436" font-family="Onest, Arial, sans-serif" font-size="12" fill="#687178">One archive, with a type folder for each media kind</text>
+</svg>

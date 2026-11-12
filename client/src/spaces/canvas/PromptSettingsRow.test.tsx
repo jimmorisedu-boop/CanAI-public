@@ -7,6 +7,7 @@ import { PromptSettingsRow } from './PromptSettingsRow'
 import { promptParamPresentation } from './promptParamPresentation'
 import { ParamControls } from '../../ui/ParamControls'
 import { changeParameter } from '../../../../packages/model-catalog/parameterRules'
+import { paramOptionLabel } from '../../ui/paramPresentation'
 
 const promptCss = readFileSync(new URL('../../styles/prompt-bar.css', import.meta.url), 'utf8')
 
@@ -313,4 +314,75 @@ test('раскрытые по More параметры рисуются теми 
   assert.doesNotMatch(texts.slice(0, texts.indexOf('/>')), /compact/)
   const css = readFileSync(new URL('../../styles/prompt-bar.css', import.meta.url), 'utf8')
   assert.doesNotMatch(css, /\.gen-params-expanded \.param-controls \{[^}]*display: grid/)
+})
+
+test('size menus show aspect ratios and exact preset pixels without changing API values', () => {
+  const presets = [
+    ['square_hd', '1:1 · 1024×1024'], ['square', '1:1 · 512×512'],
+    ['portrait_4_3', '3:4 · 768×1024'], ['portrait_16_9', '9:16 · 576×1024'],
+    ['landscape_4_3', '4:3 · 1024×768'], ['landscape_16_9', '16:9 · 1024×576'],
+  ]
+  for (const name of ['image_size', 'custom__image_size', 'size']) {
+    const spec: ParamSpec = { name, label: 'Size', widget: 'select', options: presets.map(([value]) => ({ value, label: value })) }
+    const view = promptParamPresentation([spec], { [name]: 'landscape_16_9' })
+    const html = renderToStaticMarkup(<ParamControls params={view.displayParams} values={{ [name]: 'landscape_16_9' }} onChange={() => {}} />)
+    for (const [value, label] of presets) {
+      assert.ok(html.includes(`value="${value}"${value === 'landscape_16_9' ? ' selected=""' : ''}>${label}</option>`))
+    }
+    assert.deepEqual(changeParameter(view.displayParams, {}, name, 'portrait_4_3'), { [name]: 'portrait_4_3' })
+    assert.deepEqual(spec.options?.map(option => option.label), presets.map(([value]) => value))
+  }
+})
+
+test('size presentation does not guess dimensions for automatic or model-specific resolution modes', () => {
+  const spec: ParamSpec = { name: 'resolution', label: 'Resolution', widget: 'select' }
+  for (const value of ['auto', '1K', '2K', '4K', '720p']) assert.equal(paramOptionLabel(spec, { value, label: value }), value === 'auto' ? 'Auto' : value)
+  assert.equal(paramOptionLabel(spec, { value: '1536x1024', label: '1536x1024' }), '3:2 · 1536×1024')
+  assert.equal(paramOptionLabel({ ...spec, name: 'aspect' }, { value: '16:9', label: 'landscape_16_9' }), '16:9')
+  assert.equal(paramOptionLabel({ ...spec, name: 'custom__style' }, { value: 'square', label: 'Square brush' }), 'Square brush')
+})
+
+const kreaPanel: ParamSpec[] = [
+  { name: 'custom__image_size', label: 'Image Size', widget: 'select', default: 'auto', options: ['auto', 'landscape_16_9'].map(value => ({ value, label: value })) },
+  { name: 'custom__model', label: 'Model', widget: 'select', default: 'berry', options: ['berry', 'jam'].map(value => ({ value, label: value })) },
+  { name: 'custom__reasoning_level', label: 'Reasoning Level', widget: 'select', default: 'high', options: ['low', 'medium', 'high', 'ultra'].map(value => ({ value, label: value })) },
+  { name: 'negative', label: 'Negative Prompt', widget: 'textarea', default: '' },
+]
+
+test('Krea quality/speed and reasoning are visible before More; requests retain provider values', () => {
+  const html = renderToStaticMarkup(<PromptSettingsRow models={models} kind="image" modelId="image-base" onModelChange={() => {}}
+    count={1} onCountChange={() => {}} panel={kreaPanel} params={{}} onParamsChange={() => {}}
+    hasMediaRefs={false} imageReferenceCount={0} />)
+  assert.match(html, /aria-label="Quality \/ speed"/)
+  assert.match(html, /value="berry" selected="">Quality<\/option>/)
+  assert.match(html, /value="jam">Speed<\/option>/)
+  assert.match(html, /aria-label="Reasoning"/)
+  assert.match(html, /value="high" selected="">High<\/option>/)
+  assert.doesNotMatch(html, /data-param-name="negative"/)
+  const view = promptParamPresentation(kreaPanel, {})
+  assert.deepEqual(view.primaryNames, ['custom__image_size', 'custom__model', 'custom__reasoning_level'])
+  assert.deepEqual(changeParameter(view.displayParams, {}, 'custom__model', 'jam'), { custom__model: 'jam' })
+  assert.match(promptParamPresentation(kreaPanel, { custom__model: 'jam' }).modeHint!, /only used in Quality/)
+  assert.match(promptParamPresentation(kreaPanel, { custom__reasoning_level: 'ultra' }).modeHint!, /Size and Negative prompt are ignored/)
+})
+
+test('supported quality stays in the main controls; absent quality is never invented', () => {
+  const quality: ParamSpec = { name: 'quality', label: 'Output quality', widget: 'select', default: 'high', options: [{ value: 'high', label: 'high' }] }
+  const view = promptParamPresentation([quality, ...h3Panel, ...panel, { ...h3Panel[0], name: 'image_size' }], {})
+  assert.ok(view.primaryNames.includes('quality'))
+  assert.equal(view.displayParams.find(spec => spec.name === 'quality')?.options?.[0].label, 'High')
+  assert.equal(promptParamPresentation(h3Panel, {}).displayParams.some(spec => spec.name === 'quality'), false)
+})
+
+test('negative prompt starts as one labelled row with a placeholder and an expand action', () => {
+  for (const name of ['negative', 'negative_prompt', 'custom__negative_prompt']) {
+    const spec: ParamSpec = { name, label: 'Negative Prompt', widget: 'textarea', default: '' }
+    const html = renderToStaticMarkup(<ParamControls params={[spec]} values={{}} onChange={() => {}} />)
+    assert.match(html, /is-compact/)
+    assert.match(html, /aria-label="Negative prompt" rows="1" placeholder="What to exclude"/)
+    assert.match(html, /aria-label="Expand Negative prompt"/)
+  }
+  const html = renderToStaticMarkup(<ParamControls params={[{ name: 'system_prompt', label: 'System', widget: 'textarea' }]} values={{}} onChange={() => {}} />)
+  assert.match(html, /rows="3"/)
+  assert.doesNotMatch(html, /is-compact|What to exclude/)
 })

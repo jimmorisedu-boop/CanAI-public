@@ -35,7 +35,7 @@ test('отметку ставит раздача интерфейса, а ста
   assert.ok(marker > 0 && static_ > 0, 'оба места должны существовать')
   assert.ok(marker < static_, 'иначе статика ответит раньше и отметка не встанет')
   assert.match(source, /app\.get\(\['\/', '\/index\.html'\]/u)
-  assert.match(source, /markUiOpened\(\)\s*\n\s*next\(\)/u, 'страницу всё равно отдаёт статика')
+  assert.match(source, /markUiOpened\(\)\s*\n\s*res\.setHeader\('Cache-Control', 'no-store, no-cache, must-revalidate'\)\s*\n\s*next\(\)/u, 'страницу отдаёт статика после запрета устаревшего кеша')
 })
 
 /** Лаунчер спрашивает об этом ровно одним способом — через /api/status. */

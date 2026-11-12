@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" role="img" aria-labelledby="title desc">
+  <title id="title">Revise one material of an applied series</title><desc id="desc">Only the second image and its caption receive a new preview. First and third stay unchanged. Compare, Apply and resume saved paid work.</desc>
+  <rect width="900" height="520" rx="18" fill="#f5f6f8"/>
+  <g font-family="Arial,sans-serif" fill="#202329">
+    <text x="26" y="38" font-size="23" font-weight="700">Assistant · Material revision</text>
+    <rect x="26" y="55" width="848" height="75" rx="10" fill="white" stroke="#d5dbe3"/>
+    <text x="44" y="84" font-size="17" font-weight="700">Review material revision · 1 image · $0.080</text>
+    <text x="44" y="110" font-size="14">One source, prompt, image file and caption. Other materials stay unchanged.</text>
+    <g fill="white" stroke="#d5dbe3"><rect x="26" y="146" width="270" height="202" rx="10"/><rect x="315" y="146" width="270" height="202" rx="10"/><rect x="604" y="146" width="270" height="202" rx="10"/></g>
+    <g font-size="16" font-weight="700"><text x="42" y="172">hero-1.png · unchanged</text><text x="331" y="172">hero-2.png</text><text x="620" y="172">hero-3.png · unchanged</text></g>
+    <g fill="#4d5865" font-size="12"><text x="42" y="196">Before</text><text x="168" y="196">After</text><text x="331" y="196">Before</text><text x="457" y="196">After</text><text x="620" y="196">Before</text><text x="746" y="196">After</text></g>
+    <g fill="#d9d1c3"><rect x="42" y="207" width="112" height="88" rx="5"/><rect x="331" y="207" width="112" height="88" rx="5"/><rect x="620" y="207" width="112" height="88" rx="5"/></g>
+    <g fill="#bbdfed"><rect x="168" y="207" width="112" height="88" rx="5"/><rect x="457" y="207" width="112" height="88" rx="5"/><rect x="746" y="207" width="112" height="88" rx="5"/></g>
+    <g fill="#fafafa"><circle cx="98" cy="253" r="23"/><circle cx="224" cy="253" r="23"/><rect x="363" y="229" width="48" height="49" rx="9"/><rect x="489" y="229" width="48" height="49" rx="9"/><path d="m676 227 27 49h-54z"/><path d="m802 227 27 49h-54z"/></g>
+    <g font-size="13"><text x="42" y="323">Caption + linked text file</text><text x="331" y="323">Caption + linked text file</text><text x="620" y="323">Caption + linked text file</text></g>
+    <rect x="26" y="367" width="848" height="55" rx="9" fill="#fff0eb" stroke="#df593b"/>
+    <text x="44" y="401" font-size="17" font-weight="700">Apply draft · only image 2 + caption 2 + their files</text>
+    <text x="26" y="455" font-size="15">Undo task / Redo task · saved current and revised versions</text>
+    <text x="26" y="483" font-size="14" fill="#4d5865">Pause + restart: reuse the paid request and saved preview. No repeated payment.</text>
+  </g>
+</svg>

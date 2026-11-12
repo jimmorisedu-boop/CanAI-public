@@ -53,7 +53,7 @@ test('пустое поле помощника в покое вмещает од
   }), 49)
 })
 
-test('превью в покое — две строки поля, а не прибитые 62 px', () => {
+test('черновик помощника сохраняет высоту при потере фокуса', () => {
   const heights = promptLineHeights({
     lineHeight: '22.5px',
     fontSize: '15px',
@@ -73,6 +73,20 @@ test('превью в покое — две строки поля, а не пр�
     manuallySized: false,
     panel: 'chat',
     ...heights,
+  }), 200)
+})
+
+test('длинный черновик помощника ограничен доступным местом с фокусом и без', () => {
+  for (const isFocused of [true, false]) assert.equal(resolvePromptInputHeight({
+    promptIsEmpty: false, contentHeight: 900, preferredHeight: 250, availableHeight: 180,
+    isFocused, isResizing: false, manuallySized: false, panel: 'chat', restingHeight: 52,
+  }), 180)
+})
+
+test('обычный промпт по-прежнему сворачивается в двухстрочное превью', () => {
+  assert.equal(resolvePromptInputHeight({
+    promptIsEmpty: false, contentHeight: 200, preferredHeight: 250, availableHeight: 600,
+    isFocused: false, isResizing: false, manuallySized: false, panel: 'prompt', restingHeight: 49, previewHeight: 71,
   }), 71)
 })
 

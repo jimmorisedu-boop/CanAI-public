@@ -30,7 +30,7 @@ export function TabletTrash() {
   useEffect(load, [])
 
   if (boards.length === 0) {
-    return <p className="tablet-state">{t('Trash is empty.')}</p>
+    return <p className="tablet-trash-empty">{t('Trash is empty.')}</p>
   }
 
   return (

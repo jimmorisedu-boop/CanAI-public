@@ -6,15 +6,15 @@ Choose a profile, edit its instructions and model, and share it through the assi
 
 ## Steps
 
-### 1. Choose a profile
+### 1. Run a profile
 
-Click Universal or a named assistant to enable it. Click the enabled profile again to return to Universal.
+Click a named profile to run it. With an empty message, it runs its saved instructions; otherwise it uses your text. Any required price confirmation still appears.
 
-![Manage Assistant profiles: Choose a profile](../../client/public/help/assistant-profiles-1.svg)
+![Left click runs the Assistant profile; right click or F2 opens its editor](../../client/public/help/assistant-profiles-1.svg)
 
 ### 2. Edit or add
 
-Open Manage assistants (⋯) to add, rename, duplicate, or delete a profile. Edit its instructions and model, then Save.
+Right-click a profile or press F2 to edit its instructions and model. Use Manage assistants (⋯) to add, copy, select without sending or remove profiles.
 
 ![Manage Assistant profiles: Edit or add](../../client/public/help/assistant-profiles-2.svg)
 
@@ -27,6 +27,7 @@ Use From file to import an assistant package, or Save to a file to reuse its ins
 ## Notes
 
 - A profile combines instructions, one text model, and optional text documents. It does not replace the local provider connection.
+- Personal profiles are editable by their owner; shared profiles by the team lead. Other members can make a personal copy in Manage assistants.
 - System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language.
 
 ## Related topics

@@ -1,5 +1,6 @@
 import { SALVAGE_MAX, salvagePrompts, type PromptChatSuggestion } from './salvage.js'
 import { findEnvelope, salvageReply } from './envelope.js'
+import { parseAssistantActions, type AssistantAction } from './actions.js'
 
 /**
  * Разбор ответа помощника: текст, готовые промпты, заметки к референсам.
@@ -18,6 +19,7 @@ import { findEnvelope, salvageReply } from './envelope.js'
 export type { PromptChatSuggestion }
 
 export interface ParsedPromptChatResponse {
+  actions?: AssistantAction[]
   reply: string
   prompts: PromptChatSuggestion[]
   referenceNotes: string[]
@@ -85,6 +87,8 @@ export function parsePromptChatResponse(
   if (!parsed) return fallback(raw)
 
   const reply = safeText(parsed.reply, 12_000)
+  const actions = parseAssistantActions(parsed.actions)
+  const folderProposal = Array.isArray(parsed.actions) && parsed.actions.some(action => action?.kind === 'prepare-generation' || action?.kind === 'inspect-board' || action?.kind === 'import-folder')
   // ⚠️ Потолок был 4, и он спорил с человеком: на просьбу «напиши 5
   // промптов» пятый молча пропадал по дороге. Сколько попросили — столько и
   // показываем; разумный предел остаётся, чтобы лента не превращалась в
@@ -99,7 +103,9 @@ export function parsePromptChatResponse(
   // конверт, и кнопки человеку всё равно положены.
   return {
     reply,
-    prompts: prompts.length > 0 ? prompts : salvagePrompts(reply),
+    ...(actions.length ? { actions } : {}),
+    // Folder actions are explicit preparation, never an automatic paid dispatch.
+    prompts: folderProposal ? [] : prompts.length > 0 ? prompts : salvagePrompts(reply),
     referenceNotes: parseReferenceNotes(parsed.referenceNotes, hasAttachments),
   }
 }
