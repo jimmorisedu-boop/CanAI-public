@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-type Scope = { root: HTMLElement; dismiss?: () => void; priority: number; previous: HTMLElement | null }
+type Scope = { root: HTMLElement; dismiss?: () => void; priority: number; previous: HTMLElement | null; boundary: HTMLElement | null }
 
 // One owner of inert and keyboard focus across tablet portals. The existing
 // ConfirmHost is also a modal; it participates without needing a second host.
@@ -43,15 +43,24 @@ class ModalScopes {
     this.focusing = false
   }
 
+  boundaryFor(root: HTMLElement): HTMLElement | null {
+    const scope = this.scopes.find(entry => entry.root === root)
+    return scope?.boundary?.isConnected ? scope.boundary : null
+  }
+
   refresh = () => {
     this.restoreInert()
     const active = this.doc.activeElement as HTMLElement | null
     if (this.top && active && this.top.contains(active)) this.remembered.set(this.top, active)
     this.top = this.current()
     if (!this.top) return
-    // Keep the modal's backdrop available, but every sibling branch inert.
+    // Keep the modal's backdrop available, but every sibling branch inside its
+    // inert boundary inert. Workspace overlays (such as CompareViewer inside
+    // .canvas-main) scope inert to their container so the visible top bar
+    // remains clickable.
+    const boundary = this.boundaryFor(this.top) ?? this.doc.body
     let branch: HTMLElement = this.top
-    while (branch.parentElement) {
+    while (branch.parentElement && branch !== boundary) {
       for (const sibling of Array.from(branch.parentElement.children)) {
         if (sibling === branch) continue
         const node = sibling as HTMLElement
@@ -61,20 +70,33 @@ class ModalScopes {
       branch = branch.parentElement
       if (branch === this.doc.body) break
     }
-    if (!this.top.contains(active)) this.focus(this.top)
+    const activeOutsideBoundary = Boolean(
+      boundary !== this.doc.body && active && active !== this.doc.body && !boundary.contains(active),
+    )
+    if (!this.top.contains(active) && !activeOutsideBoundary) this.focus(this.top)
   }
 
   onFocus = (event: FocusEvent) => {
     const top = this.current()
     if (!top || this.focusing) return
-    if (top.contains(event.target as Node)) this.remembered.set(top, event.target as HTMLElement)
-    else this.focus(top)
+    const target = event.target as HTMLElement | null
+    if (target && top.contains(target)) {
+      this.remembered.set(top, target)
+      return
+    }
+    const boundary = this.boundaryFor(top)
+    if (boundary && target && !boundary.contains(target)) return
+    this.focus(top)
   }
 
   onKey = (event: KeyboardEvent) => {
     const top = this.current()
     if (!top) return
+    const boundary = this.boundaryFor(top)
+    const active = this.doc.activeElement as HTMLElement | null
+    const outsideBoundary = Boolean(boundary && active && active !== this.doc.body && !boundary.contains(active))
     if (event.key === 'Escape') {
+      if (outsideBoundary && active && ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return
       const scope = this.scopes.find(scope => scope.root === top)
       // External ConfirmHost owns its own Escape action.
       if (!scope) return
@@ -82,8 +104,8 @@ class ModalScopes {
       event.stopImmediatePropagation()
       scope.dismiss?.()
     } else if (event.key === 'Tab') {
+      if (outsideBoundary) return
       const nodes = this.focusables(top)
-      const active = this.doc.activeElement
       if (nodes.length === 0 || !top.contains(active) || active === top ||
           (event.shiftKey ? active === nodes[0] : active === nodes.at(-1))) {
         event.preventDefault()
@@ -103,9 +125,15 @@ class ModalScopes {
     return node
   }
 
-  add(root: HTMLElement, dismiss?: () => void, priority = 0, origin = this.doc.activeElement as HTMLElement | null) {
+  add(
+    root: HTMLElement,
+    dismiss?: () => void,
+    priority = 0,
+    origin = this.doc.activeElement as HTMLElement | null,
+    boundary: HTMLElement | null = null,
+  ) {
     const previous = this.resolvePrevious(origin)
-    const scope: Scope = { root, dismiss, priority, previous }
+    const scope: Scope = { root, dismiss, priority, previous, boundary }
     this.ignored.delete(root)
     this.scopes.push(scope)
     this.returns.set(root, previous)
@@ -143,20 +171,32 @@ class ModalScopes {
 }
 
 const managers = new WeakMap<Document, ModalScopes>()
-export function activateModalFocus(root: HTMLElement, onDismiss?: () => void, priority = 0, origin?: HTMLElement | null): () => void {
+export function activateModalFocus(
+  root: HTMLElement,
+  onDismiss?: () => void,
+  priority = 0,
+  origin?: HTMLElement | null,
+  boundary: HTMLElement | null = null,
+): () => void {
   let manager = managers.get(root.ownerDocument)
   if (!manager) {
     manager = new ModalScopes(root.ownerDocument)
     managers.set(root.ownerDocument, manager)
   }
-  return manager.add(root, onDismiss, priority, origin)
+  return manager.add(root, onDismiss, priority, origin, boundary)
 }
 
 export function isActiveModal(root: HTMLElement): boolean {
   return managers.get(root.ownerDocument)?.current() === root
 }
 
-export function useModalFocus(ref: RefObject<HTMLElement | null>, onDismiss?: () => void, priority = 0, active = true): void {
+export function useModalFocus(
+  ref: RefObject<HTMLElement | null>,
+  onDismiss?: () => void,
+  priority = 0,
+  active = true,
+  boundarySelector?: string,
+): void {
   const dismiss = useRef(onDismiss)
   // Capture before React commits an autoFocus input inside the new portal.
   // A host such as ConfirmHost stays mounted while its portal is absent, so
@@ -177,6 +217,7 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, onDismiss?: ()
     if (!root) return
     if (!origin.current && typeof document !== 'undefined') origin.current = document.activeElement as HTMLElement | null
     wasActive.current = true
-    return activateModalFocus(root, () => dismiss.current?.(), priority, origin.current)
-  }, [ref, priority, active])
+    const boundary = boundarySelector ? root.closest<HTMLElement>(boundarySelector) : null
+    return activateModalFocus(root, () => dismiss.current?.(), priority, origin.current, boundary)
+  }, [ref, priority, active, boundarySelector])
 }

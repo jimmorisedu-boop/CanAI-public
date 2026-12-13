@@ -17,7 +17,6 @@ import { archiveSelection } from './archiveSelection'
 import { useCanvasAnchor } from './useCanvasAnchor'
 import { itemAabb } from './geometry'
 import type { SelectionAlignment, SelectionArrangement } from './selectionGeometry'
-import { AssistantSelectionMenu } from './AssistantSelectionMenu'
 
 type SelectionAction = { kind: 'align'; value: SelectionAlignment } | { kind: 'layout'; value: SelectionArrangement }
 const ALIGNMENTS = [
@@ -44,7 +43,6 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
 }) {
   const t = useT()
   const [busy, setBusy] = useState(false)
-  const [assistantMenuOpen, setAssistantMenuOpen] = useState(false)
   const [action, setAction] = useState<SelectionAction>({ kind: 'layout', value: 'grid' })
   const [columns, setColumns] = useState(String(defaultGridColumns(entries.length)))
   const [gap, setGap] = useState('32')
@@ -59,14 +57,13 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
   const selectionKey = ids.join(',')
   const canEdit = store.canMutateItems(ids)
   const anchorRef = useCanvasAnchor<HTMLDivElement>(store, ids,
-    { x: (box.x + box.right) / 2, y: box.y, screenOffsetY: -44, bounds: entries.map(itemAabb) }, pinned || assistantMenuOpen)
+    { x: (box.x + box.right) / 2, y: box.y, screenOffsetY: -44, bounds: entries.map(itemAabb) }, pinned)
   const finalize = () => { store.finalizeArrangePreview() }
-  const closeMenus = () => { finalize(); setAssistantMenuOpen(false) }
 
   useEffect(() => {
     store.finalizeArrangePreview()
     setColumns(String(defaultGridColumns(entries.length))); setGap('32')
-    setAction({ kind: 'layout', value: 'grid' }); setPinned(false); setAssistantMenuOpen(false)
+    setAction({ kind: 'layout', value: 'grid' }); setPinned(false)
   }, [selectionKey, store])
   useEffect(() => () => { store.finalizeArrangePreview() }, [store])
   useEffect(() => {
@@ -78,7 +75,7 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
     window.addEventListener('keydown', onUndoRedo, true)
     return () => window.removeEventListener('keydown', onUndoRedo, true)
   }, [])
-  useDismissOnOutsidePointer(true, anchorRef, closeMenus)
+  useDismissOnOutsidePointer(true, anchorRef, finalize)
 
   function preview(next: SelectionAction, nextColumns = columns, nextGap = gap) {
     if (!canEdit) return
@@ -109,7 +106,7 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
       const input = event.target instanceof HTMLInputElement
       if (!input && (hits('canvas.undo', event.nativeEvent) || hits('canvas.redo', event.nativeEvent))) { finalize(); return }
       if (event.key === 'Enter' && input || event.key === 'Escape') {
-        finalize(); setAssistantMenuOpen(false); event.preventDefault(); event.stopPropagation()
+        finalize(); event.preventDefault(); event.stopPropagation()
         if (event.key === 'Escape' && event.target instanceof HTMLElement) event.target.blur()
       }
     }}>
@@ -134,7 +131,7 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
     <span className="selection-toolbar-divider" aria-hidden="true" />
     <button type="button" className="konva-tool-btn" title={t('Move selection to Archive ({0}) — Shift+Delete', { 0: archivableItems.length })}
       aria-label={t('Move selection to Archive')} disabled={!archivableItems.length || !store.canMutateItems(archivableItems.map(item => item.id))}
-      onClick={() => { finalize(); setAssistantMenuOpen(false); archiveSelection(store, archivableItems.map(item => item.id)) }}><IconArchive size={16} /></button>
+      onClick={() => { finalize(); archiveSelection(store, archivableItems.map(item => item.id)) }}><IconArchive size={16} /></button>
     <button type="button" className="konva-tool-btn" title={t('Download selection ({0}) as ZIP', { 0: exportableItems.length })}
       aria-label={t('Download selection as ZIP')} disabled={busy || !exportableItems.length} onClick={() => void download()}><IconDownload size={16} /></button>
     {canCompare && (
@@ -145,7 +142,6 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
         aria-label={t('Compare')}
         onClick={() => {
           finalize()
-          setAssistantMenuOpen(false)
           openCompareViewer(visualItems[0]!.id, visualItems.slice(1).map((item) => item.id))
         }}
       >
@@ -158,17 +154,10 @@ export function SelectionToolbar({ items, entries = items, store, box, onAssembl
         className="konva-tool-btn"
         title={t('Assemble video ({0} clips)', { 0: assembleVideoCount })}
         aria-label={t('Assemble video')}
-        onClick={() => { finalize(); setAssistantMenuOpen(false); onAssemble?.() }}
+        onClick={() => { finalize(); onAssemble?.() }}
       >
         <IconCombine size={16} />
       </button>
     )}
-    <span className="selection-toolbar-divider" aria-hidden="true" />
-    <AssistantSelectionMenu
-      items={items}
-      open={assistantMenuOpen}
-      onOpenChange={setAssistantMenuOpen}
-      onBeforeAction={finalize}
-    />
   </div>
 }

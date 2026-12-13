@@ -2,7 +2,7 @@
   "format": "canai-public-source",
   "version": 1,
   "edition": "local",
-  "sourceRevision": "88985495852fa292bba6751efacd8d142c5165f4",
+  "sourceRevision": "1327f018e9cca2b009f0fe4179bde69639ac8540",
   "files": [
     {
       "path": ".gitattributes",
@@ -61,8 +61,8 @@
     {
       "path": "CHANGELOG.md",
       "mode": "100644",
-      "bytes": 5003,
-      "sha256": "59b377f460e43659fe2962dbcf47465793a9c66fcc6fdb51710b993736776008"
+      "bytes": 5541,
+      "sha256": "0ebff9a272b3b149992ae1b6df49590482d3ea6978766a166a69845846c6e8c2"
     },
     {
       "path": "client/index.html",
@@ -2623,8 +2623,8 @@
     {
       "path": "client/src/spaces/canvas/AssistantCodexUi.test.tsx",
       "mode": "100644",
-      "bytes": 7489,
-      "sha256": "ab58361d3e980fbf3d8306f296460d103ab588217e0d554c939ba42abe651cb5"
+      "bytes": 7575,
+      "sha256": "6ae94c256cbb9d642529df064bc0d94058f82b2fee64280f805a5ea5845f8bdd"
     },
     {
       "path": "client/src/spaces/canvas/AssistantContentPackageReview.tsx",
@@ -3187,8 +3187,8 @@
     {
       "path": "client/src/spaces/canvas/CanvasSpace.tsx",
       "mode": "100644",
-      "bytes": 22580,
-      "sha256": "87f56082c651c989c1cc6c84b2f6c63786913ad908c4d60180924c90a6ea13c1"
+      "bytes": 22641,
+      "sha256": "7e2dda74e5b98d22c00a9a15b18fa2ab5665f7194348c99b0e6e16b6c12afb04"
     },
     {
       "path": "client/src/spaces/canvas/catalogResource.test.ts",
@@ -3307,8 +3307,8 @@
     {
       "path": "client/src/spaces/canvas/compare/CompareViewer.tsx",
       "mode": "100644",
-      "bytes": 31933,
-      "sha256": "c03cc3516bdf23bb9f3ba42db077bebf25c61c220dd662a38914d60c8ab57ea2"
+      "bytes": 31958,
+      "sha256": "c23f63106a42d94fe2005e322b12cf4666a57ff01330ac20c4261ecca3c926f8"
     },
     {
       "path": "client/src/spaces/canvas/compare/faceMath.test.ts",
@@ -3325,8 +3325,8 @@
     {
       "path": "client/src/spaces/canvas/compare/FacePickOverlay.tsx",
       "mode": "100644",
-      "bytes": 3582,
-      "sha256": "801744e9af0131850d4be3f67152d35808ee4a7ae557004246379436aa940210"
+      "bytes": 3607,
+      "sha256": "a7a074b2138800dd1131ac864fceeeea06ff9d2c59c922ab83c9b3f1e4c33908"
     },
     {
       "path": "client/src/spaces/canvas/compare/faceSimilarity.ts",
@@ -3945,12 +3945,6 @@
       "mode": "100644",
       "bytes": 1548,
       "sha256": "96fd5ed145356bf503ba77c7b2759bb1719a48b61f5b3aa1fb673a3b7649cd73"
-    },
-    {
-      "path": "client/src/spaces/canvas/konva/AssistantSelectionMenu.tsx",
-      "mode": "100644",
-      "bytes": 5217,
-      "sha256": "a48707fdbe6b115377b01c6741c3ceae68637c671779c2bde90c1516105fad22"
     },
     {
       "path": "client/src/spaces/canvas/konva/AudioItem.tsx",
@@ -4627,8 +4621,8 @@
     {
       "path": "client/src/spaces/canvas/konva/ItemToolbar.tsx",
       "mode": "100644",
-      "bytes": 4503,
-      "sha256": "ca9e86bc68655307ced03c328fe62c6d8b3d79fc70c1d806508332208822f244"
+      "bytes": 3753,
+      "sha256": "7a3225bc2e3c0ea825783d8a4f80be9fb9b25982aa5b4b18f399bdf124eb4e53"
     },
     {
       "path": "client/src/spaces/canvas/konva/itemToolbarPolicy.test.ts",
@@ -4981,14 +4975,14 @@
     {
       "path": "client/src/spaces/canvas/konva/SelectionToolbar.test.tsx",
       "mode": "100644",
-      "bytes": 1137,
-      "sha256": "f2e281cb420dc2332a2fe10eba4fc4c3f1cc8e98452c9ca9a3f07cd31f92a820"
+      "bytes": 1683,
+      "sha256": "8f3814c36f5746a7568319d71bb140ef249184baf823ffa824bd47688529900b"
     },
     {
       "path": "client/src/spaces/canvas/konva/SelectionToolbar.tsx",
       "mode": "100644",
-      "bytes": 10380,
-      "sha256": "bbb152335d2d8fb4bf5b2fdaa0001cbc0453bc5c046ae50ba83160eef6e676c0"
+      "bytes": 9768,
+      "sha256": "1d37401aca5238bafce522eaaf605214e8039aaa266f41e3a6e0ca0778753269"
     },
     {
       "path": "client/src/spaces/canvas/konva/sketchExport.ts",
@@ -7099,8 +7093,8 @@
     {
       "path": "client/src/styles/assistant-codex.css",
       "mode": "100644",
-      "bytes": 18346,
-      "sha256": "65df44289f7367a74367fa98074afded27dec390d714bd46d3aea4ddf5e9782a"
+      "bytes": 17079,
+      "sha256": "66da1448f0824ab84a90c9c99f4d47cb5aad0b063f6f6b12278bd6b0e3f5ac2d"
     },
     {
       "path": "client/src/styles/assistant-preparation.css",
@@ -7591,14 +7585,14 @@
     {
       "path": "client/src/tablet/modalFocus.test.ts",
       "mode": "100644",
-      "bytes": 6667,
-      "sha256": "e6bf33aab1bd78b273ff1c9cc997618cd7f8035bcfcd32475bc3d3d9fafc9bd0"
+      "bytes": 8446,
+      "sha256": "50185c8322dd9c92c3bd8fd96225a4f2b6f48d73bfef50ddc6b3fd057b529001"
     },
     {
       "path": "client/src/tablet/modalFocus.ts",
       "mode": "100644",
-      "bytes": 7342,
-      "sha256": "77815b7545619a957ff46a6b87385a1fc89e05f3f943b08c16cf57213175b397"
+      "bytes": 8774,
+      "sha256": "1c8c5e05a3ac6d2c89cc569985de61987798d70a24d4956f7cc7ff3c0ec90610"
     },
     {
       "path": "client/src/tablet/orientation.ts",
@@ -8845,8 +8839,8 @@
     {
       "path": "docs/help-maintenance.md",
       "mode": "100644",
-      "bytes": 27411,
-      "sha256": "cd549552d4a8abee5eb63847920b0e75340849ff3b1eb84d703bcacb7aa16cf5"
+      "bytes": 27238,
+      "sha256": "408fab5541edc870afe73945286f7f5cbec38938d17ae8c4f7e14a9ad71c61a9"
     },
     {
       "path": "docs/help/archive-trash.md",
@@ -9272,13 +9266,13 @@
       "path": "package-lock.json",
       "mode": "100644",
       "bytes": 11152,
-      "sha256": "99f8b37496c641b2ae40cf71780e2f7bec2d5340b12d93c244fdece4fde904e1"
+      "sha256": "6d14df76858288b0b16a8908aacab981530a355bf07de493450f8c5934dbc2f6"
     },
     {
       "path": "package.json",
       "mode": "100644",
       "bytes": 3373,
-      "sha256": "1ce40bb475b78c3e9a3ce322f3ef1187e146098dc0ab2ce9f104ac1cdbe1b137"
+      "sha256": "130aeedf80d0ed985580c613f8f80da422eaf7ff8507556b8078e555dd28f951"
     },
     {
       "path": "packages/agent-protocol/index.ts",

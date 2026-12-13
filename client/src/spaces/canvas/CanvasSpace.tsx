@@ -276,7 +276,7 @@ export function CanvasSpace({ projectRef, projectName, canEdit, canComment: _can
     })
     return () => { unregister(); if (generationFocusTimer !== null) window.clearTimeout(generationFocusTimer); store.clearGenerationFocus() }
   }, [boardUsable, projectId, store])
-  useEffect(() => { setCropTarget(null); store.clearStrokes(); setSketchTarget(null); closeCompare(); return onSketchTarget((target) => setSketching(Boolean(target))) }, [projectId, store])
+  useEffect(() => { setCropTarget(null); store.clearStrokes(); setSketchTarget(null); closeCompare(); const unsubscribe = onSketchTarget((target) => setSketching(Boolean(target))); return () => { unsubscribe(); closeCompare() } }, [projectId, store])
 
   // Escape exits sketch mode without baking the current strokes. Keep the
   // guard here as well as on the action button: a pending upload must finish

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.6
+
+- Removed the redundant "Ask Assistant" dropdown button from both the
+  multi-selection toolbar and the single-item toolbar on the Canvas to keep
+  floating toolbars shorter and cleaner.
+- Fixed the top bar (`< CanAI` back button and top-bar controls) being blocked
+  by `inert` while the comparison viewer (`CompareViewer` / `FacePickOverlay`)
+  is open, and ensured leaving a board cleanly closes an active comparison
+  session.
+- Verified local-edition source export, packaging checks, and test suites on
+  Node.js 22.23.1.
+
 ## 0.1.5
 
 - Added a local MCP server (`Settings → MCP`) with a stdio bridge, live SSE

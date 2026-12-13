@@ -113,7 +113,7 @@ export function CompareViewer({
 }) {
   const t = useT()
   const dialogRef = useRef<HTMLDivElement>(null)
-  useModalFocus(dialogRef, closeCompare)
+  useModalFocus(dialogRef, closeCompare, 0, true, '.canvas-main')
   const models = useCatalog()
   const [threshold, setThreshold] = useFaceThreshold()
   // Пересчёт после докачки моделей: до неё сравнивать было нечем.

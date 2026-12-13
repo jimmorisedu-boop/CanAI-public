@@ -796,58 +796,6 @@
   background: var(--surface-3);
 }
 
-/* SelectionToolbar / ItemToolbar "Ask Assistant" quick menu */
-.canvas-main .konva-item-toolbar:has(.codex-selection-menu),
-.canvas-main .selection-toolbar:has(.codex-selection-menu),
-.canvas-main:has(.prompt-dock.has-assistant:not(.is-collapsed)) .selection-toolbar:has(.codex-selection-menu) {
-  z-index: calc(var(--z-overlay, 400) + 60);
-}
-
-.codex-selection-assistant-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.codex-selection-ask-btn.is-open {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.codex-selection-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  min-width: 220px;
-  padding: 6px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border-strong);
-  background: var(--surface-solid);
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  z-index: 60;
-}
-
-.codex-selection-menu button {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 7px 10px;
-  border: none;
-  border-radius: var(--radius-compact);
-  background: transparent;
-  color: var(--text);
-  font-size: var(--text-secondary);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.codex-selection-menu button:hover {
-  background: var(--surface-3);
-}
-
 /* Studio recipes popover */
 .codex-recipe-popover {
   display: flex;

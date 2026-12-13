@@ -37,7 +37,7 @@ export function FacePickOverlay({
 }) {
   const t = useT()
   const dialogRef = useRef<HTMLDivElement>(null)
-  useModalFocus(dialogRef, onCancel)
+  useModalFocus(dialogRef, onCancel, 0, true, '.canvas-main')
   return (
     <div ref={dialogRef} tabIndex={-1} className="face-pick" role="dialog" aria-modal="true" aria-label={t('Select face: {0}', { 0: title })}>
       <div className="face-pick-head">

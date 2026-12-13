@@ -364,14 +364,6 @@ labels, and workflow accuracy.
     ]
   },
   {
-    "prefix": "client/src/spaces/canvas/konva/AssistantSelectionMenu.tsx",
-    "topics": [
-      "import",
-      "assistant-basics",
-      "assistant-photos"
-    ]
-  },
-  {
     "prefix": "client/src/spaces/canvas/AssistantPresetEditor.tsx",
     "topics": [
       "assistant-profiles"

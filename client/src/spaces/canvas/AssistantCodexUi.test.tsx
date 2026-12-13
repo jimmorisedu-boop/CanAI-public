@@ -196,6 +196,7 @@ test('Codex UI components render studio controls cleanly without coding or git j
       onCrop={() => {}}
     />,
   )
-  assert.match(itemToolbarHtml, /aria-label="Ask Assistant"/u)
+  assert.match(itemToolbarHtml, /title="To Archive"/u)
+  assert.doesNotMatch(itemToolbarHtml, /aria-label="Ask Assistant"|codex-selection-ask-btn/u)
   assert.doesNotMatch(itemToolbarHtml, /aria-haspopup="dialog"|role="dialog"/u)
 })

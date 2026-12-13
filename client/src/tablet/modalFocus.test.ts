@@ -13,7 +13,7 @@ class Element {
   tabIndex: number
   attrs = new Map<string, string>()
   constructor(readonly ownerDocument: Doc, readonly tagName = 'DIV', modal = false) {
-    this.tabIndex = tagName === 'BUTTON' ? 0 : -1
+    this.tabIndex = ['BUTTON', 'INPUT'].includes(tagName) ? 0 : -1
     if (modal) this.attrs.set('aria-modal', 'true')
   }
   get isConnected(): boolean { return this === this.ownerDocument.body || Boolean(this.parentElement?.isConnected) }
@@ -138,4 +138,52 @@ test('an autoFocus input preserves the opener captured before the portal commit'
   assert.equal(doc.activeElement, last)
   close(); modal.remove(); await Promise.resolve()
   assert.equal(doc.activeElement, opener)
+})
+
+test('scoped boundary keeps top bar clickable while blocking canvas siblings, and full-screen modal still blocks top bar', async () => {
+  const doc = new Doc()
+  docForObserver = doc
+  const appShell = new Element(doc)
+  const topBar = new Element(doc)
+  const backButton = new Element(doc, 'BUTTON')
+  const renameInput = new Element(doc, 'INPUT')
+  topBar.append(backButton); topBar.append(renameInput)
+  const canvasMain = new Element(doc)
+  const canvasBg = new Element(doc)
+  const modal = new Element(doc, 'DIV', true)
+  const modalBtn = new Element(doc, 'BUTTON')
+  modal.append(modalBtn); canvasMain.append(canvasBg); canvasMain.append(modal)
+  appShell.append(topBar); appShell.append(canvasMain); doc.body.append(appShell)
+
+  let dismissed = 0
+  const close = activateModalFocus(asHtml(modal), () => dismissed++, 0, null, asHtml(canvasMain))
+  assert.equal(canvasBg.inert, true)
+  assert.equal(topBar.inert, false)
+  assert.equal(doc.activeElement, modalBtn)
+
+  backButton.focus()
+  assert.equal(doc.activeElement, backButton)
+  assert.equal(doc.key('Tab').defaultPrevented, false)
+
+  renameInput.focus()
+  assert.equal(doc.key('Escape').defaultPrevented, false)
+  assert.equal(dismissed, 0)
+
+  backButton.focus()
+  assert.equal(doc.key('Escape').defaultPrevented, true)
+  assert.equal(dismissed, 1)
+
+  const settings = new Element(doc, 'DIV', true)
+  settings.append(new Element(doc, 'BUTTON'))
+  doc.body.append(settings); doc.mutate()
+  assert.equal(appShell.inert, true)
+
+  settings.remove(); doc.mutate()
+  assert.equal(appShell.inert, false)
+  assert.equal(topBar.inert, false)
+  assert.equal(canvasBg.inert, true)
+
+  close(); modal.remove(); await Promise.resolve()
+  assert.equal(canvasBg.inert, false)
+  assert.equal(topBar.inert, false)
 })
