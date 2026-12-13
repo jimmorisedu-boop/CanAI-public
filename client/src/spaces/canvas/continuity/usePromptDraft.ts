@@ -103,20 +103,28 @@ export function usePromptDraft(input: {
   // промпт-бара затёрло бы настоящий черновик — ровно так же, как пустой холст
   // затёр бы настоящую доску, и защита тут та же по смыслу.
   useEffect(() => {
-    if (!ready || !canWrite || !restored) return
+    if (!ready || !canWrite || !restored || restoredForRef.current !== draftScope) return
     const draft = buildSessionDraft(state)
-    if (lastSentRef.current && sameDraft(lastSentRef.current, draft)) return
+    const previous = lastSentRef.current
+    if (previous && sameDraft(previous, draft)) return
     lastSentRef.current = draft
-    scheduleSessionDraftSave(projectId, draft, projectSource)
-  }, [projectId, projectSource, ready, canWrite, restored, state])
+    scheduleSessionDraftSave(projectId, draft, projectSource, previous)
+  }, [draftScope, projectId, projectSource, ready, canWrite, restored, state])
 
-  // Вкладку сворачивают — дописываем немедленно: именно в этот момент человек
-  // и уходит к другому устройству.
+  // Вкладку сворачивают или окно теряет фокус — дописываем немедленно:
+  // именно в этот момент человек уходит к другому устройству или внешнему LLM.
   useEffect(() => {
     const onHidden = () => {
       if (document.visibilityState === 'hidden') void flushSessionDraft()
     }
+    const onFlush = () => { void flushSessionDraft() }
     document.addEventListener('visibilitychange', onHidden)
-    return () => document.removeEventListener('visibilitychange', onHidden)
+    window.addEventListener('pagehide', onFlush)
+    window.addEventListener('blur', onFlush)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      window.removeEventListener('pagehide', onFlush)
+      window.removeEventListener('blur', onFlush)
+    }
   }, [])
 }

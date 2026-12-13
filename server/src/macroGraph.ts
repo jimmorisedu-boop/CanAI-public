@@ -60,6 +60,7 @@ export interface MacroNodeData {
 export interface MacroNode {
   id: string
   data: MacroNodeData
+  position?: { x?: number; y?: number }
 }
 
 export interface MacroEdge {
@@ -100,6 +101,133 @@ export interface MacroInputSnapshot {
 
 export function emptyInputSnapshot(): MacroInputSnapshot {
   return { refs: [], refsByEdge: {}, assetsBySlot: {} }
+}
+
+const INPUT_HANDLE_TO_KIND: Readonly<Record<string, IncomingRef['kind']>> = {
+  images: 'image',
+  video: 'video',
+  audio: 'audio',
+  text: 'text',
+}
+
+function targetHandleOrdinal(handleId: string): number {
+  const match = /^(?:ref|frame)(\d+)$/.exec(handleId)
+  return match ? Math.max(0, Number.parseInt(match[1]!, 10) - 1) : 0
+}
+
+function assetEntryToIncomingRef(
+  entry: { kind: string; src?: string; text?: string } | undefined,
+  requiredKind: IncomingRef['kind'],
+): IncomingRef | null {
+  if (!entry || entry.kind !== requiredKind) return null
+  if (requiredKind === 'text') {
+    const text = typeof entry.text === 'string' ? entry.text.trim() : ''
+    return text ? { kind: 'text', text } : null
+  }
+  return typeof entry.src === 'string' && entry.src
+    ? { kind: requiredKind, src: entry.src }
+    : null
+}
+
+/**
+ * Resolve board-supplied `seedRefs` and pinned `assets` into the per-edge and
+ * per-slot `MacroInputSnapshot` consumed by `runMacroGraph`, mirroring client
+ * `resolveMacroInputs` in `spaces/nodes/macroContextPreflight.ts`.
+ */
+export function buildMacroInputSnapshot(
+  graph: MacroGraph,
+  seedRefs: readonly IncomingRef[],
+  boardAssets?: ReadonlyArray<Record<string, unknown>>,
+): MacroInputSnapshot {
+  const nodesById = new Map(graph.nodes.map((node) => [node.id, node]))
+  const assetsBySlot: MacroInputSnapshot['assetsBySlot'] = {}
+
+  if (Array.isArray(boardAssets)) {
+    for (const rawAsset of boardAssets) {
+      if (!rawAsset || typeof rawAsset !== 'object') continue
+      const slot = Number(rawAsset.slot)
+      const kind = typeof rawAsset.kind === 'string' ? rawAsset.kind : ''
+      if (!Number.isInteger(slot) || slot < 0 || !kind) continue
+      const entry: { kind: string; src?: string; text?: string } = { kind }
+      if (typeof rawAsset.src === 'string' && rawAsset.src) entry.src = rawAsset.src
+      if (typeof rawAsset.text === 'string' && rawAsset.text.trim()) entry.text = rawAsset.text.trim()
+      assetsBySlot[String(slot)] = entry
+    }
+  }
+
+  const dynamicInputs = graph.nodes
+    .filter((node) => node.data?.kind === 'input' && node.data.assetSlot == null)
+    .sort((a, b) =>
+      (a.position?.y ?? 0) - (b.position?.y ?? 0)
+      || (a.position?.x ?? 0) - (b.position?.x ?? 0)
+      || a.id.localeCompare(b.id))
+
+  const connectedByKind: Record<IncomingRef['kind'], Set<string>> = {
+    image: new Set<string>(),
+    video: new Set<string>(),
+    audio: new Set<string>(),
+    text: new Set<string>(),
+  }
+  const dynamicImageEdgesByTarget = new Map<string, number>()
+
+  for (const edge of graph.edges) {
+    const source = nodesById.get(edge.source)
+    if (source?.data?.kind !== 'input') continue
+    const handle = edge.sourceHandle ?? ''
+    const kind = INPUT_HANDLE_TO_KIND[handle]
+    if (!kind) continue
+    connectedByKind[kind].add(edge.source)
+    if (source.data.assetSlot == null && handle === 'images') {
+      dynamicImageEdgesByTarget.set(edge.target, (dynamicImageEdgesByTarget.get(edge.target) ?? 0) + 1)
+    }
+  }
+
+  const ordinalByNodeAndKind = new Map<string, number>()
+  for (const kind of ['image', 'video', 'audio', 'text'] as const) {
+    let ordinal = 0
+    for (const node of dynamicInputs) {
+      if (!connectedByKind[kind].has(node.id)) continue
+      ordinalByNodeAndKind.set(`${node.id}:${kind}`, ordinal++)
+    }
+  }
+
+  const refsByEdge: Record<string, IncomingRef[]> = {}
+  for (const edge of graph.edges) {
+    const source = nodesById.get(edge.source)
+    if (source?.data?.kind !== 'input') continue
+    const requiredKind = INPUT_HANDLE_TO_KIND[edge.sourceHandle ?? '']
+    if (!requiredKind) continue
+
+    if (source.data.assetSlot != null) {
+      const asset = ownEntry(assetsBySlot, String(source.data.assetSlot))
+      const resolved = assetEntryToIncomingRef(asset, requiredKind)
+      refsByEdge[edge.id] = resolved ? [resolved] : []
+      continue
+    }
+
+    const candidates = seedRefs.filter((ref) => ref.kind === requiredKind)
+    const index = dynamicInputs.length === 1
+      ? targetHandleOrdinal(edge.targetHandle ?? '')
+      : (ordinalByNodeAndKind.get(`${edge.source}:${requiredKind}`) ?? 0)
+
+    if (
+      requiredKind === 'image'
+      && dynamicInputs.length <= 1
+      && (dynamicImageEdgesByTarget.get(edge.target) ?? 0) <= 1
+      && index === 0
+    ) {
+      refsByEdge[edge.id] = [...candidates]
+    } else {
+      const selected = candidates[index] ?? candidates[0]
+      refsByEdge[edge.id] = selected ? [selected] : []
+    }
+  }
+
+  return {
+    refs: [...seedRefs],
+    refsByEdge,
+    assetsBySlot,
+  }
 }
 
 /**

@@ -41,6 +41,18 @@ labels, and workflow accuracy.
 <!-- HELP_COVERAGE_START
 [
   {
+    "prefix": "client/src/styles/controls.css",
+    "topics": [
+      "buttons-menus"
+    ]
+  },
+  {
+    "prefix": "client/src/styles/stageshow-design.css",
+    "topics": [
+      "buttons-menus"
+    ]
+  },
+  {
     "prefix": "client/src/ui/icons.tsx",
     "topics": [
       "navigation-shortcuts"
@@ -76,10 +88,22 @@ labels, and workflow accuracy.
       "timeline",
       "models",
       "import",
-      "assistant-files",
-      "assistant-package-quality",
-      "assistant-package-cycle",
-      "assistant-memory"
+      "assistant-memory",
+      "cloud-boundary",
+      "mcp-server",
+      "board-tabs"
+    ]
+  },
+  {
+    "prefix": "client/src/cloudApi.ts",
+    "topics": [
+      "cloud-boundary"
+    ]
+  },
+  {
+    "prefix": "client/src/apiEditionAdapter.ts",
+    "topics": [
+      "cloud-boundary"
     ]
   },
   {
@@ -100,9 +124,28 @@ labels, and workflow accuracy.
     "topics": [
       "tasks-retry",
       "recovery",
-      "assistant-package-quality",
-      "assistant-package-cycle",
       "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/apiTypes.ts",
+    "topics": [
+      "tasks-retry",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "client/src/apiWorkspace.ts",
+    "topics": [
+      "mcp-server",
+      "board-tabs"
+    ]
+  },
+  {
+    "prefix": "client/src/apiProjects.ts",
+    "topics": [
+      "recovery",
+      "mcp-server"
     ]
   },
   {
@@ -151,13 +194,26 @@ labels, and workflow accuracy.
     ]
   },
   {
+    "prefix": "client/src/settings/McpSettingsSection.tsx",
+    "topics": [
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "client/src/settings/CloudModelVisibilitySection.tsx",
+    "topics": [
+      "cloud-boundary"
+    ]
+  },
+  {
     "prefix": "client/src/settings/",
     "topics": [
       "settings-provider",
       "settings-local",
       "tablet-lan",
       "cloud-boundary",
-      "external-editor"
+      "external-editor",
+      "mcp-server"
     ]
   },
   {
@@ -176,20 +232,18 @@ labels, and workflow accuracy.
   {
     "prefix": "client/src/projects/workspace/",
     "topics": [
-      "project-materials"
+      "assistant-memory"
     ]
   },
   {
     "prefix": "client/src/ui/TopbarActions.tsx",
     "topics": [
-      "project-materials",
       "navigation-shortcuts"
     ]
   },
   {
     "prefix": "client/src/styles/compact.css",
     "topics": [
-      "project-materials",
       "navigation-shortcuts"
     ]
   },
@@ -239,7 +293,7 @@ labels, and workflow accuracy.
       "import",
       "export",
       "recovery",
-      "project-materials"
+      "mcp-server"
     ]
   },
   {
@@ -270,8 +324,51 @@ labels, and workflow accuracy.
       "assistant-chats",
       "assistant-refs",
       "assistant-run",
-      "assistant-files",
       "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/AssistantActionCards.tsx",
+    "topics": [
+      "assistant-basics"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/assistant",
+    "topics": [
+      "assistant-basics",
+      "assistant-chats"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/studio",
+    "topics": [
+      "assistant-basics",
+      "assistant-chats"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/SelectionToolbar.tsx",
+    "topics": [
+      "import",
+      "assistant-basics",
+      "assistant-photos"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/ItemToolbar.tsx",
+    "topics": [
+      "import",
+      "assistant-basics",
+      "assistant-photos"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/AssistantSelectionMenu.tsx",
+    "topics": [
+      "import",
+      "assistant-basics",
+      "assistant-photos"
     ]
   },
   {
@@ -303,7 +400,8 @@ labels, and workflow accuracy.
       "models",
       "variants-cost",
       "assistant-memory",
-      "assistant-photos"
+      "assistant-photos",
+      "assistant-basics"
     ]
   },
   {
@@ -363,6 +461,12 @@ labels, and workflow accuracy.
       "tasks-retry",
       "timeline",
       "navigation-shortcuts"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/continuity/",
+    "topics": [
+      "board-tabs"
     ]
   },
   {
@@ -446,19 +550,18 @@ labels, and workflow accuracy.
   {
     "prefix": "server/src/projectWorkspace",
     "topics": [
-      "project-materials"
+      "assistant-memory"
     ]
   },
   {
     "prefix": "server/src/workspaceFolder",
     "topics": [
-      "project-materials"
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/index.ts",
     "topics": [
-      "project-materials",
       "recovery"
     ]
   },
@@ -466,7 +569,8 @@ labels, and workflow accuracy.
     "prefix": "server/src/projects.ts",
     "topics": [
       "recovery",
-      "versions"
+      "versions",
+      "mcp-server"
     ]
   },
   {
@@ -557,234 +661,285 @@ labels, and workflow accuracy.
     ]
   },
   {
-    "prefix": "client/src/styles/assistant-chat.css",
-    "topics": [
-      "assistant-files"
-    ]
-  },
-  {
     "prefix": "client/src/spaces/canvas/AssistantFileActivity",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantTask",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantPath",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/folderReviewConfirmation",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/promptChatTypes",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "assistant-chats",
+      "assistant-memory"
     ]
   },
   {
     "prefix": "server/src/promptChatRoutes",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "assistant-chats",
+      "assistant-memory"
     ]
   },
   {
     "prefix": "server/src/promptChatTaskChanges",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/promptChatTypes",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "assistant-chats",
+      "assistant-memory"
     ]
   },
   {
     "prefix": "server/src/promptChatValidation",
     "topics": [
-      "assistant-files"
+      "assistant-chats"
     ]
   },
   {
     "prefix": "server/src/promptChatWorkspaceTasks",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/projectSync.ts",
+    "topics": [
+      "recovery",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/projectLiveEvents.ts",
+    "topics": [
+      "recovery",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "client/src/styles/assistant-chat.css",
+    "topics": [
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/tablet/TabletAssistant.tsx",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "assistant-chats",
+      "tablet-lan"
     ]
   },
   {
     "prefix": "server/src/promptChatDelivery",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "assistant-chats",
+      "assistant-memory"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantCanvasChanges",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/assistantAsk.ts",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/promptChatComposer.ts",
     "topics": [
-      "assistant-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/konva/types.ts",
     "topics": [
-      "assistant-files"
+      "import",
+      "references"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantImage",
     "topics": [
-      "assistant-image-files"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantImageSeries",
     "topics": [
-      "assistant-image-series"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-image-revision",
     "topics": [
-      "assistant-material-revision"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantWorkspaceTask",
     "topics": [
-      "assistant-files",
       "recovery"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-content-package",
     "topics": [
-      "assistant-content-package"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-package.integration",
     "topics": [
-      "assistant-content-package"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/content-package",
     "topics": [
-      "assistant-content-package"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/package-zip",
     "topics": [
-      "assistant-content-package"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "packages/workspace-changes/contentPackage",
     "topics": [
-      "assistant-content-package"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantContentPackageReview",
     "topics": [
-      "assistant-content-package",
-      "assistant-package-batch-revision"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-package-revision",
     "topics": [
-      "assistant-package-revision",
-      "assistant-package-batch-revision"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/package-revision",
     "topics": [
-      "assistant-package-revision",
-      "assistant-package-batch-revision"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/package-version",
     "topics": [
-      "assistant-package-revision"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-package-targets",
     "topics": [
-      "assistant-package-batch-revision"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/package-selection",
     "topics": [
-      "assistant-package-selection"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-package-selection",
     "topics": [
-      "assistant-package-selection"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-package-plan-recovery",
     "topics": [
-      "assistant-package-selection"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/package-refinement",
     "topics": [
-      "assistant-package-refinement"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-package-refinement",
     "topics": [
-      "assistant-package-refinement"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantPackageRefinement",
     "topics": [
-      "assistant-package-refinement"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/promptChatStore.ts",
     "topics": [
+      "assistant-chats",
       "import",
       "references",
       "reference-kinds",
@@ -803,7 +958,6 @@ labels, and workflow accuracy.
       "timeline",
       "export",
       "navigation-shortcuts",
-      "assistant-package-refinement",
       "assistant-memory"
     ]
   },
@@ -828,192 +982,271 @@ labels, and workflow accuracy.
       "timeline",
       "export",
       "navigation-shortcuts",
-      "assistant-package-refinement",
       "assistant-memory"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantPackageQuality",
     "topics": [
-      "assistant-package-quality"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/quality",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "packages/workspace-drafts/quality",
     "topics": [
-      "assistant-package-quality"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/runtime.ts",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle"
+      "recovery"
     ]
   },
   {
     "prefix": "server/src/fal.ts",
     "topics": [
-      "assistant-package-quality"
+      "settings-provider",
+      "models"
     ]
   },
   {
     "prefix": "server/src/promptChatDrafts.ts",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/promptChatRoutes.ts",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle",
       "assistant-memory"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/engine.ts",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/content-package.ts",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/package-selection.ts",
     "topics": [
-      "assistant-package-quality"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantTaskDraft.tsx",
     "topics": [
-      "assistant-package-quality",
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantPackageRefinement.tsx",
     "topics": [
-      "assistant-package-quality"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "packages/workspace-drafts/cycle",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "packages/workspace-drafts/contract.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/cycle",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/workspace-drafts/actions.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "server/src/workspace-drafts/path-apply.ts",
+    "topics": [
+      "assistant-basics",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "server/src/workspaceCombinedChanges.ts",
+    "topics": [
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/workspace-chat.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/types.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "recovery"
     ]
   },
   {
     "prefix": "server/src/promptChatTypes.ts",
     "topics": [
-      "assistant-package-cycle",
       "assistant-memory"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantPackageCycle",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantPackageQuality.tsx",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantFileActivity.tsx",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/promptChatTypes.ts",
     "topics": [
-      "assistant-package-cycle",
       "assistant-memory"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/folderReviewConfirmation.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "packages/workspace-tasks/contract.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/promptChatWorkspaceTasks.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantWorkspaceTask.tsx",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "client/src/spaces/canvas/AssistantWorkspaceTaskModel.ts",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
     ]
   },
   {
     "prefix": "server/src/agents/bundled/workspace-assistant/schemas/workspace-chat.input.json",
     "topics": [
-      "assistant-package-cycle"
+      "assistant-basics",
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/AssistantWorkspacePlan.tsx",
+    "topics": [
+      "assistant-basics"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/PromptComposerField.tsx",
+    "topics": [
+      "assistant-basics",
+      "assistant-chats",
+      "references"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/promptChatTransport.ts",
+    "topics": [
+      "assistant-chats",
+      "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/useAssistantPanel.ts",
+    "topics": [
+      "assistant-basics",
+      "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/contextMeterModel.ts",
+    "topics": [
+      "assistant-memory",
+      "assistant-basics"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/Assistant",
+    "topics": [
+      "assistant-basics",
+      "assistant-chats",
+      "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/assistant",
+    "topics": [
+      "assistant-basics",
+      "assistant-chats",
+      "assistant-memory"
     ]
   },
   {
@@ -1044,6 +1277,89 @@ labels, and workflow accuracy.
     "prefix": "server/src/runner.ts",
     "topics": [
       "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/sequence",
+    "topics": [
+      "export",
+      "timeline"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/CanvasSpace.tsx",
+    "topics": [
+      "assistant-memory",
+      "assistant-basics",
+      "import",
+      "board-tabs"
+    ]
+  },
+  {
+    "prefix": "server/src/mcp/",
+    "topics": [
+      "mcp-server"
+    ]
+  },
+  {
+    "prefix": "server/src/cloudIndexLifecycle.ts",
+    "topics": [
+      "recovery"
+    ]
+  },
+  {
+    "prefix": "server/src/cloudPromptChatRoutes.ts",
+    "topics": [
+      "assistant-basics",
+      "assistant-chats"
+    ]
+  },
+  {
+    "prefix": "server/src/projectContext.ts",
+    "topics": [
+      "assistant-memory"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/InkItem.tsx",
+    "topics": [
+      "canvas-drawing"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/InkControls.tsx",
+    "topics": [
+      "canvas-drawing"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/inkPalette.ts",
+    "topics": [
+      "canvas-drawing"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/inkEngine.ts",
+    "topics": [
+      "canvas-drawing"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/inkHitTest.ts",
+    "topics": [
+      "canvas-drawing"
+    ]
+  },
+  {
+    "prefix": "client/src/spaces/canvas/konva/useCanvasInkSession.ts",
+    "topics": [
+      "canvas-drawing"
+    ]
+  },
+  {
+    "prefix": "client/src/tablet/TabletInkPalette.tsx",
+    "topics": [
+      "canvas-drawing"
     ]
   }
 ]

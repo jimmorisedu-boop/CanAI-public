@@ -32,11 +32,12 @@ Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo
 
 ## Notes
 
-- The Board map stays in the bottom-left corner. Click or drag it to navigate, and collapse it when you need more room.
+- The Board map stays in the bottom-left corner with the current zoom percentage and a Show all (Shift+1) fit button. Click or drag it to navigate, and collapse it when you need more room.
 - On narrow canvases, if the left column overlaps the prompt dock, the map sits 16 px above it.
 - The Board map moves your view while keeping the current selection.
 - System labels follow the selected interface language; board names, prompts, and generated content keep their original language.
 - Inward corners collapse a panel; outward corners expand it. Fit view and Resize have separate arrows. Restore recovers content; Retry or Refresh tries again.
+- The top bar keeps Tasks, Balance, theme, Help, Export, and Settings together; narrow windows move secondary controls into More.
 
 ## Shortcuts
 
@@ -52,6 +53,7 @@ Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo
 - [Import files and screenshots](./import.md)
 - [Crop an image](./crop-sketch.md)
 - [Compare versions and results](./compare.md)
+- [Buttons and menus](./buttons-menus.md)
 
 ---
 

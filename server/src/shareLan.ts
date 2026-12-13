@@ -30,7 +30,8 @@ export function isPrivateIpv4Host(hostname: string): boolean {
  */
 export function looksVirtualInterface(name: string): boolean {
   return /^(utun|tun|tap|awdl|llw|bridge|vmnet|docker|veth|zt|tailscale|wg)/i.test(name)
-    || /(virtualbox|vmware|hyper-v|vethernet|wsl|loopback|npcap|zerotier|tailscale|wireguard|openvpn|nordlynx|proton|radmin|hamachi)/i.test(name)
+    || /(?:^|[\s_-])(?:tun|tap)\d*$/i.test(name)
+    || /(virtualbox|vmware|hyper-v|vethernet|wsl|loopback|npcap|zerotier|tailscale|wireguard|openvpn|nordlynx|proton|radmin|hamachi|chaostun|sing-?box|mihomo|clash|v2ray|xray|nekoray|amnezia|wintun)/i.test(name)
 }
 
 export interface LocalAddress {

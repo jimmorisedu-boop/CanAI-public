@@ -7,6 +7,7 @@ import * as jsx from 'react/jsx-runtime'
 import * as frameStep from '../spaces/canvas/compare/compareFrameStep.js'
 import * as compareSync from '../spaces/canvas/compare/compareSync.js'
 import * as layout from '../spaces/canvas/compare/compareLayout.js'
+import * as plural from '../i18n/plural.js'
 
 const identityTranslate = (message: string, params?: Record<string, unknown>) =>
   params ? message.replace(/\{(\d+)\}/gu, (token, key: string) => Object.hasOwn(params, key) ? String(params[key]) : token) : message
@@ -55,13 +56,14 @@ for (const baselineKind of ['image', 'video']) {
       '../spaces/canvas/compare/compareLabels': { panelLabel: () => '', panelSubLabel: () => '' },
       '../spaces/canvas/compare/faceMath': { DEFAULT_FACE_THRESHOLD: 0.5 },
       '../spaces/canvas/compare/FaceSimilarityChip': { useFaceSimilarity: () => null, FaceSimilarityChip: () => null },
-      '../api': { api }, '../spaces/canvas/notifications': { notify() {} }, '../ui/plural': { plural: () => '' },
+      '../api': { api }, '../spaces/canvas/notifications': { notify() {} },
       './TabletFullScreen': { TabletFullScreen: ({ children, footer }: any) => jsx.jsxs('main', { children: [children, footer] }) },
       './remoteSession': { previewSrc: (src: string) => src }, './boardHistory': { useBoardHistory: () => ({ undo() {} }) },
       '../spaces/canvas/compare/useComparePlayer': player,
       './modalFocus': { isActiveModal: () => active },
       '../ui/MediaPlaybackControls': { MediaPlaybackControls: playbackControls },
-      '../i18n/context.js': { useT: () => identityTranslate },
+      '../i18n/context.js': { useLocale: () => 'en', useT: () => identityTranslate },
+      '../i18n/plural.js': plural,
     })
     const listeners = new Set<(event: any) => void>()
     const saved = ['window', 'requestAnimationFrame', 'cancelAnimationFrame'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)

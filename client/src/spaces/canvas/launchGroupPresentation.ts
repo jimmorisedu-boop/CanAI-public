@@ -93,7 +93,7 @@ export function launchGroupView(
   // же и есть заголовок, и повторять её вторым рядом незачем.
   if (prompt && model) meta.push(model === 'Macro' ? t('Macro') : model)
   // Про свою доску молчим — человек и так на ней. Называем только чужую.
-  if (!ownBoard) meta.push(boardName || "another board")
+  if (!ownBoard) meta.push(boardName || t('another board'))
   // ⚠️ Списанное перебивает оценку. У моделей с тарифом «по факту» (GPT Image
   // 2.5) оценка — это резерв-потолок ($2), а не цена: fal объявляет расход
   // после генерации. Пока считалась оценка, человек видел только потолок и

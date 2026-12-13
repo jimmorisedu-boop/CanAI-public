@@ -2,7 +2,7 @@ export type TabletCachePolicy = 'network-only' | 'cache-first' | 'shell-navigati
 
 const PRIVATE_PREFIXES = ['/v3/', '/api/', '/media/']
 const SHELL_PREFIX = '/tablet/'
-const CACHE_NAME = 'canai-tablet-shell-v3'
+const CACHE_NAME = 'canai-tablet-shell-v4'
 const INITIAL_SHELL = ['/tablet/', '/tablet/tablet.webmanifest', '/tablet/favicon.svg']
 
 export function tabletCachePolicy(url: URL, navigation: boolean): TabletCachePolicy {
@@ -49,16 +49,20 @@ function shellAssets(html: string): string[] {
   return [...assets]
 }
 
-async function installShell(): Promise<void> {
-  const home = await fetch('/tablet/', { cache: 'no-store', credentials: 'same-origin' })
+export async function installShell(
+  cacheStorage: CacheStorage = caches,
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  const home = await fetcher('/tablet/', { cache: 'no-store', credentials: 'same-origin' })
   if (!home.ok) throw new Error(`tablet shell HTTP ${home.status}`)
   const html = await home.clone().text()
-  const cache = await caches.open(CACHE_NAME)
-  await cache.put('/tablet/', home)
-  for (const path of shellAssets(html).filter((path) => path !== '/tablet/')) {
-    const response = await fetch(path, { cache: 'no-store', credentials: 'same-origin' })
-    if (response.ok) await cache.put(path, response)
+  const cache = await cacheStorage.open(CACHE_NAME)
+  for (const path of shellAssets(html).filter((item) => item !== '/tablet/')) {
+    const response = await fetcher(path, { cache: 'no-store', credentials: 'same-origin' })
+    if (!response.ok) throw new Error(`tablet shell asset HTTP ${response.status}: ${path}`)
+    await cache.put(path, response)
   }
+  await cache.put('/tablet/', home)
 }
 
 async function removeOldShells(): Promise<void> {
@@ -76,13 +80,30 @@ async function cacheFirst(request: Request): Promise<Response> {
   return response
 }
 
-async function shellNavigation(request: Request): Promise<Response> {
+export async function shellNavigation(
+  request: Request,
+  cacheStorage: CacheStorage = caches,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
   try {
-    const response = await fetch(request)
-    if (response.ok) await (await caches.open(CACHE_NAME)).put('/tablet/', response.clone())
+    const response = await fetcher(request)
+    if (response.ok) {
+      const html = await response.clone().text()
+      const cache = await cacheStorage.open(CACHE_NAME)
+      let allAssetsOk = true
+      for (const path of shellAssets(html).filter((item) => item !== '/tablet/')) {
+        const assetResponse = await fetcher(path, { cache: 'no-store', credentials: 'same-origin' })
+        if (!assetResponse.ok) {
+          allAssetsOk = false
+          break
+        }
+        await cache.put(path, assetResponse)
+      }
+      if (allAssetsOk) await cache.put('/tablet/', response.clone())
+    }
     return response
   } catch {
-    const cached = await caches.match('/tablet/')
+    const cached = await cacheStorage.match('/tablet/')
     if (cached) return cached
     throw new Error('Tablet interface is unavailable offline')
   }

@@ -20,7 +20,7 @@ function ack(taskId, executionId, message) {
   }, message.messageId)
 }
 
-async function runAgent(t, { responses, maxIterations = 4, onWorkspaceTool, onLlmRequest, onCheckpoint, checksEnabled = false, requiredChecks = [], stage6 = false, stage7 = false }) {
+async function runAgent(t, { responses, maxIterations = 4, onWorkspaceTool, onLlmRequest, onCheckpoint, onMessage, checksEnabled = false, requiredChecks = [], stage6 = false, stage7 = false, input: extraInput = {} }) {
   await mkdir(tempRoot, { recursive: true })
   const root = await mkdtemp(path.join(tempRoot, 'workspace-assistant-budget-'))
   const taskId = `workspace-budget-${Date.now()}-${Math.random().toString(16).slice(2)}`
@@ -75,7 +75,7 @@ async function runAgent(t, { responses, maxIterations = 4, onWorkspaceTool, onLl
   const send = (message) => child.stdin.write(JSON.stringify(message) + '\n')
   const start = envelope(taskId, executionId, 'host-start', 'task.start', {
     taskType: 'workspace-chat', instruction: 'Make the requested bounded workspace change.',
-    input: { maxIterations, ...(stage6 ? { workspaceStage6: true } : {}), ...(stage7 ? { workspaceStage7: true } : {}), ...(checksEnabled ? { checksEnabled, requiredChecks, maxCheckRuns: 6 } : {}) }, projectRef: { source: 'local', id: 'budget-regression' }, inputs: [], workspaceId: 'workspace-budget', connections: [],
+    input: { maxIterations, ...(stage6 ? { workspaceStage6: true } : {}), ...(stage7 ? { workspaceStage7: true } : {}), ...(checksEnabled ? { checksEnabled, requiredChecks, maxCheckRuns: 6 } : {}), ...extraInput }, projectRef: { source: 'local', id: 'budget-regression' }, inputs: [], workspaceId: 'workspace-budget', connections: [],
     grants: [{ id: 'grant-workspace', connectionId: 'local-fal', status: 'active', tools: ['llm.request'] }],
   })
 
@@ -84,6 +84,7 @@ async function runAgent(t, { responses, maxIterations = 4, onWorkspaceTool, onLl
   let finished = null
   while (!finished) {
     const message = await waitFor(() => true)
+    onMessage?.(message)
     if (message.type === 'hello') continue
     if (message.type === 'task.checkpoint') {
       onCheckpoint?.(message)
@@ -132,6 +133,23 @@ test('stage7 incomplete model JSON stops after two failures without spending the
   const value = await runAgent(t, { stage7: true, maxIterations: 24, responses: ['{"toolCalls":[', '{"toolCalls":['] })
   assert.equal(value.seen.llmCalls, 2); assert.equal(value.finished.payload.outcome, 'failed')
   assert.match(value.finished.payload.summary, /two incomplete JSON/u)
+})
+
+test('selected folder image refs are forwarded to the next model turn in capture order', async t => {
+  const ref = { artifactId: 'agent-folder-ref-test', revision: 1, checksum: 'c'.repeat(64) }
+  const seenRefs = []
+  const value = await runAgent(t, {
+    responses: [
+      { toolCalls: [{ tool: 'workspace.capture_image', arguments: { path: 'photo.jpg' } }], answer: '' },
+      { toolCalls: [], answer: 'I inspected the selected image.' },
+    ],
+    onLlmRequest: message => { seenRefs.push(message.payload.arguments.refs) },
+    onWorkspaceTool: message => message.payload.tool === 'workspace.capture_image'
+      ? { artifact: { ...ref, kind: 'image', caption: 'photo.jpg', mimeType: 'image/jpeg', sizeBytes: 10, mediaSrc: '/media/agent-folder-ref-test.jpg', provenance: 'reference' }, ref, source: { path: 'photo.jpg', name: 'photo.jpg', bytes: 10, mime: 'image/jpeg' } }
+      : { path: '.', entries: [] },
+  })
+  assert.equal(value.finished.payload.outcome, 'succeeded')
+  assert.deepEqual(seenRefs, [[], [ref]])
 })
 
 async function launchControlled(root, taskId, executionId, payload, { autoStart = true } = {}) {
@@ -249,6 +267,27 @@ test('stage6 emits a pure structured plan update without an extra model call', a
   assert.equal(value.seen.llmCalls, 1)
   assert.equal(value.finished.type, 'task.finished')
   assert.equal(value.finished.payload.outcome, 'succeeded')
+})
+
+test('stage6 refreshes scoped context for a dot-suffixed directory operation', async t => {
+  const contextPaths = []
+  const value = await runAgent(t, {
+    stage6: true,
+    maxIterations: 2,
+    responses: [
+      { toolCalls: [{ tool: 'workspace.list', arguments: { path: 'docs.v1' } }], answer: '' },
+      { toolCalls: [], answer: 'Done.' },
+    ],
+    onWorkspaceTool: message => {
+      if (message.payload.tool === 'workspace.project_context') {
+        contextPaths.push(message.payload.arguments.path)
+        return { path: message.payload.arguments.path, instructions: [], documents: [], entries: [], fingerprint: message.payload.arguments.path, truncated: false }
+      }
+      return { path: message.payload.arguments.path, entries: [] }
+    },
+  })
+  assert.equal(value.finished.payload.outcome, 'succeeded')
+  assert.ok(contextPaths.includes('docs.v1'), `scoped context paths: ${JSON.stringify(contextPaths)}`)
 })
 
 test('stage4 multi-file allowance runs eight bounded turns and keeps context inside the quoted ceiling', async t => {
@@ -522,7 +561,7 @@ test('stage6 survives another crash after reconciling a large in-flight response
         if (attempt === 0) {
           assert.equal(message.payload.state.phase, 'context')
           assert.deepEqual(message.payload.state.messages, originalMessages)
-          assert.deepEqual(message.payload.state.inFlightLlm, { operationId, iteration: 0 })
+          assert.deepEqual(message.payload.state.inFlightLlm, { operationId, iteration: 0, refs: [] })
           assert.ok(Buffer.byteLength(JSON.stringify(message)) < 256 * 1024, 'the large request must be serialized only once')
           checkpoint = message.payload
           session.child.kill()
@@ -580,3 +619,58 @@ test('stage6 long Unicode file reads keep every checkpoint and model message ins
   assert.equal(value.seen.llmCalls, 21)
   assert.equal(value.finished.payload.outcome, 'succeeded')
 })
+
+test('codex plan mode filters out mutating calls, emits bounded commentary, and admits list_board/list_models', async t => {
+  const seenProgress = []
+  let rejectedSecondCall = false
+  const value = await runAgent(t, {
+    stage6: true,
+    maxIterations: 4,
+    input: { assistantMode: 'plan', effort: 'high' },
+    responses: [
+      {
+        commentary: 'Reviewing canvas cards and available studio models.',
+        plan: { steps: [{ id: 'step-1', title: 'Inspect board and models', status: 'in_progress' }] },
+        toolCalls: [
+          { tool: 'workspace.list_board', arguments: { limit: 10 } },
+          { tool: 'workspace.list_models', arguments: { kind: 'image' } },
+          { tool: 'workspace.write_text', arguments: { path: 'should-not-run.txt', text: 'nope' } },
+        ],
+        answer: '',
+      },
+      {
+        toolCalls: [{ tool: 'workspace.write_text', arguments: { path: 'still-blocked.txt', text: 'nope' } }],
+        answer: 'Execution plan ready.',
+        actions: [{ kind: 'reply', title: 'Run this plan', text: 'Execute the approved plan above.', mode: 'send' }],
+      },
+    ],
+    onMessage: message => {
+      if (message.type === 'task.progress' && message.payload?.stageId?.startsWith('workspace-commentary-')) {
+        seenProgress.push(message.payload)
+      }
+    },
+    onWorkspaceTool: message => {
+      if (message.payload.tool === 'workspace.project_context') {
+        return { path: '.', fingerprint: 'plan-root', instructions: [], documents: [], entries: [], truncated: false }
+      }
+      if (message.payload.tool === 'workspace.list_board') {
+        return { revision: 1, totalCount: 1, matchedCount: 1, selectedCount: 0, counts: { image: 1 }, items: [{ id: 'i1', kind: 'image', title: 'Hero' }], truncated: false }
+      }
+      if (message.payload.tool === 'workspace.list_models') {
+        return { totalCount: 1, truncated: false, defaults: { image: 'chatgpt-image-2' }, models: [{ id: 'chatgpt-image-2', name: 'ChatGPT Image', kind: 'image' }] }
+      }
+      if (message.payload.tool === 'workspace.write_text') {
+        rejectedSecondCall = true
+        throw new Error('Write must not run in plan mode')
+      }
+      return {}
+    },
+  })
+  assert.equal(rejectedSecondCall, false)
+  assert.equal(seenProgress.length, 1)
+  assert.equal(seenProgress[0].status, 'running')
+  assert.ok(seenProgress[0].label.length <= 200)
+  assert.equal(value.finished.payload.outcome, 'succeeded')
+  assert.equal(value.finished.payload.output.reply, 'Execution plan ready.')
+})
+

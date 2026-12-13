@@ -10,7 +10,7 @@ export interface ConflictRecoveryProject {
 export type ConflictRecoveryStatus = 'saved' | 'needs-retry'
 
 /** Why the local snapshot is waiting for an explicit user decision. */
-export type ProjectConflictReason = 'version-conflict' | 'invalid-snapshot'
+export type ProjectConflictReason = 'version-conflict' | 'invalid-snapshot' | 'mcp-rebase'
 
 export interface ProjectConflictSnapshot {
   local: CanvasDoc

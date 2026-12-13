@@ -1,6 +1,13 @@
 /** The displayed response budget and the provider output cap must agree. */
 export const ASSISTANT_MAX_OUTPUT_TOKENS = 4_096
 
+/** Reasoning models share `max_tokens` with internal reasoning tokens on OpenRouter. */
+export const ASSISTANT_REASONING_MAX_OUTPUT_TOKENS = 16_384
+
+export function assistantMaxOutputTokens(model?: { defaults?: { reasoning?: unknown } } | null): number {
+  return model?.defaults?.reasoning === true ? ASSISTANT_REASONING_MAX_OUTPUT_TOKENS : ASSISTANT_MAX_OUTPUT_TOKENS
+}
+
 /** Quote task data as one physical line so embedded headings cannot open a new block. */
 export function quoteAssistantData(value: unknown): string {
   const json = JSON.stringify(value)

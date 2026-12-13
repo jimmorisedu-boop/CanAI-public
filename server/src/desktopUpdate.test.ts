@@ -6,6 +6,7 @@ import http from 'node:http'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { deflateRawSync } from 'node:zlib'
 import { applyUpdate } from './desktopUpdateHelper.mjs'
 import { createDesktopUpdateService, extractSafeZip, validateReleaseManifest } from './desktopUpdate.js'
 import { desktopUpdatePolicy, type DesktopUpdatePolicy } from './desktopUpdatePolicy.js'
@@ -596,4 +597,138 @@ test('service reconciles a dead restarting helper instead of polling forever', a
   const saved = JSON.parse(await fs.readFile(statePath, 'utf8')) as { status?: { phase?: string; code?: string } }
   assert.equal(saved.status?.phase, 'error')
   assert.equal(saved.status?.code, 'update-interrupted')
+})
+
+test('extractSafeZip rejects Windows reserved names, trailing dots, colons, case-insensitive dupes, and inflated size bombs', async (t) => {
+  const root = await fixture(t)
+  for (const [idx, unsafeName] of ['CanAI/CON', 'CanAI/aux.txt', 'CanAI/file.', 'CanAI/file ', 'CanAI/foo:bar'].entries()) {
+    await assert.rejects(
+      () => extractSafeZip(zip([{ name: 'CanAI/package.json', data: '{}' }, { name: unsafeName, data: 'x' }]), path.join(root, `unsafe-${idx}`)),
+      /Unsafe archive path/u,
+      unsafeName,
+    )
+  }
+  await assert.rejects(
+    () => extractSafeZip(zip([{ name: 'CanAI/File.txt', data: 'a' }, { name: 'canai/file.txt', data: 'b' }]), path.join(root, 'dupe')),
+    /Duplicate archive path/u,
+  )
+
+  // Deflated entry whose header falsely claims uncompressedSize=4 while stream inflates to 200 bytes.
+  const nameBytes = Buffer.from('CanAI/bomb.txt')
+  const compressed = deflateRawSync(Buffer.alloc(200, 65))
+  const local = Buffer.alloc(30 + nameBytes.length + compressed.length)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(20, 4)
+  local.writeUInt16LE(8, 8)
+  local.writeUInt32LE(compressed.length, 18)
+  local.writeUInt32LE(4, 22)
+  local.writeUInt16LE(nameBytes.length, 26)
+  nameBytes.copy(local, 30)
+  compressed.copy(local, 30 + nameBytes.length)
+  const central = Buffer.alloc(46 + nameBytes.length)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt16LE(20, 4)
+  central.writeUInt16LE(20, 6)
+  central.writeUInt16LE(8, 8)
+  central.writeUInt32LE(compressed.length, 20)
+  central.writeUInt32LE(4, 24)
+  central.writeUInt16LE(nameBytes.length, 28)
+  central.writeUInt32LE(0, 42)
+  nameBytes.copy(central, 46)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(1, 8)
+  eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(central.length, 12)
+  eocd.writeUInt32LE(local.length, 16)
+  const bombZip = Buffer.concat([local, central, eocd])
+  await assert.rejects(
+    () => extractSafeZip(bombZip, path.join(root, 'bomb'), { maxBytes: 100 }),
+    (err: unknown) => (err as { code?: string }).code === 'invalid-archive',
+  )
+})
+
+test('applyUpdate preserves protected paths case-insensitively and release updater rejects http origins, invalid JSON, and untrusted redirects', async (t) => {
+  const root = await fixture(t)
+  await fs.mkdir(path.join(root, 'server', 'data'), { recursive: true })
+  await fs.writeFile(path.join(root, 'server', 'data', 'sentinel.txt'), 'keep')
+  const stage = path.join(root, 'stage')
+  await fs.mkdir(path.join(stage, 'Server', 'Data'), { recursive: true })
+  await fs.writeFile(path.join(stage, 'Server', 'app.txt'), 'updated')
+  await fs.writeFile(path.join(stage, 'Server', 'Data', 'overwrite.txt'), 'bad')
+  await applyUpdate({
+    rootDir: root, dataDir: path.join(root, 'server', 'data'), stageRoot: stage,
+    statePath: path.join(root, 'server', 'data', 'desktop-update.json'),
+    target: 'b'.repeat(40), edition: 'local', expectedCurrent: null, currentVersion: '1.0.0', currentDate: null,
+    latest: { version: '1.1.0', commit: 'b'.repeat(40), date: null, notes: [], target: 'b'.repeat(40) },
+    oldPid: 0, port: 1, platform: 'win32', arch: 'x64', managedPaths: ['Server'], protectedPaths: ['server/data'],
+    launcher: { windows: 'start.ps1', macos: 'start.command' },
+  }, { waitForExit: async () => {}, launch: async () => {}, health: async () => ({}) })
+  assert.equal(await fs.readFile(path.join(root, 'server', 'data', 'sentinel.txt'), 'utf8'), 'keep')
+  await assert.rejects(() => fs.access(path.join(root, 'Server', 'Data', 'overwrite.txt')))
+
+  // Full edition commit check rejects case-insensitive protected paths too.
+  git(root, ['init', '-q', '-b', 'main'])
+  git(root, ['config', 'user.name', 'CanAI test'])
+  git(root, ['config', 'user.email', 'test@canai.invalid'])
+  await fs.mkdir(path.join(root, 'Server', 'Data'), { recursive: true })
+  await fs.writeFile(path.join(root, 'Server', 'Data', 'tracked'), 'old')
+  git(root, ['add', '.'])
+  git(root, ['commit', '-qm', 'base'])
+  const baseCommit = git(root, ['rev-parse', 'HEAD'])
+  await fs.writeFile(path.join(root, 'Server', 'Data', 'tracked'), 'new')
+  git(root, ['add', '.'])
+  git(root, ['commit', '-qm', 'touch protected'])
+  const badCommit = git(root, ['rev-parse', 'HEAD'])
+  git(root, ['reset', '--hard', '-q', baseCommit])
+  await assert.rejects(
+    () => applyUpdate({
+      rootDir: root, dataDir: path.join(root, 'server', 'data'), stageRoot: path.join(root, 'unused'),
+      statePath: path.join(root, 'server', 'data', 'desktop-update.json'),
+      target: badCommit, edition: 'full', expectedCurrent: baseCommit, currentVersion: '1.0.0', currentDate: null,
+      latest: { version: '1.1.0', commit: badCommit, date: null, notes: [], target: badCommit },
+      oldPid: 0, port: 1, platform: 'win32', arch: 'x64', managedPaths: ['Server'], protectedPaths: ['server/data'],
+      launcher: { windows: 'start.ps1', macos: 'start.command' },
+    }, { waitForExit: async () => {}, command: async (_file: string, args: string[], cwd: string) => git(cwd, args), launch: async () => {}, health: async () => ({}) }),
+    /protected path/u,
+  )
+
+  const gitService = createDesktopUpdateService({
+    rootDir: root, dataDir: path.join(root, 'server', 'data'), policy: fullUpdatePolicy,
+    platform: 'win32', arch: 'x64',
+    current: () => ({ version: '1.0.0', commit: '1'.repeat(40), date: null }),
+    git: async (args) => args.includes('get-url') ? 'http://github.com/jimmorisedu-boop/CanAI.git' : '1'.repeat(40),
+  })
+  const originStatus = await gitService.check()
+  assert.equal(originStatus.phase, 'error')
+  assert.equal(originStatus.code, 'wrong-origin')
+
+  const localPolicy: DesktopUpdatePolicy = {
+    ...desktopUpdatePolicy,
+    edition: 'local',
+    source: { kind: 'release', owner: 'jimmorisedu-boop', repository: 'CanAI-public', manifestAsset: 'update-manifest.json' },
+  }
+  const badJsonService = createDesktopUpdateService({
+    rootDir: root, dataDir: path.join(root, 'server', 'data'), policy: localPolicy,
+    platform: 'win32', arch: 'x64',
+    current: () => ({ version: '1.0.0', commit: '1'.repeat(40), date: null }),
+    fetcher: (async () => new Response('{not-json', { status: 200 })) as typeof fetch,
+  })
+  const jsonStatus = await badJsonService.check()
+  assert.equal(jsonStatus.phase, 'error')
+  assert.equal(jsonStatus.code, 'invalid-release')
+
+  const redirectService = createDesktopUpdateService({
+    rootDir: root, dataDir: path.join(root, 'server', 'data'), policy: localPolicy,
+    platform: 'win32', arch: 'x64',
+    current: () => ({ version: '1.0.0', commit: '1'.repeat(40), date: null }),
+    fetcher: (async () => {
+      const res = new Response('{}', { status: 200 })
+      Object.defineProperty(res, 'url', { value: 'https://evil.example/api' })
+      return res
+    }) as typeof fetch,
+  })
+  const redirectStatus = await redirectService.check()
+  assert.equal(redirectStatus.phase, 'error')
+  assert.equal(redirectStatus.code, 'invalid-release')
 })

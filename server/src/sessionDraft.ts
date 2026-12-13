@@ -17,7 +17,8 @@ import { config } from './config.js'
 // картинка попадает в json (первые три закрыты в canvasSnapshot и archive).
 
 const MAX_PROMPT_CHARS = 8000
-const MAX_REFS = 12
+// Keep enough manual references to restore a Seedance 2.5 50-item setup.
+const MAX_REFS = 50
 const MAX_SELECTION = 200
 const MAX_PARAM_KEYS = 30
 const MAX_TEXT_REF_CHARS = 4000

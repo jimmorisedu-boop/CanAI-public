@@ -54,7 +54,7 @@ test('failed test remains before a later passed test and build', () => {
 test('transport/local gates are separate from check failures', () => {
   assert.equal(isLocalProjectChecksGate('local:project-1'), true)
   assert.equal(isLocalProjectChecksGate('project-1'), true)
-  assert.equal(isLocalProjectChecksGate('cloud:project-1'), false)
+  assert.equal(isLocalProjectChecksGate('cloud:project-1'), true)
   assert.equal(isLocalProjectChecksGate('tablet:project-1'), false)
   assert.equal(isLocalProjectChecksGate(undefined), false)
   assert.equal(hasProjectChecks(message({ workspaceChecksEnabled: true })), true)

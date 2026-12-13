@@ -19,16 +19,25 @@ async function cacheBytes(): Promise<number> {
     ...(job.target?.kind === 'prompt-chat' ? job.target.preparation?.mediaReview?.batches.flatMap(batch => batch.files.map(file => file.ref)) ?? [] : []),
   ]))
   let total = 0
+  const statIfPresent = async (file: string) => {
+    try { return await fs.stat(file) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  }
   for (const name of await fs.readdir(root)) {
     if (/^[a-f0-9]{64}\.json$/u.test(name) && !pinned.has(prefix + name.slice(0, -5))) {
-      const file = path.join(root, name), info = await fs.stat(file)
+      const file = path.join(root, name), info = await statIfPresent(file)
+      if (!info) continue
       if (Date.now() - info.mtimeMs > 7 * 86400_000) {
         const metadata = JSON.parse(await fs.readFile(file, 'utf8')) as { source?: unknown }
         if (metadata.source) await fs.rm(file)
       }
     }
     if (!/^[a-f0-9]{64}\.bin$/u.test(name)) continue
-    const file = path.join(root, name), info = await fs.stat(file)
+    const file = path.join(root, name), info = await statIfPresent(file)
+    if (!info) continue
     if (!pinned.has(prefix + name.slice(0, -4)) && Date.now() - info.mtimeMs > 7 * 86400_000) {
       await fs.rm(file)
       await fs.rm(path.join(root, name.replace(/\.bin$/u, '.json')), { force: true })

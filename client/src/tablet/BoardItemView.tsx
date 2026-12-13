@@ -28,6 +28,14 @@ import { tabletVideoActionsStyle } from './tabletVideoActions'
 import { tabletSystemMessage, tabletSystemStatus } from './tabletSystemMessage'
 import { MediaPlaybackControls } from '../ui/MediaPlaybackControls'
 import { cachedVideoStillDataUrl, rememberVideoStill } from '../spaces/canvas/konva/videoStillFrame'
+import { useCanvasTheme } from '../spaces/canvas/konva/canvasTheme'
+import {
+  buildPenOutlinePoints,
+  centerlineToSvgPath,
+  decodeInkPoints,
+  outlineToSvgPath,
+} from '../spaces/canvas/konva/inkEngine'
+import { resolveInkColor } from '../spaces/canvas/konva/inkPalette'
 import { useT } from '../i18n/context.js'
 
 
@@ -143,6 +151,7 @@ export function BoardItemView({
   selectionMode = false,
   groupSelected = false,
   controlsHidden = false,
+  erasing = false,
   onDetails,
   readOnly = false,
   playbackOnly = readOnly,
@@ -156,6 +165,7 @@ export function BoardItemView({
   selectionMode?: boolean
   groupSelected?: boolean
   controlsHidden?: boolean
+  erasing?: boolean
   onDetails?(id: string): void
   readOnly?: boolean
   playbackOnly?: boolean
@@ -163,6 +173,7 @@ export function BoardItemView({
   store: CanvasStore
 }) {
   const t = useT()
+  const theme = useCanvasTheme()
   const videoRef = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
   const videoRecovery = useRef<ReturnType<typeof watchTabletVideo> | null>(null)
@@ -196,10 +207,12 @@ export function BoardItemView({
     return () => events.forEach((name) => video.removeEventListener(name, update))
   }, [videoSrc, selected])
 
+  const isInk = !placeholder && item.kind === 'ink'
   return (
     <div
-      className={`tablet-item ${selected ? 'selected' : ''}`}
+      className={`tablet-item ${selected ? 'selected' : ''}${isInk ? ' tablet-item-ink' : ''}`}
       data-item-id={item.id}
+      data-erasing={erasing || undefined}
       role="group"
       aria-label={`${placeholder ? item.label : boardObjectLabel(item)}${selected ? `, ${t('selected')}` : ''}`}
       style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
@@ -280,7 +293,41 @@ export function BoardItemView({
             <strong>{item.link?.title ?? item.link?.url ?? 'link'}</strong>
             <span>{item.link?.provider ?? ''}</span>
           </div>
-        ) : (
+        ) : item.kind === 'ink' && item.ink ? (() => {
+          const ink = item.ink
+          const pts = decodeInkPoints({ w: item.w, h: item.h, ink }, 0, 0)
+          const resolvedColor = resolveInkColor(ink.color, theme)
+          return (
+            <div className="tablet-ink-item">
+              <svg
+                className="tablet-ink-svg"
+                viewBox={`0 0 ${item.w} ${item.h}`}
+                width={item.w}
+                height={item.h}
+                style={{ overflow: 'visible' }}
+                aria-hidden="true"
+              >
+                {ink.tool === 'pen' ? (
+                  <path
+                    d={outlineToSvgPath(buildPenOutlinePoints(pts, ink.size))}
+                    fill={resolvedColor}
+                    opacity={ink.opacity}
+                  />
+                ) : (
+                  <path
+                    d={centerlineToSvgPath(pts)}
+                    fill="none"
+                    stroke={resolvedColor}
+                    strokeWidth={ink.size}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity={ink.opacity}
+                  />
+                )}
+              </svg>
+            </div>
+          )
+        })() : (
           <div
             className="tablet-text"
             style={{

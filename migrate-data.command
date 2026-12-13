@@ -69,11 +69,10 @@ fi
 
 # 2. Обе версии обязаны стоять: копировать из-под работающего сервера нельзя —
 # он пишет доску прямо в этот момент, и копия вышла бы с дырой.
-for folder in "$OLD" "$HERE"; do
-  if [ -x "$folder/stop.command" ]; then
-    "$folder/stop.command" || fail "CanAI in “$folder” could not be stopped. Close its window and run the copy again."
-  fi
-done
+if [ -x "$HERE/stop.command" ]; then
+  CANAI_DATA_DIR="$OLD_DATA" "$HERE/stop.command" || fail "CanAI in “$OLD” could not be stopped. Close its window and run the copy again."
+  CANAI_DATA_DIR="$HERE/server/data" "$HERE/stop.command" || fail "CanAI in “$HERE” could not be stopped. Close its window and run the copy again."
+fi
 
 # 3. То, что уже есть в новой папке, — в сторону, а не в корзину.
 stamp="$(date '+%Y-%m-%d_%H-%M-%S')"

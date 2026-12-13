@@ -42,6 +42,7 @@ const RULES: readonly Rule[] = [
   // Доски.
   { methods: ['GET', 'POST'], pattern: /^\/projects$/ },
   { methods: ['PATCH', 'DELETE'], pattern: new RegExp(`^/projects/${ID}$`) },
+  { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/events$`) },
   { methods: ['GET'], pattern: new RegExp(`^/projects/${ID}/versions$`) },
   { methods: ['POST'], pattern: new RegExp(`^/projects/${ID}/versions/${ID}/restore$`) },
   // Board workspace documents are ordinary local project material. Cloud
@@ -65,7 +66,7 @@ const RULES: readonly Rule[] = [
   // Правка клипа: обрезка, резы, кадр, звук, волна. Это обычные операции над
   // файлом доски — их место там же, где и сам файл. Докачка ffmpeg (prepare)
   // остаётся за столом: она пишет в runtime/.
-  { methods: ['POST'], pattern: /^\/media\/(extract-audio|audio-peaks|probe-video|detect-shots|cut-video|mux-audio)$/ },
+  { methods: ['POST'], pattern: /^\/media\/(extract-audio|audio-peaks|probe-video|detect-shots|cut-video|mux-audio|assemble-video)$/ },
 
   // Генерация и её задачи.
   { methods: ['POST'], pattern: /^\/generate$/ },
@@ -90,7 +91,7 @@ const RULES: readonly Rule[] = [
   { methods: ['GET', 'POST'], pattern: /^\/prompt-chats$/ },
   { methods: ['PATCH'], pattern: /^\/prompt-chats\/preferences$/ },
   { methods: ['GET'], pattern: /^\/prompt-chats\/trash$/ },
-  { methods: ['GET', 'DELETE'], pattern: new RegExp(`^/prompt-chats/${ID}$`) },
+  { methods: ['GET', 'PATCH', 'DELETE'], pattern: new RegExp(`^/prompt-chats/${ID}$`) },
   { methods: ['POST'], pattern: new RegExp(`^/prompt-chats/${ID}/(activate|estimate|messages|history|history/events|restore)$`) },
   { methods: ['GET'], pattern: /^\/assistants$/ },
   // Включить и выключить помощника: ради этого ряд помощников на планшете и

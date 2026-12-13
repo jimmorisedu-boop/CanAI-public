@@ -5,18 +5,16 @@ export interface FalConnectionPresentation {
   tone: 'neutral' | 'success' | 'warning'
 }
 
-const CONNECTION_PRESENTATIONS: Record<FalConnectionState, FalConnectionPresentation> = {
-  loading: { label: t('Checking settings…'), tone: 'neutral' },
-  disconnected: { label: t('Not connected'), tone: 'neutral' },
-  connected: { label: t('Connected'), tone: 'success' },
-  unverified: {
-    label: t('Key saved, but the connection could not be checked'),
-    tone: 'warning',
-  },
-}
-
 export function falConnectionPresentation(state: FalConnectionState): FalConnectionPresentation {
-  return CONNECTION_PRESENTATIONS[state]
+  switch (state) {
+    case 'loading': return { label: t('Checking settings…'), tone: 'neutral' }
+    case 'disconnected': return { label: t('Not connected'), tone: 'neutral' }
+    case 'connected': return { label: t('Connected'), tone: 'success' }
+    case 'unverified': return {
+      label: t('Key saved, but the connection could not be checked'),
+      tone: 'warning',
+    }
+  }
 }
 
 export function editorDisplayName(editorPath: string): string {

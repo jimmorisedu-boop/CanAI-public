@@ -14,7 +14,7 @@ export interface RulerTick {
   label?: string
 }
 
-export const MIN_WINDOW_SPAN_S = 1
+export const MIN_WINDOW_SPAN_S = 0.25
 export const MAX_TIME_ZOOM = 16
 export const SNAP_THRESHOLD_PX = 6
 

@@ -75,3 +75,52 @@ test('незакрытый экранирующий знак в конце пр�
   assert.equal(decodeJsonStringBody('конец обрыва\\'), 'конец обрыва')
   assert.equal(decodeJsonStringBody('\\u0410\\u0411'), 'АБ')
 })
+
+test('оборванный ответ с reply помечается truncated: true, а полный — без флага', () => {
+  const truncated = parsePromptChatResponse('{"reply":"Сценарий\\nГотово до обрыва","actions":[{"kind":"prepare-generation"')
+  assert.equal(truncated.reply, 'Сценарий\nГотово до обрыва')
+  assert.equal(truncated.truncated, true)
+
+  const complete = parsePromptChatResponse('{"reply":"Готово","actions":[]}')
+  assert.equal(complete.reply, 'Готово')
+  assert.equal(complete.truncated, undefined)
+})
+
+test('хвостовой fenced JSON-блок actions/memoryUpdates без reply выносится в карточки и вырезается из текста', () => {
+  const payload = {
+    memoryUpdates: [],
+    actions: [
+      {
+        kind: 'download-external-links',
+        title: 'Скачать внешние ссылки',
+        links: [{ id: 'link_77a7c61e161780aa', label: 'Картинки отдельно', host: 'drive.google.com', sourcePath: 'Brief.pptx', slide: 2 }],
+      },
+      { kind: 'reply', title: 'Уточнить пэкшот', text: 'В финальном пэкшоте: ', mode: 'draft' },
+    ],
+  }
+  const raw = `## Слайды 21–26\n\nСлоган: «Актибио. Здоровое отношение к жизни!»\n\n${FENCE}json\n${JSON.stringify(payload)}\n${FENCE}`
+  const parsed = parsePromptChatResponse(raw)
+  assert.equal(parsed.reply, '## Слайды 21–26\n\nСлоган: «Актибио. Здоровое отношение к жизни!»')
+  assert.ok(!parsed.reply.includes('memoryUpdates'))
+  assert.equal(parsed.actions?.length, 2)
+  assert.equal(parsed.actions?.[0]?.kind, 'download-external-links')
+  assert.equal(parsed.actions?.[1]?.kind, 'reply')
+})
+
+test('хвостовой unfenced JSON actions без reply тоже разбирается и очищается', () => {
+  const raw = 'Готовый текст ответа.\n\n{"actions":[{"kind":"reply","title":"Дальше","text":"Продолжить"}]}'
+  const parsed = parsePromptChatResponse(raw)
+  assert.equal(parsed.reply, 'Готовый текст ответа.')
+  assert.equal(parsed.actions?.length, 1)
+  assert.equal(parsed.actions?.[0]?.kind, 'reply')
+})
+
+test('посторонний JSON-блок с неизвестными ключами не вырезается из ответа', () => {
+  const custom = `Пример схемы:\n\n${FENCE}json\n{"actions":[{"kind":"reply","title":"Ок","text":"Ок"}],"customKey":1}\n${FENCE}`
+  const parsedCustom = parsePromptChatResponse(custom)
+  assert.equal(parsedCustom.reply, custom)
+  assert.equal(parsedCustom.actions, undefined)
+
+  const items = `Пример данных:\n\n${FENCE}json\n{"items":[1,2,3]}\n${FENCE}`
+  assert.equal(parsePromptChatResponse(items).reply, items)
+})

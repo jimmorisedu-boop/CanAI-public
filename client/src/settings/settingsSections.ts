@@ -9,7 +9,7 @@
 export type SettingsSectionId =
   | 'general'
   | 'generation'
-  | 'agents'
+  | 'mcp'
   | 'editor'
   | 'components'
   | 'remote'
@@ -25,7 +25,7 @@ export interface SettingsSectionInfo {
 export const SETTINGS_SECTIONS: SettingsSectionInfo[] = [
   { id: 'general', label: 'General', summary: 'Canvas, images, and price confirmations' },
   { id: 'generation', label: 'fal.ai and models', summary: 'Key, default models, and local fal.ai catalog' },
-  { id: 'agents', label: 'Agents', summary: 'Packages, trust, and portable runtime for local tasks' },
+  { id: 'mcp', label: 'MCP', summary: 'Control the canvas from external AI apps like Claude or Cursor' },
   { id: 'editor', label: 'External editor', summary: 'External program opened with F2 for image editing' },
   { id: 'components', label: 'Components', summary: 'Video and audio processing, site sign-in, face comparison' },
   { id: 'remote', label: 'Tablet access', summary: 'Work on the same board from another device' },

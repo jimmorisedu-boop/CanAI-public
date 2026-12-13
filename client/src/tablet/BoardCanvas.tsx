@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
-import { useCameraVersion, useContentVersion } from '../spaces/canvas/konva/useStore'
+import { useCameraVersion, useContentVersion, useItemFocusVersion } from '../spaces/canvas/konva/useStore'
+import { itemAabb } from '../spaces/canvas/konva/geometry'
 import { boardLockKey, lockedIdsFromKey } from './boardLocks'
 import { GESTURE_FRAME_MS } from '../spaces/canvas/konva/groupDrag'
 import {
@@ -35,6 +36,25 @@ import { createPortal } from 'react-dom'
 import { usePortalTarget } from '../ui/usePortalTarget'
 import { createGestureAdmission } from '../spaces/canvas/konva/gestureAdmission'
 import { bindBoardPointerRecovery, releaseBoardPointers } from './boardPointerRecovery'
+import type { DrawToolMode } from '../spaces/canvas/konva/InkControls'
+import type { InkColor, InkTool } from '../spaces/canvas/konva/types'
+import { useCanvasTheme } from '../spaces/canvas/konva/canvasTheme'
+import {
+  appendInkSample,
+  buildPenOutlinePoints,
+  centerlineToSvgPath,
+  finalizeInkItem,
+  normalizeSamplePressure,
+  outlineToSvgPath,
+  type InkSample,
+} from '../spaces/canvas/konva/inkEngine'
+import { segmentHitsInkItem } from '../spaces/canvas/konva/inkHitTest'
+import {
+  INK_HIGHLIGHTER_OPACITY,
+  resolveInkColor,
+  worldStrokeSize,
+} from '../spaces/canvas/konva/inkPalette'
+import { runWithBoardLease } from '../spaces/canvas/konva/boardLeaseActions'
 import { useT } from '../i18n/context.js'
 
 
@@ -57,6 +77,12 @@ export function BoardCanvas({
   multiSelect,
   showObjects = false,
   chromeHidden = false,
+  drawTool = 'select',
+  inkColor = 'auto',
+  inkSizeScreen = 4.5,
+  inkVisible = true,
+  fingerDraw = true,
+  onPencilDetected,
   onLongPress,
   onDoubleTap,
   onBackgroundTap,
@@ -70,6 +96,12 @@ export function BoardCanvas({
   multiSelect?: boolean
   showObjects?: boolean
   chromeHidden?: boolean
+  drawTool?: DrawToolMode
+  inkColor?: InkColor
+  inkSizeScreen?: number
+  inkVisible?: boolean
+  fingerDraw?: boolean
+  onPencilDetected?(): void
   onLongPress(itemId: string, at: Point): void
   onDoubleTap?(itemId: string): void
   onBackgroundTap?(): void
@@ -78,6 +110,7 @@ export function BoardCanvas({
   onResizeGesture?(itemId: string, at: Point): void
 }) {
   const t = useT()
+  const theme = useCanvasTheme()
   const hostRef = useRef<HTMLDivElement>(null)
   const history = useBoardHistory()
   const [viewport, setViewport] = useState({ w: 1024, h: 768 })
@@ -88,6 +121,7 @@ export function BoardCanvas({
   const fittedRef = useRef(false)
   useContentVersion(store)
   useCameraVersion(store)
+  useItemFocusVersion(store)
   // Из совместной работы доске нужен только набор закрытых объектов: кадры
   // чужих курсоров её больше не перерисовывают (пункт 3.8, С-9).
   const lockKey = useSyncExternalStore(store.subscribeCollaboration, () => boardLockKey(store))
@@ -136,6 +170,60 @@ export function BoardCanvas({
   const selectionFrame = useRef<number | null>(null)
   const marquee = useRef<{ pointerId: number; from: Point; to: Point; base: string[]; pen: boolean } | null>(null)
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const inkStroke = useRef<{
+    pointerId: number
+    pointerType: string
+    mode: Exclude<DrawToolMode, 'select'>
+    style: { tool: InkTool; color: InkColor; size: number; opacity: number }
+    samples: InkSample[]
+    prevErase: Point | null
+  } | null>(null)
+  const erasingSet = useRef<Set<string>>(new Set())
+  const [erasingIds, setErasingIds] = useState<ReadonlySet<string>>(new Set())
+  const [liveInk, setLiveInk] = useState<{
+    tool: InkTool
+    color: InkColor
+    size: number
+    opacity: number
+    samples: InkSample[]
+  } | null>(null)
+  const inkRaf = useRef<number | null>(null)
+  const cancelInkStroke = () => {
+    if (inkRaf.current !== null) {
+      window.cancelAnimationFrame(inkRaf.current)
+      inkRaf.current = null
+    }
+    inkStroke.current = null
+    setLiveInk(null)
+    if (erasingSet.current.size > 0) {
+      erasingSet.current = new Set()
+      setErasingIds(new Set())
+    }
+  }
+  const scheduleLiveInk = () => {
+    if (inkRaf.current !== null) return
+    inkRaf.current = window.requestAnimationFrame(() => {
+      inkRaf.current = null
+      const active = inkStroke.current
+      if (!active || active.mode === 'eraser' || active.samples.length === 0) {
+        setLiveInk(null)
+        return
+      }
+      setLiveInk({ ...active.style, samples: [...active.samples] })
+    })
+  }
+  const markTabletErased = (from: Point, to: Point) => {
+    const radius = 12 / Math.max(0.15, store.getCamera().scale)
+    let added = false
+    for (const item of store.getItems()) {
+      if (item.kind !== 'ink' || erasingSet.current.has(item.id)) continue
+      if (segmentHitsInkItem(item, from, to, radius)) {
+        erasingSet.current.add(item.id)
+        added = true
+      }
+    }
+    if (added) setErasingIds(new Set(erasingSet.current))
+  }
   const rectangle = (from: Point, to: Point) => ({ x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) })
   const clearMarquee = () => { marquee.current = null; setMarqueeRect(null) }
   const startMarquee = (pointerId: number, point: Point, pen: boolean) => {
@@ -186,12 +274,15 @@ export function BoardCanvas({
     if (fittedRef.current || items.length === 0 || viewport.w < 2) return
     const current = store.getCamera()
     fittedRef.current = true
-    if (current.x === 0 && current.y === 0 && current.scale === 1) {
+    if (current.x === 0 && current.y === 0 && current.scale === 1 && !store.getItemFocus()) {
       store.setCamera(fitCamera(items, viewport))
     }
   }, [items, viewport, store])
 
-  const board = useMemo(() => [...items, ...pending], [items, pending])
+  const board = useMemo(
+    () => [...(inkVisible ? items : items.filter((item) => item.kind !== 'ink')), ...pending],
+    [items, pending, inkVisible],
+  )
   const visible = useMemo(
     () => visibleOnScreen(board, camera, viewport, selected),
     [board, camera, viewport, selected],
@@ -337,6 +428,7 @@ export function BoardCanvas({
     pointers.current.set(event.pointerId, point)
 
     if (pointers.current.size >= 3 || historyGesture.current) {
+      cancelInkStroke()
       clearMarquee()
       historyGesture.current = true
       dragAdmission.current.cancel()
@@ -351,6 +443,60 @@ export function BoardCanvas({
       clearLongPress()
       store.setGuides([])
       return
+    }
+
+    const drawingActive = drawTool !== 'select' && !readOnly
+    if (drawingActive) {
+      if (event.pointerType === 'pen') onPencilDetected?.()
+      const shouldDraw = event.pointerType === 'pen'
+        || (event.pointerType === 'mouse' && event.button === 0)
+        || (event.pointerType === 'touch' && fingerDraw)
+
+      if (shouldDraw && pointers.current.size === 1) {
+        clearLongPress()
+        const world = screenToWorld(store.getCamera(), point)
+        if (drawTool === 'eraser') {
+          erasingSet.current = new Set()
+          setErasingIds(new Set())
+          inkStroke.current = {
+            pointerId: event.pointerId,
+            pointerType: event.pointerType,
+            mode: 'eraser',
+            style: { tool: 'pen', color: inkColor, size: 10, opacity: 1 },
+            samples: [],
+            prevErase: world,
+          }
+          markTabletErased(world, world)
+          return
+        }
+        const tool: InkTool = drawTool === 'highlighter' ? 'highlighter' : 'pen'
+        const worldSize = worldStrokeSize(inkSizeScreen, store.getCamera().scale)
+        const opacity = tool === 'highlighter' ? INK_HIGHLIGHTER_OPACITY : 1
+        const pressure = normalizeSamplePressure(event.pressure, event.pointerType, undefined, {
+          x: world.x,
+          y: world.y,
+          t: event.timeStamp,
+        })
+        const initial: InkSample = { x: world.x, y: world.y, pressure, t: event.timeStamp }
+        inkStroke.current = {
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          mode: drawTool,
+          style: { tool, color: inkColor, size: worldSize, opacity },
+          samples: [initial],
+          prevErase: null,
+        }
+        setLiveInk({ tool, color: inkColor, size: worldSize, opacity, samples: [initial] })
+        return
+      }
+
+      if (pointers.current.size >= 2) {
+        cancelInkStroke()
+      } else if (!shouldDraw && event.pointerType === 'touch') {
+        pan.current = { from: point, camera: store.getCamera(), moved: false }
+        clearLongPress()
+        return
+      }
     }
 
     // Pencil с удержанным пальцем рисует рамку, а не начинает щипок.
@@ -378,7 +524,7 @@ export function BoardCanvas({
       return
     }
 
-    const hit = hitTest(board, screenToWorld(store.getCamera(), point))
+    const hit = hitTest(board, screenToWorld(store.getCamera(), point), store.getCamera().scale)
     if (hit) {
       const hitItem = board.find((candidate) => candidate.id === hit)
       const tap: TapRecord = { itemId: hit, at: point, timestamp: Date.now() }
@@ -479,6 +625,34 @@ export function BoardCanvas({
     if (!pointers.current.has(event.pointerId)) return
     pointers.current.set(event.pointerId, point)
     if (historyGesture.current) return
+    if (inkStroke.current && inkStroke.current.pointerId === event.pointerId) {
+      const world = screenToWorld(store.getCamera(), point)
+      if (inkStroke.current.mode === 'eraser') {
+        const prev = inkStroke.current.prevErase ?? world
+        inkStroke.current.prevErase = world
+        markTabletErased(prev, world)
+        return
+      }
+      const prevSamples = inkStroke.current.samples
+      const prev = prevSamples[prevSamples.length - 1]
+      const pressure = normalizeSamplePressure(event.pressure, event.pointerType, prev, {
+        x: world.x,
+        y: world.y,
+        t: event.timeStamp,
+      })
+      const minDist = 1.5 / Math.max(0.15, store.getCamera().scale)
+      const nextSamples = appendInkSample(
+        prevSamples,
+        { x: world.x, y: world.y, pressure, t: event.timeStamp },
+        minDist,
+        event.shiftKey,
+      )
+      if (nextSamples !== prevSamples) {
+        inkStroke.current.samples = nextSamples
+        scheduleLiveInk()
+      }
+      return
+    }
     if (marquee.current) {
       if (event.pointerId === marquee.current.pointerId) {
         marquee.current.to = screenToWorld(store.getCamera(), point)
@@ -528,6 +702,29 @@ export function BoardCanvas({
     if (historyGesture.current) {
       store.getCollaboration()?.setPreview(null)
       if (pointers.current.size === 0) historyGesture.current = false
+      return
+    }
+    if (inkStroke.current && inkStroke.current.pointerId === event.pointerId) {
+      const active = inkStroke.current
+      if (inkRaf.current !== null) {
+        window.cancelAnimationFrame(inkRaf.current)
+        inkRaf.current = null
+      }
+      inkStroke.current = null
+      setLiveInk(null)
+      if (active.mode === 'eraser') {
+        const doomed = [...erasingSet.current]
+        erasingSet.current = new Set()
+        setErasingIds(new Set())
+        if (doomed.length > 0) {
+          runWithBoardLease(store, doomed, () => store.removeItems(doomed))
+        }
+        return
+      }
+      const finalized = finalizeInkItem(active.samples, active.style)
+      if (finalized) {
+        store.addInkItem(finalized)
+      }
       return
     }
     if (marquee.current) {
@@ -606,6 +803,7 @@ export function BoardCanvas({
   }
 
   const cancelPointer = (measure = true) => {
+    cancelInkStroke()
     dragAdmission.current.cancel()
     if (drag.current) releaseNodes(drag.current.ids)
     drag.current = null
@@ -624,6 +822,10 @@ export function BoardCanvas({
     gestureCamera.current = null
     if (measure) scheduleSelectionMeasure()
   }
+
+  useEffect(() => {
+    if (drawTool === 'select' || readOnly) cancelInkStroke()
+  }, [drawTool, readOnly])
 
   useEffect(() => {
     const onBlur = () => cancelPointer()
@@ -679,7 +881,7 @@ export function BoardCanvas({
         {selected.size === 1 && selectedItem ? boardObjectLabel(selectedItem) : t('Selected: {0}', { 0: selected.size })}
       </span>
       <div
-        className="tablet-board-world"
+        className={`tablet-board-world${drawTool !== 'select' && !readOnly ? ' is-drawing' : ''}`}
         style={{
           transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`,
           transformOrigin: '0 0',
@@ -698,6 +900,7 @@ export function BoardCanvas({
             selectionMode={Boolean(multiSelect)}
             groupSelected={selected.size > 1}
             controlsHidden={controlsHidden}
+            erasing={erasingIds.has(item.id)}
             onDetails={onDoubleTap}
             store={store}
             upload={upload}
@@ -705,7 +908,51 @@ export function BoardCanvas({
             playbackOnly={readOnly}
           />
         ))}
+        {liveInk && liveInk.samples.length > 0 && (() => {
+          const resolvedColor = resolveInkColor(liveInk.color, theme)
+          return (
+            <svg className="tablet-ink-live" aria-hidden="true">
+              {liveInk.tool === 'pen' ? (
+                <path
+                  d={outlineToSvgPath(buildPenOutlinePoints(liveInk.samples, liveInk.size))}
+                  fill={resolvedColor}
+                  opacity={liveInk.opacity}
+                />
+              ) : (
+                <path
+                  d={centerlineToSvgPath(liveInk.samples)}
+                  fill="none"
+                  stroke={resolvedColor}
+                  strokeWidth={liveInk.size}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity={liveInk.opacity}
+                />
+              )}
+            </svg>
+          )
+        })()}
         {marqueeRect && <div className="tablet-marquee" style={{ left: marqueeRect.x, top: marqueeRect.y, width: marqueeRect.w, height: marqueeRect.h, borderWidth: 1 / camera.scale }} />}
+        {(() => {
+          const itemFocus = store.getItemFocus()
+          const focusedItem = itemFocus ? store.getItem(itemFocus.id) : undefined
+          if (!itemFocus || !focusedItem) return null
+          const bounds = itemAabb(focusedItem)
+          const pad = 6 / camera.scale
+          return (
+            <div
+              key={`${itemFocus.id}-${itemFocus.startedAt}`}
+              className="tablet-item-focus-ring"
+              aria-hidden="true"
+              style={{
+                left: bounds.x - pad,
+                top: bounds.y - pad,
+                width: bounds.w + pad * 2,
+                height: bounds.h + pad * 2,
+              }}
+            />
+          )
+        })()}
         <TabletStoreSnapGuides store={store} scale={camera.scale} />
       </div>
     </div>

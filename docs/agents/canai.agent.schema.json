@@ -88,12 +88,16 @@
           "workspace.list_checks",
           "workspace.run_check",
           "workspace.project_context",
+          "workspace.capture_image",
           "workspace.update_plan",
           "workspace.import_canvas",
           "workspace.stage_files",
           "workspace.run_command",
           "workspace.read_output",
           "workspace.publish_output",
+          "workspace.list_board",
+          "workspace.list_models",
+          "workspace.list_macros",
           "workspace.edit_image_series"
         ]
       }

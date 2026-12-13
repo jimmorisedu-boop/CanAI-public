@@ -5,7 +5,6 @@ import { ProjectsScreen } from './projects/ProjectsScreen'
 import { SettingsModal } from './settings/SettingsModal'
 import { onOpenSettings, onSettingsSaved } from './settings/settingsBus'
 import type { SettingsSectionId } from './settings/settingsSections'
-import { ShortcutsModal } from './ShortcutsModal'
 import { subscribeHelp } from './help/helpBus'
 import { onMacroEdit, type MacroEditRequest } from './spaces/canvas/macroEditBus'
 import { GenerationTaskCenter } from './spaces/canvas/GenerationTaskCenter'
@@ -43,10 +42,12 @@ import { activeLocalProject, requestedProjectRef, type ActiveProject } from './p
 import { projectKey } from './projects/projectRef'
 import { useT } from './i18n/context.js'
 import { registerDesktopUpdateGuard } from './settings/desktopUpdateGuards'
+import { BoardLoadingShader, ShaderFxControl } from './ui/shaders'
 
 
 const NodesSpace = lazy(() => import('./spaces/nodes/NodesSpace').then((module) => ({ default: module.NodesSpace })))
 const CanvasSpace = lazy(() => import('./spaces/canvas/CanvasSpace').then((module) => ({ default: module.CanvasSpace })))
+const ShortcutsModal = lazy(() => import('./ShortcutsModal').then((module) => ({ default: module.ShortcutsModal })))
 
 type View = 'gallery' | 'editor'
 
@@ -76,6 +77,10 @@ function FalBalanceIndicator({
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [mockMode, setMockMode] = useState(false)
+  const balanceRef = useRef(balance)
+  balanceRef.current = balance
+  const onBalanceUpdateRef = useRef(onBalanceUpdate)
+  onBalanceUpdateRef.current = onBalanceUpdate
 
   const fetchBalance = useCallback(async (manual = false) => {
     if (manual) setLoading(true)
@@ -85,7 +90,7 @@ function FalBalanceIndicator({
       if (status.mockMode) {
         setBalance(null)
         setErrorMsg(null)
-        onBalanceUpdate(null, 'USD')
+        onBalanceUpdateRef.current(null, 'USD')
         return
       }
       const result = await api.getFalBalance()
@@ -93,20 +98,20 @@ function FalBalanceIndicator({
         setBalance(result.balance)
         setCurrency(result.currency || 'USD')
         setErrorMsg(null)
-        onBalanceUpdate(result.balance, result.currency || 'USD')
-      } else if (balance == null) {
+        onBalanceUpdateRef.current(result.balance, result.currency || 'USD')
+      } else if (balanceRef.current == null) {
         setErrorMsg(result.error || 'Balance unavailable')
-        onBalanceUpdate(null, 'USD')
+        onBalanceUpdateRef.current(null, 'USD')
       }
     } catch {
-      if (balance == null) {
+      if (balanceRef.current == null) {
         setErrorMsg('Network error')
-        onBalanceUpdate(null, 'USD')
+        onBalanceUpdateRef.current(null, 'USD')
       }
     } finally {
       setLoading(false)
     }
-  }, [balance, onBalanceUpdate])
+  }, [])
 
   useEffect(() => {
     void fetchBalance(true)
@@ -221,15 +226,24 @@ export function App() {
   }
 
   function cancelRename() { setIsEditingName(false) }
+  const routeLoadSeqRef = useRef(0)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('canai-theme')
-    if (saved === 'light' || saved === 'dark') return saved
+    try {
+      const saved = localStorage.getItem('canai-theme')
+      if (saved === 'light' || saved === 'dark') return saved
+    } catch {
+      // Storage unavailable (private mode / sandboxed iframe).
+    }
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
   })
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('canai-theme', theme)
+    try {
+      localStorage.setItem('canai-theme', theme)
+    } catch {
+      // Ignore storage write errors.
+    }
   }, [theme])
   useEffect(() => { void onboardingStore.load() }, [])
   const openHelpModal = useCallback((topicId?: string) => {
@@ -269,14 +283,21 @@ export function App() {
   }, [leaveMacroEditor])
 
   useEffect(() => {
+    let active = true
     const loadFromUrl = async () => {
+      const seq = ++routeLoadSeqRef.current
       const requestedUrl = window.location.href
       if (!await requestTimelineLeave()) {
-        window.history.replaceState(null, '', activeBoardUrl.current)
+        if (active && seq === routeLoadSeqRef.current) {
+          window.history.replaceState(null, '', activeBoardUrl.current)
+        }
         return
       }
+      if (!active || seq !== routeLoadSeqRef.current) return
       const id = new URL(requestedUrl).searchParams.get('project')
       if (!id) {
+        macroEditRef.current = null
+        setMacroEdit(null)
         setProject(null)
         setView('gallery')
         setRouteError(null)
@@ -286,13 +307,19 @@ export function App() {
       setRouteResolving(true)
       let ref: ProjectRef
       try { ref = requestedProjectRef(id) } catch {
+        if (!active || seq !== routeLoadSeqRef.current) return
+        macroEditRef.current = null
+        setMacroEdit(null)
         setProject(null)
         setRouteError('Invalid board link')
         setRouteResolving(false)
         return
       }
       api.listProjects().then(({ projects }) => {
+        if (!active || seq !== routeLoadSeqRef.current) return
         const found = projects.find((item) => item.id === ref.id)
+        macroEditRef.current = null
+        setMacroEdit(null)
         if (found) {
           setProject(activeLocalProject(found))
           setView('editor')
@@ -303,6 +330,7 @@ export function App() {
         }
         setRouteResolving(false)
       }).catch(() => {
+        if (!active || seq !== routeLoadSeqRef.current) return
         setProject(null)
         setRouteError('Could not reach the local server')
         setRouteResolving(false)
@@ -310,7 +338,10 @@ export function App() {
     }
     void loadFromUrl()
     window.addEventListener('popstate', loadFromUrl)
-    return () => window.removeEventListener('popstate', loadFromUrl)
+    return () => {
+      active = false
+      window.removeEventListener('popstate', loadFromUrl)
+    }
   }, [routeAttempt])
 
   useEffect(() => {
@@ -404,7 +435,7 @@ export function App() {
   )
   const noticeCorner = <NoticeCorner>{externalEditStatus}<GlobalNotifications /></NoticeCorner>
 
-  if (routeResolving) return <>{noticeCorner}<div className="route-error-page"><div role="status">{t('Opening board…')}</div></div></>
+  if (routeResolving) return <>{noticeCorner}<div className="route-error-page"><div className="canvas-loading" role="status"><BoardLoadingShader theme={theme} /><span>{t('Opening board…')}</span></div></div></>
   if (routeError) return <><div className="route-error-page"><OperationState title={routeError} detail={t('Your link is saved. Try connecting again or return to the board list.')} action={{ label: t('Retry'), onClick: () => setRouteAttempt((attempt) => attempt + 1) }} secondary={{ label: t('Boards'), onClick: () => { window.history.replaceState(null, '', '/'); setRouteError(null); setView('gallery') } }} /></div>{noticeCorner}</>
   if (view === 'gallery') return <>
     {noticeCorner}
@@ -416,7 +447,7 @@ export function App() {
     />
     <button type="button" className="help-global-trigger" aria-label={t('Open Help')} title={t('Open Help (？)')} onClick={() => openHelpModal()}>?</button>
     {settingsOpen && <SettingsModal hint={settingsHint} section={settingsSection} onClose={() => setSettingsOpen(false)} />}
-    {shortcutsOpen && <ShortcutsModal onClose={() => { setShortcutsOpen(false); setHelpTopic(undefined) }} editorMounted={false} initialTopicId={helpTopic} />}
+    {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal onClose={() => { setShortcutsOpen(false); setHelpTopic(undefined) }} editorMounted={false} initialTopicId={helpTopic} /></Suspense>}
   </>
 
   return <div className="app-shell">
@@ -442,13 +473,14 @@ export function App() {
         onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onHelp={() => openHelpModal()}
       />
+      <ShaderFxControl />
     </header>
     <main className="space-host">
-      {project && <div className="space-pane"><ErrorBoundary label={t('canvas')}><Suspense fallback={<div className="canvas-loading">{t('Loading board…')}</div>}><CanvasSpace key={projectKey(project.ref)} projectRef={project.ref} projectName={project.name} canEdit={project.canEdit} canComment={project.capabilities.canComment} canManage={project.capabilities.canManage} visible={!macroEdit} chatOpen={chatOpen} onChatOpenChange={setChatOpen} /></Suspense></ErrorBoundary></div>}
-      {macroEdit && <div className="space-pane" style={{ position: 'absolute', inset: 0, zIndex: 10, background: 'var(--bg)' }}><ErrorBoundary label={t('macro editor')}><Suspense fallback={<div className="canvas-loading">{t('Loading editor…')}</div>}><NodesSpace key={`${macroEdit.slot}:${macroEdit.macroId ?? 'new'}`} slot={macroEdit.slot} macroId={macroEdit.macroId} scope={macroEdit.scope ?? 'canvas'} source="local" theme={theme} onClose={(options) => leaveMacroEditor(() => {}, options)} registerLeaveGuard={registerMacroLeaveGuard} /></Suspense></ErrorBoundary></div>}
+      {project && <div className="space-pane"><ErrorBoundary key={projectKey(project.ref)} label={t('canvas')}><Suspense fallback={<div className="canvas-loading"><BoardLoadingShader theme={theme} /><span>{t('Loading board…')}</span></div>}><CanvasSpace key={projectKey(project.ref)} projectRef={project.ref} projectName={project.name} canEdit={project.canEdit} canComment={project.capabilities.canComment} canManage={project.capabilities.canManage} visible={!macroEdit} chatOpen={chatOpen} onChatOpenChange={setChatOpen} /></Suspense></ErrorBoundary></div>}
+      {macroEdit && <div className="space-pane" style={{ position: 'absolute', inset: 0, zIndex: 10, background: 'var(--bg)' }}><ErrorBoundary key={`${macroEdit.slot}:${macroEdit.macroId ?? 'new'}`} label={t('macro editor')}><Suspense fallback={<div className="canvas-loading"><BoardLoadingShader theme={theme} /><span>{t('Loading editor…')}</span></div>}><NodesSpace key={`${macroEdit.slot}:${macroEdit.macroId ?? 'new'}`} slot={macroEdit.slot} macroId={macroEdit.macroId} scope={macroEdit.scope ?? 'canvas'} source="local" theme={theme} onClose={(options) => leaveMacroEditor(() => {}, options)} registerLeaveGuard={registerMacroLeaveGuard} /></Suspense></ErrorBoundary></div>}
     </main>
-    {settingsOpen && <SettingsModal hint={settingsHint} section={settingsSection} onClose={() => setSettingsOpen(false)} />}
-    {shortcutsOpen && <ShortcutsModal onClose={() => { setShortcutsOpen(false); setHelpTopic(undefined) }} editorMounted={Boolean(project)} recoveryTargetRequest={recoveryTargetRequest} initialTopicId={helpTopic} />}
+    {settingsOpen && <ErrorBoundary label={t('settings')}><SettingsModal hint={settingsHint} section={settingsSection} onClose={() => setSettingsOpen(false)} /></ErrorBoundary>}
+    {shortcutsOpen && <Suspense fallback={null}><ShortcutsModal onClose={() => { setShortcutsOpen(false); setHelpTopic(undefined) }} editorMounted={Boolean(project)} recoveryTargetRequest={recoveryTargetRequest} initialTopicId={helpTopic} /></Suspense>}
     {billingHistoryOpen && <BillingHistoryModal balance={currentBalance} currency={currentCurrency} onClose={() => setBillingHistoryOpen(false)} onRefreshBalance={() => setBalanceTrigger((value) => value + 1)} />}
   </div>
 }

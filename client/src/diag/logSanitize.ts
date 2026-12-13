@@ -19,10 +19,27 @@ const MAX_DEPTH = 4
 /** Поля, значение которых в журнал не попадает НИКОГДА. */
 const SECRET_KEYS = /(key|token|secret|password|pin|cookie|authorization|credential)/i
 
-/** Ссылка на медиа со строкой запроса `?v=<mtime>` — хвост только мешает. */
+/** Ссылка на медиа/сервис со строкой запроса `?…` или `#…` — хвост не попадает в журнал. */
 function shortenUrl(value: string): string {
-  const [path] = value.split('?')
-  return path.length < value.length ? `${path}?…` : value
+  const cut = value.search(/[?#]/u)
+  if (cut < 0) return value
+  return `${value.slice(0, cut)}${value[cut]}…`
+}
+
+const URL_IN_TEXT_RE = /\b(?:https?|wss?):\/\/[^\s'"<>]+/giu
+const BEARER_OR_KEY_RE = /\b(Bearer|Basic|Key)\s+[A-Za-z0-9._~+/=-]{6,}/giu
+const HEADER_SECRET_RE = /\b(Authorization|Cookie|Set-Cookie|X-Api-Key|X-Auth-Token)\s*:\s*([^\r\n]+)/giu
+const KV_SECRET_RE = /\b(access_token|refresh_token|id_token|token|api_key|apikey|secret|password|pin)\s*=\s*([^\s&'",;]+)/giu
+
+function sanitizeStringContent(value: string): string {
+  if (value.startsWith('/media/') || /^(?:https?|wss?):\/\//iu.test(value)) {
+    return shortenUrl(value)
+  }
+  return value
+    .replace(HEADER_SECRET_RE, (_, name: string) => `${name}: [hidden]`)
+    .replace(BEARER_OR_KEY_RE, (_, scheme: string) => `${scheme} [hidden]`)
+    .replace(KV_SECRET_RE, (_, name: string) => `${name}=[hidden]`)
+    .replace(URL_IN_TEXT_RE, (match) => shortenUrl(match))
 }
 
 function shortenString(value: string): string {
@@ -30,7 +47,7 @@ function shortenString(value: string): string {
     const head = value.slice(0, value.indexOf(',') + 1) || 'data:'
     return `${head}…(${Math.round(value.length / 1024)} KB)`
   }
-  const trimmed = value.startsWith('/media/') || value.startsWith('http') ? shortenUrl(value) : value
+  const trimmed = sanitizeStringContent(value)
   return trimmed.length > MAX_STRING
     ? `${trimmed.slice(0, MAX_STRING)}…(${trimmed.length} chars.)`
     : trimmed

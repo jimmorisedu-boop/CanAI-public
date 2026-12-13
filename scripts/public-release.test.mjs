@@ -60,6 +60,7 @@ async function gitFixture(t) {
     'docs/agents/protocol.schema.json': '{"type":"object"}\n',
     'docs/agents/examples/happy-path.jsonl': '{"ok":true}\n',
     '.github/workflows/checks.yml': 'name: checks\n',
+    '.github/workflows/local-edition-check.yml': 'name: local-edition-check\n',
     '.github/pull_request_template.md': 'PR checklist\n',
     '.github/ISSUE_TEMPLATE/bug.yml': 'name: Bug\n',
     'client/src/app.ts': 'export const app = true\n',
@@ -152,8 +153,11 @@ test('public export uses committed blobs, excludes private paths, maps public do
   for (const name of SCREENSHOT_NAMES) {
     assert.deepEqual(await fs.readFile(path.join(output, `docs/images/${name}.jpg`)), JPEG_SIGNATURE)
   }
+  assert.equal(isPublicSourcePath('.github/workflows/checks.yml'), true)
+  assert.equal(isPublicSourcePath('.github/workflows/local-edition-check.yml'), false)
   for (const excluded of [
     'relay/private.ts', 'docs/agents/CLOUD.md', 'docs/agents/IMPLEMENTATION.md',
+    '.github/workflows/local-edition-check.yml',
     'Update CanAI.bat', 'update.ps1',
     'client/dist/bundle.js', 'server/data/projects.json', 'server/node_modules/pkg.js', 'server/.env',
     'server/.env.untracked',

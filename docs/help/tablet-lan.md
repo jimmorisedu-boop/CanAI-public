@@ -24,6 +24,12 @@ Sign out on the tablet to revoke that device’s session. Turn access off on the
 
 ![Use the tablet client on a LAN: Keep access private](../../client/public/help/tablet-lan-3.svg)
 
+### 4. Choose an Assistant profile
+
+Open Assistant and tap a profile. If you choose another profile while the first choice is saving, your latest successful choice stays selected after saving and reloading.
+
+![On the tablet, the latest successful Assistant profile selection remains active after saving](../../client/public/help/tablet-assistant-selection.svg)
+
 ## Notes
 
 - LAN access exposes the local app to devices on that network. It does not include This edition administration.
@@ -34,6 +40,7 @@ Sign out on the tablet to revoke that device’s session. Turn access off on the
 
 - [Keep the local app portable](./settings-local.md)
 - [Use tablet touch gestures](./tablet-gestures.md)
+- [Use one board in two tabs](./board-tabs.md)
 
 ---
 

@@ -1,4 +1,5 @@
-import express, { type Request, type Response } from 'express'
+import crypto from 'node:crypto'
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express'
 import fs from 'node:fs'
 import path from 'node:path'
 import { config, serverRootDir } from './config.js'
@@ -32,9 +33,30 @@ function parseCookies(header: string | undefined): Record<string, string> {
   for (const part of (header ?? '').split(';')) {
     const index = part.indexOf('=')
     if (index <= 0) continue
-    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim())
+    const key = part.slice(0, index).trim()
+    const raw = part.slice(index + 1).trim()
+    try {
+      out[key] = decodeURIComponent(raw)
+    } catch {
+      /* ignore malformed percent-encoding */
+    }
   }
   return out
+}
+
+function timingSafeStringEqual(left: string | undefined, right: string): boolean {
+  if (typeof left !== 'string') return false
+  const a = Buffer.from(left, 'utf8')
+  const b = Buffer.from(right, 'utf8')
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>,
+): RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch(next)
+  }
 }
 
 function hostnameOf(req: Request): string {
@@ -71,7 +93,7 @@ export function createRemoteApp(): express.Express {
 
   const clientKeyOf = (req: Request): string => req.socket.remoteAddress ?? 'unknown'
 
-  app.post('/api/remote/login', async (req, res) => {
+  app.post('/api/remote/login', asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as { pin?: unknown; device?: unknown }
     const pin = typeof body.pin === 'string' ? body.pin : ''
     const device = typeof body.device === 'string' ? body.device : 'device'
@@ -88,9 +110,9 @@ export function createRemoteApp(): express.Express {
       const status = error instanceof RemotePinBlocked ? 429 : 401
       res.status(status).json({ error: error instanceof Error ? error.message : 'Could not sign in' })
     }
-  })
+  }))
 
-  app.get('/api/remote/session', async (req, res) => {
+  app.get('/api/remote/session', asyncHandler(async (req, res) => {
     const token = parseCookies(req.headers.cookie)[REMOTE_SESSION_COOKIE]
     const session = await remoteSession(token)
     const state = await loadRemoteAccess()
@@ -100,9 +122,9 @@ export function createRemoteApp(): express.Express {
       device: session?.device ?? null,
       pinSet: Boolean(state.pin),
     })
-  })
+  }))
 
-  app.post('/api/remote/logout', async (req, res) => {
+  app.post('/api/remote/logout', asyncHandler(async (req, res) => {
     const token = parseCookies(req.headers.cookie)[REMOTE_SESSION_COOKIE]
     try {
       await revokeRemoteSession(token)
@@ -115,10 +137,10 @@ export function createRemoteApp(): express.Express {
       res.clearCookie(REMOTE_SESSION_COOKIE, { path: '/', sameSite: 'strict' })
       res.status(500).json({ error: 'Signed out here, but the server could not revoke this device' })
     }
-  })
+  }))
 
   // Всё остальное под /api — только с живой сессией и только из белого списка.
-  app.use('/api', async (req: Request, res: Response, next) => {
+  app.use('/api', asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
     if (req.path.startsWith('/remote/')) return next()
     const session = await remoteSession(parseCookies(req.headers.cookie)[REMOTE_SESSION_COOKIE])
     if (!session) {
@@ -128,7 +150,7 @@ export function createRemoteApp(): express.Express {
     // Небезопасные методы требуют собственный заголовок: cookie сама по себе
     // ушла бы и с чужой страницы, открытой в том же браузере.
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-      && req.get(REMOTE_CSRF_HEADER) !== session.csrf) {
+      && !timingSafeStringEqual(req.get(REMOTE_CSRF_HEADER), session.csrf)) {
       res.status(403).json({ error: 'Invalid key request' })
       return
     }
@@ -142,7 +164,7 @@ export function createRemoteApp(): express.Express {
     // является источником доверия.
     res.locals.remoteTablet = true
     next()
-  })
+  }))
 
   app.use('/api', apiRouter)
 
@@ -153,7 +175,7 @@ export function createRemoteApp(): express.Express {
   // САМА страница (?w= — фактический размер объекта на экране): декодить
   // 1920px ради карточки в 300px значит съесть память айпада впустую.
   // Без ?w — прежние 1920, так что старая страница продолжает работать.
-  app.get('/preview/:name', async (req, res) => {
+  app.get('/preview/:name', asyncHandler(async (req, res) => {
     const session = await remoteSession(parseCookies(req.headers.cookie)[REMOTE_SESSION_COOKIE])
     if (!session) {
       res.status(401).send('Code sign-in is required')
@@ -176,20 +198,20 @@ export function createRemoteApp(): express.Express {
       // отправляем к оригиналу, а не показываем дыру.
       res.redirect(302, `/media/${encodeURIComponent(name)}`)
     }
-  })
+  }))
 
   // Медиа — за той же дверью: снимки пользователя не должны отдаваться кому
   // попало в сети. Проверка вешается ИМЕННО на /media: подсунуть сюда целое
   // приложение-обёртку значило бы закрыть заодно и саму страницу, которая
   // открывается ДО входа (так и вышло при первой сборке — «/» отвечал 401).
-  app.use('/media', async (req, res, next) => {
+  app.use('/media', asyncHandler(async (req, res, next) => {
     const session = await remoteSession(parseCookies(req.headers.cookie)[REMOTE_SESSION_COOKIE])
     if (!session) {
       res.status(401).send('Code sign-in is required')
       return
     }
     next()
-  })
+  }))
   attachMediaRoutes(app)
 
   const index = tabletIndexFile()
@@ -226,6 +248,11 @@ export function createRemoteApp(): express.Express {
         .send('Tablet page is not built. Run the app build first.')
     })
   }
+
+  app.use((_err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return
+    res.status(500).json({ error: 'Internal server error' })
+  })
 
   return app
 }

@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import { config } from './config.js'
 import { FACE_MODELS, FaceModels, type FaceModelsState } from './faceModels.js'
 
@@ -30,13 +31,13 @@ export function publicFaceModelsState(state: FaceModelsState): PublicFaceModelsS
 export function createFaceRouter(models: FaceModels = faceModels): Router {
   const router = Router()
 
-  router.get('/face-models', async (_req, res) => {
+  router.get('/face-models', asyncHandler(async (_req, res) => {
     // locate() не трогает состояние идущей закачки — можно опрашивать во время неё
     await models.locate()
     res.json(publicFaceModelsState(models.getState()))
-  })
+  }))
 
-  router.post('/face-models/prepare', async (_req, res) => {
+  router.post('/face-models/prepare', asyncHandler(async (_req, res) => {
     await models.locate()
     const state = models.getState()
     if (state.state === 'ready' || state.state === 'downloading') {
@@ -46,12 +47,12 @@ export function createFaceRouter(models: FaceModels = faceModels): Router {
     // человек остался бы смотреть на «качается».
     models.download().catch(() => undefined)
     res.json(publicFaceModelsState(models.getState()))
-  })
+  }))
 
   // Файл модели для браузера. Имя приходит из адреса, поэтому берём его ТОЛЬКО
   // из своего списка: собрать путь из пользовательской строки — это выход за
   // пределы папки.
-  router.get('/face-models/file/:name', async (req, res) => {
+  router.get('/face-models/file/:name', asyncHandler(async (req, res) => {
     const file = models.filePath(req.params.name)
     if (!file) return res.status(404).json({ error: 'No such model' })
     if (!(await models.locate())) {
@@ -61,7 +62,7 @@ export function createFaceRouter(models: FaceModels = faceModels): Router {
     // Модель неизменна — пусть браузер держит её у себя и не тянет каждый раз.
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
     res.sendFile(file)
-  })
+  }))
 
   return router
 }

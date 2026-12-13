@@ -112,7 +112,7 @@ export function tabId(): string {
 export interface TabLockApi {
   request(
     name: string,
-    options: { ifAvailable: boolean },
+    options: { ifAvailable?: boolean; signal?: AbortSignal },
     callback: (lock: unknown) => unknown,
   ): Promise<unknown>
 }
@@ -175,7 +175,8 @@ export async function claimTabId(input: {
   return id
 }
 
-function browserTabLocks(): TabLockApi | null {
+/** Замки этого браузера; null — их нет (планшет по http, старый браузер). */
+export function browserTabLocks(): TabLockApi | null {
   try {
     const locks = (globalThis as { navigator?: { locks?: TabLockApi } }).navigator?.locks
     return locks && typeof locks.request === 'function' ? locks : null

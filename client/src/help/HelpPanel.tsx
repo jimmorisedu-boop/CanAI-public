@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HELP_CATEGORIES, HELP_TOPICS, type HelpTopic } from './content/index'
 import { requestOnboardingTarget } from '../spaces/canvas/onboardingEvents'
+import { formatHotkeyKeys } from '../ui/hotkeys'
 import { useT } from '../i18n/context.js'
 
 type TranslateHelp = (message: string) => string
@@ -24,7 +25,7 @@ function topicText(topic: HelpTopic, translate: TranslateHelp = identity): strin
     ...topic.keywords.map(translate),
     ...(topic.notes ?? []).map(translate),
     ...topic.steps.flatMap((step) => [step.title, step.body, step.alt].map(translate)),
-    ...(topic.shortcuts ?? []).flatMap((shortcut) => [shortcut.keys, translate(shortcut.action)]),
+    ...(topic.shortcuts ?? []).flatMap((shortcut) => [shortcut.keys, formatHotkeyKeys(translate(shortcut.keys)), translate(shortcut.action)]),
   ].join(' '))
 }
 
@@ -230,7 +231,7 @@ export function HelpPanel({ initialTopicId, onClose, onShowTutorial, onShowTarge
                   <h4 id="help-shortcuts-heading">{t('Shortcuts')}</h4>
                   {selected.shortcuts.map((shortcut) => (
                     <div key={`${shortcut.keys}-${shortcut.action}`} className="help-shortcut-row">
-                      <kbd>{shortcut.keys}</kbd><span>{t(shortcut.action)}</span>
+                      <kbd>{formatHotkeyKeys(t(shortcut.keys))}</kbd><span>{t(shortcut.action)}</span>
                     </div>
                   ))}
                 </section>

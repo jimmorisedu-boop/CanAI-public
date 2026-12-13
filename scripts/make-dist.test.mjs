@@ -90,6 +90,7 @@ async function fixture(t, { tablet = true, license = true, scanner = true, publi
     'scripts/scan-secrets.mjs': 'export {}\n',
     'scripts/excluded.txt': 'build tooling',
     'runtime/excluded.txt': 'local runtime',
+    'server/artifacts/excluded.txt': 'excluded build artifact',
     'update.ps1': '# developer updater',
   }
   if (tablet) files['client/dist/tablet/tablet.html'] = '<!doctype html><title>Tablet fixture</title>'
@@ -173,7 +174,11 @@ try { ConvertTo-Json -InputObject @($archive.Entries | ForEach-Object { $_.FullN
 finally { $archive.Dispose() }
 `)
   const inspected = await runPowerShell(inspect, install, [zip])
-  const contents = JSON.parse(inspected.stdout).map((name) => name.replaceAll('\\', '/').split('/').slice(1).join('/'))
+  const rawNames = JSON.parse(inspected.stdout)
+  for (const rawName of rawNames) {
+    assert.equal(rawName.includes('\\'), false, `ZIP entry must use POSIX / separators: ${rawName}`)
+  }
+  const contents = rawNames.map((name) => name.split('/').slice(1).join('/'))
   const expectedScreenshots = SCREENSHOT_NAMES.map((name) => `docs/images/${name}.jpg`)
   for (const included of [
     'client/dist/index.html', 'client/dist/tablet/tablet.html', 'client/public/fonts/OFL.txt',
@@ -199,7 +204,7 @@ finally { $archive.Dispose() }
     assert.equal(contents.includes(privateDoc), false, `ZIP must exclude ${privateDoc}`)
   }
   for (const entry of contents) {
-    assert.doesNotMatch(entry, /(^|\/)(?:data|node_modules|runtime|scripts|dist-tablet-cloud)(?:\/|$)|(?:^|\/)\.env|share-(?:relay|enrollment)|^update\.ps1$/,
+    assert.doesNotMatch(entry, /(^|\/)(?:data|node_modules|runtime|scripts|dist-tablet-cloud|artifacts)(?:\/|$)|(?:^|\/)\.env|share-(?:relay|enrollment)|^update\.ps1$/,
       `ZIP must exclude local data, development tooling and removed relay: ${entry}`)
   }
 })

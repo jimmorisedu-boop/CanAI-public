@@ -91,7 +91,7 @@ for item in "${INCLUDE[@]}"; do
     RSYNC_ARGS=(
       -a
       --exclude node_modules --exclude data --exclude dist-package --exclude .git
-      --exclude dist-tablet-cloud --exclude '.env' --exclude '*.env*'
+      --exclude dist-tablet-cloud --exclude artifacts --exclude '.env' --exclude '*.env*'
     )
     # The authoring checkout contains private agent implementation notes. The
     # release ships the short public protocol instead (copied below).

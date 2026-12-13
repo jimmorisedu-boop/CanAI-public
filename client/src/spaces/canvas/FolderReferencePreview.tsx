@@ -6,9 +6,9 @@ import { useModalFocus } from '../../tablet/modalFocus'
 import { MediaPlaybackControls } from '../../ui/MediaPlaybackControls'
 import { IconClose, IconNext, IconPrev } from '../../ui/icons'
 
-export function FolderReferencePreview({ references, previews, index, onIndex, onClose }: {
+export function FolderReferencePreview({ references, previews, index, onIndex, onClose, status, onMention }: {
   references: FolderActionReference[]; previews: readonly (string | undefined)[]; index: number;
-  onIndex(index: number): void; onClose(): void;
+  onIndex(index: number): void; onClose(): void; status?: string; onMention?(): void
 }) {
   const t = useT(), titleId = useId()
   const dialog = useRef<HTMLDivElement>(null)
@@ -17,7 +17,8 @@ export function FolderReferencePreview({ references, previews, index, onIndex, o
   const reference = references[index]!, src = previews[index]!
   const available = previews.flatMap((src, i) => src && references[i] ? [i] : [])
   const position = available.indexOf(index)
-  const previous = available[position - 1], next = available[position + 1]
+  const previous = position >= 0 ? available[position - 1] : undefined
+  const next = position >= 0 ? available[position + 1] : undefined
   const name = reference.path.split('/').at(-1) || reference.path
   return createPortal(<div className="modal-backdrop assistant-reference-backdrop" onClick={onClose}>
     <div className="modal-card assistant-reference-preview" role="dialog" aria-modal="true" aria-labelledby={titleId}
@@ -36,7 +37,7 @@ export function FolderReferencePreview({ references, previews, index, onIndex, o
       <div className="assistant-reference-stage">
         <button type="button" className="icon-btn" aria-label={t('Previous (←)')} disabled={previous === undefined} onClick={() => previous !== undefined && onIndex(previous)}><IconPrev size={20} /></button>
         <div className="assistant-reference-media" key={`${index}:${src}`}>
-          {reference.kind === 'image' ? <img src={src} alt={name} /> : <>
+          {status ? <p role="status">{status}</p> : reference.kind === 'image' ? <img src={src} alt={name} /> : <>
             {reference.kind === 'video' ? <video ref={media as RefObject<HTMLVideoElement>} src={src} playsInline preload="metadata" />
               : <audio ref={media as RefObject<HTMLAudioElement>} src={src} preload="metadata" />}
             <MediaPlaybackControls mediaRef={media} />
@@ -44,7 +45,9 @@ export function FolderReferencePreview({ references, previews, index, onIndex, o
         </div>
         <button type="button" className="icon-btn" aria-label={t('Next (→)')} disabled={next === undefined} onClick={() => next !== undefined && onIndex(next)}><IconNext size={20} /></button>
       </div>
-      <footer><span>{reference.path}</span><span>{reference.role}</span></footer>
+      <footer><span>{reference.path}</span><span>{reference.role}</span>
+        {onMention && <button className="ui-btn quiet" type="button" onClick={onMention}>{t('Mention in follow-up')}</button>}
+      </footer>
     </div>
   </div>, document.fullscreenElement ?? document.body)
 }

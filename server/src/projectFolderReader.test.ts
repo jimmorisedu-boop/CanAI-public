@@ -24,41 +24,67 @@ async function fixture(t: TestContext) {
 test('unchanged own conversation exports stay readable without entering paid native analysis', async t => {
   const { chosen, reader } = await fixture(t)
   const { createHash } = await import('node:crypto')
-  await fs.mkdir(path.join(chosen, 'Conversations'))
+  await fs.mkdir(path.join(chosen, 'CanAI', 'Conversations'), { recursive: true })
   const text = 'Current project step: review the style sheet.'
-  const file = path.join(chosen, 'Conversations/chat01.md')
+  const file = path.join(chosen, 'CanAI/Conversations/chat01.md')
   await fs.writeFile(file, text)
-  await fs.writeFile(path.join(chosen, '.canai-project-files.json'), JSON.stringify({ version: 1, projectId: 'board01', files: {
-    'conversation:chat01': { path: 'Conversations/chat01.md', source: 'conversation:chat01', checksum: createHash('sha256').update(text).digest('hex') },
+  await fs.writeFile(path.join(chosen, 'CanAI', '.canai-project-files.json'), JSON.stringify({ version: 1, projectId: 'board01', files: {
+    'conversation:chat01': { path: 'CanAI/Conversations/chat01.md', source: 'conversation:chat01', checksum: createHash('sha256').update(text).digest('hex') },
   } }))
   const first = await reader.read(chosen, 'board01', 'Read the project folder')
   assert.ok(!first.media?.length, 'own exported chat must not start paid analysis')
   assert.ok(first.chunks.some(chunk => chunk.text.includes('style sheet')))
   await fs.writeFile(file, text + ' A manually edited requirement.')
   const edited = await reader.read(chosen, 'board01', 'Read the project folder')
-  assert.equal(edited.media?.[0]?.path, 'Conversations/chat01.md', 'manual edits must remain available for review')
+  assert.equal(edited.media?.[0]?.path, 'CanAI/Conversations/chat01.md', 'manual edits must remain available for review')
+})
+
+test('legacy root export ledger keeps skipping paid native analysis for unchanged exports', async t => {
+  const { chosen, reader } = await fixture(t)
+  const { createHash } = await import('node:crypto')
+  await fs.mkdir(path.join(chosen, 'Conversations'))
+  const text = 'Legacy conversation step: review the color palette.'
+  await fs.writeFile(path.join(chosen, 'Conversations/chat01.md'), text)
+  await fs.writeFile(path.join(chosen, '.canai-project-files.json'), JSON.stringify({ version: 1, projectId: 'board01', files: {
+    'conversation:chat01': { path: 'Conversations/chat01.md', source: 'conversation:chat01', checksum: createHash('sha256').update(text).digest('hex') },
+  } }))
+  const read = await reader.read(chosen, 'board01', 'Read the project folder')
+  assert.ok(!read.media?.length, 'legacy own exported chat must not start paid analysis')
+  assert.ok(read.chunks.some(chunk => chunk.text.includes('color palette')))
 })
 
 test('the own board export is not paid for or reviewed again, and real documents take the excerpts before own exports', async t => {
   const { chosen, reader } = await fixture(t)
   const { createHash } = await import('node:crypto')
   const sha = (value: string) => createHash('sha256').update(value).digest('hex')
-  await fs.mkdir(path.join(chosen, 'Board'))
+  await fs.mkdir(path.join(chosen, 'CanAI', 'Board'), { recursive: true })
   const board = 'project folder assistant ' + 'b'.repeat(30_000)
-  await fs.writeFile(path.join(chosen, 'Board/board.json'), board)
+  await fs.writeFile(path.join(chosen, 'CanAI/Board/board.json'), board)
   await fs.writeFile(path.join(chosen, 'brief.txt'), 'SCRIPT_START ' + 'c'.repeat(24_000))
-  const ledger = (text: string) => fs.writeFile(path.join(chosen, '.canai-project-files.json'), JSON.stringify({ version: 1, projectId: 'board01', files: {
-    board: { path: 'Board/board.json', source: 'board', checksum: sha(text) } } }))
+  const ledger = (text: string) => fs.writeFile(path.join(chosen, 'CanAI', '.canai-project-files.json'), JSON.stringify({ version: 1, projectId: 'board01', files: {
+    board: { path: 'CanAI/Board/board.json', source: 'board', checksum: sha(text) } } }))
   await ledger(board)
   const first = await reader.read(chosen, 'board01', 'Use the project folder assistant')
   assert.deepEqual(first.media?.map(file => file.path), ['brief.txt'], 'the board export must not enter paid analysis')
   assert.equal(first.chunks[0]?.path, 'brief.txt')
   assert.ok(first.chunks.filter(chunk => chunk.path === 'brief.txt').length >= 14, 'own exports must not push the document out of the excerpts')
   const changed = board + ' next turn'
-  await fs.writeFile(path.join(chosen, 'Board/board.json'), changed)
+  await fs.writeFile(path.join(chosen, 'CanAI/Board/board.json'), changed)
   await ledger(changed)
   const next = await reader.read(chosen, 'board01', 'Use the project folder assistant')
   assert.deepEqual(next.media?.map(file => [file.path, file.checksum]), first.media?.map(file => [file.path, file.checksum]), 'a new turn must leave the reviewed inventory unchanged')
+})
+
+test('files downloaded into CanAI/External remain readable and yield external links', async t => {
+  const { chosen, reader } = await fixture(t)
+  await fs.mkdir(path.join(chosen, 'CanAI', 'External'), { recursive: true })
+  await fs.writeFile(path.join(chosen, 'CanAI', 'External', 'refs.txt'), 'Look at https://example.com/assets/pack.pdf for packshots.')
+  const read = await reader.read(chosen, 'board01', 'Check external references')
+  assert.ok(read.chunks.some(chunk => chunk.path === 'CanAI/External/refs.txt'))
+  const match = read.externalLinks?.find(link => link.sourcePath === 'CanAI/External/refs.txt' && link.label === 'pack.pdf' && link.host === 'example.com')
+  assert.ok(match)
+  const resolved = await reader.resolveExternalLinks(chosen, 'board01', [match.id])
+  assert.equal(resolved[0]?.url, 'https://example.com/assets/pack.pdf')
 })
 
 test('a video gets its measured shot changes once, and a failed measure does not stop the review', async t => {

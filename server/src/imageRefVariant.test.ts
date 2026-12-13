@@ -49,6 +49,22 @@ test('Seedance 2.0: проверка перед запуском пропуск�
   assert.match(validateModelRefs('seedance-2', 'video', images(10)) ?? '', /by reference” accepts no more than 9 image/u)
 })
 
+test('GPT Image 2.6 Flare/Sunburst switch between text and edit endpoints up to 16 refs', () => {
+  for (const variant of ['flare', 'sunburst']) {
+    const base = `gpt-image-2.6-${variant}`
+    assert.equal(resolveModel(base, 'image', false).endpoint, `openai/gpt-image-2.6/${variant}/text-to-image`)
+    for (const count of [1, 16]) {
+      const refs = images(count)
+      assert.equal(resolveModel(base, 'image', true, false, false, count).endpoint, `openai/gpt-image-2.6/${variant}/edit`)
+      assert.equal(validateModelRefs(base, 'image', refs), null, `${variant}: ${count} refs`)
+      assert.equal(effectiveCatalogPreset(base, 'image', refs)?.id, `${base}-edit`)
+    }
+    const tooMany = images(17)
+    assert.match(validateModelRefs(base, 'image', tooMany) ?? '', /by reference” accepts no more than 16 image/u)
+    assert.equal(effectiveCatalogPreset(base, 'image', tooMany)?.id, `${base}-edit`)
+  }
+})
+
 test('видео-вариант без картинок не принимает картинки: Grok и Gemini Omni Flash остаются на своих', () => {
   // У Grok «видео-вариант» — правка ролика, картинок он не берёт вовсе.
   assert.equal(endpointFor('grok', 2), 'xai/grok-imagine-video/image-to-video')

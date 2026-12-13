@@ -1,23 +1,35 @@
 import { fal } from '@fal-ai/client'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { Agent, fetch as undiciFetch } from 'undici'
+import { Agent, EnvHttpProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici'
 import type { ResolvedModel } from './catalog.js'
 import { config } from './config.js'
 import { LLM_DEFAULT_MODEL } from './models.js'
 import { binarizePngMask, getImageDimensions } from './mask.js'
 import { isNetworkError, withFalUploadMirror } from './falCdn.js'
 import { mediaFilePath, fetchSafeBuffer } from './storage.js'
+import { accumulateStreamChunk } from '../../packages/prompt-chat/streaming.js'
 
 // CDN fal (v3.fal.media и т.п.) из части сетей отвечает медленно: дефолтный
 // connectTimeout undici 10с даёт «fetch failed» на загрузке референсов ~6МБ.
 // Свой Agent: дольше connect + body, чтобы upload/queue не рвались на сети.
-const falAgent = new Agent({
-  connectTimeout: 60_000,
-  headersTimeout: 120_000,
-  bodyTimeout: 300_000,
-  keepAliveTimeout: 30_000,
-})
+function createFalDispatcher(): Dispatcher {
+  const hasProxyEnv = Boolean(
+    process.env.HTTPS_PROXY?.trim()
+    || process.env.HTTP_PROXY?.trim()
+    || process.env.https_proxy?.trim()
+    || process.env.http_proxy?.trim(),
+  )
+  const options = {
+    connectTimeout: 60_000,
+    headersTimeout: 120_000,
+    bodyTimeout: 300_000,
+    keepAliveTimeout: 30_000,
+  }
+  return hasProxyEnv ? new EnvHttpProxyAgent(options) : new Agent(options)
+}
+
+let falAgent: Dispatcher = createFalDispatcher()
 
 const falFetchBase: typeof fetch = (input, init) =>
   undiciFetch(input as Parameters<typeof undiciFetch>[0], {
@@ -28,6 +40,11 @@ const falFetch = withFalUploadMirror(falFetchBase)
 
 // применяем текущий ключ; зовётся и при старте, и после смены ключа в настройках
 export function reconfigureFal(): void {
+  const previous = falAgent
+  falAgent = createFalDispatcher()
+  if (previous !== falAgent) {
+    void previous.close().catch(() => undefined)
+  }
   if (config.falKey) {
     fal.config({ credentials: config.falKey, fetch: falFetch })
   } else {
@@ -163,6 +180,19 @@ async function withDeadline<T>(
   }
 }
 
+async function subscribeWithSignal(
+  endpoint: string,
+  input: Record<string, unknown>,
+  onProgress: (text: string) => void,
+  signal: AbortSignal,
+  onEnqueued?: OnEnqueued,
+): Promise<unknown> {
+  const submitted = await fal.queue.submit(endpoint, { input, abortSignal: signal })
+  const requestId = submitted.request_id
+  await onEnqueued?.(requestId, endpoint)
+  return waitForResult(endpoint, requestId, onProgress, signal)
+}
+
 async function subscribe(
   endpoint: string,
   input: Record<string, unknown>,
@@ -171,12 +201,107 @@ async function subscribe(
   onEnqueued?: OnEnqueued,
 ): Promise<unknown> {
   let requestId: string | undefined
-  return withDeadline(endpoint, timeoutMs, () => requestId, async (signal) => {
-    const submitted = await fal.queue.submit(endpoint, { input, abortSignal: signal })
-    requestId = submitted.request_id
-    await onEnqueued?.(requestId, endpoint)
-    return waitForResult(endpoint, requestId, onProgress, signal)
-  })
+  return withDeadline(endpoint, timeoutMs, () => requestId, async (signal) =>
+    subscribeWithSignal(endpoint, input, onProgress, signal, async (id, ep) => {
+      requestId = id
+      await onEnqueued?.(id, ep)
+    }),
+  )
+}
+
+export interface FalTextStreamHandle {
+  readonly requestId?: string | null
+  [Symbol.asyncIterator](): AsyncIterator<unknown>
+  done(): Promise<unknown>
+}
+
+const STREAM_UNSUPPORTED_STATUSES = new Set([404, 405, 501])
+
+function extractChunkText(chunk: unknown): string {
+  if (!chunk || typeof chunk !== 'object') return ''
+  const row = chunk as { output?: unknown; text?: unknown; response?: unknown }
+  if (typeof row.output === 'string') return row.output
+  if (typeof row.text === 'string') return row.text
+  if (typeof row.response === 'string') return row.response
+  return ''
+}
+
+export async function runFalTextStream(
+  endpoint: string,
+  input: Record<string, unknown>,
+  callbacks: {
+    onProgress: (text: string) => void
+    onTextDelta: (accumulated: string) => void
+    onEnqueued?: OnEnqueued
+  },
+  signal: AbortSignal,
+  deps: {
+    openStream?: (
+      endpoint: string,
+      options: { input: Record<string, unknown>; signal: AbortSignal },
+    ) => Promise<FalTextStreamHandle>
+    fallbackSubscribe: () => Promise<unknown>
+  },
+): Promise<unknown> {
+  const openStream = deps.openStream
+    ?? ((ep, opts) => fal.stream(ep as never, opts as never) as Promise<FalTextStreamHandle>)
+  let streamRequestId: string | undefined
+  let enqueuedNotified = false
+  let receivedChunk = false
+  let accumulated = ''
+
+  try {
+    callbacks.onProgress('Sending request to assistant…')
+    const stream = await openStream(endpoint, { input, signal })
+    const donePromise = stream.done()
+    // Observe rejection early so an error emitted before iteration completes never
+    // raises an unhandledRejection while we finish draining buffered chunks.
+    donePromise.catch(() => undefined)
+
+    const notifyEnqueued = async (): Promise<void> => {
+      if (!enqueuedNotified && stream.requestId) {
+        streamRequestId = stream.requestId
+        enqueuedNotified = true
+        await callbacks.onEnqueued?.(streamRequestId, endpoint)
+      }
+    }
+
+    await notifyEnqueued()
+    for await (const chunk of stream) {
+      await notifyEnqueued()
+      const text = extractChunkText(chunk)
+      if (text) {
+        receivedChunk = true
+        accumulated = accumulateStreamChunk(accumulated, text)
+        callbacks.onTextDelta(accumulated)
+      }
+    }
+    const finalData = await donePromise
+    await notifyEnqueued()
+    if (signal.aborted) {
+      throw Object.assign(new Error('Generation aborted'), { name: 'AbortError' })
+    }
+    if (extractChunkText(finalData).trim()) return finalData
+    if (accumulated.trim()) {
+      return {
+        ...(finalData && typeof finalData === 'object' ? finalData : {}),
+        output: accumulated,
+      }
+    }
+    return finalData
+  } catch (err) {
+    const status = (err as { status?: number })?.status
+    if (
+      !signal.aborted
+      && !streamRequestId
+      && !receivedChunk
+      && typeof status === 'number'
+      && STREAM_UNSUPPORTED_STATUSES.has(status)
+    ) {
+      return deps.fallbackSubscribe()
+    }
+    throw err
+  }
 }
 
 async function resumeSubscription(
@@ -471,28 +596,26 @@ export function buildAgentTextInput(
   model: ResolvedModel,
   messages: Array<{ role: 'system' | 'user' | 'assistant'; text: string }>,
   maxTokens: number,
+  imageUrls: string[] = [],
 ): { endpoint: string; input: Record<string, unknown> } {
   if (model.kind !== 'text' || model.endpoint !== 'openrouter/router') throw new Error('LLM endpoint not allowed for Agent Host')
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 16_000) throw new Error('Invalid LLM token limit')
   const prompt = agentPrompt(messages)
   const pinnedProviderModel = model.defaults.model
   if (typeof pinnedProviderModel !== 'string' || !pinnedProviderModel.trim()) throw new Error('The text model has no pinned provider model')
-  return {
-    endpoint: model.endpoint,
-    input: {
-      prompt: prompt.prompt,
-      model: pinnedProviderModel,
-      max_tokens: maxTokens,
-      // AgentLlmBroker admits the catalog model before it reaches this
-      // closed adapter.  Preserve the pinned catalog default for the trusted
-      // workspace assistant (Gemini currently requires reasoning), while
-      // keeping the parameter set explicit and refusing any tool-supplied
-      // options/defaults.
-      reasoning: model.defaults.reasoning === true,
-      enable_web_search: false,
-      ...(prompt.systemPrompt ? { system_prompt: prompt.systemPrompt } : {}),
-    },
-  }
+  const request = buildTextRequest(model.endpoint, prompt.prompt, imageUrls, {
+    model: pinnedProviderModel,
+    max_tokens: maxTokens,
+    // AgentLlmBroker admits the catalog model before it reaches this
+    // closed adapter.  Preserve the pinned catalog default for the trusted
+    // workspace assistant (Gemini currently requires reasoning), while
+    // keeping the parameter set explicit and refusing any tool-supplied
+    // options/defaults.
+    reasoning: model.defaults.reasoning === true,
+    enable_web_search: false,
+    ...(prompt.systemPrompt ? { system_prompt: prompt.systemPrompt } : {}),
+  })
+  return request
 }
 
 /** Narrow text-only adapter for the Agent Host; it never accepts an endpoint from the package. */
@@ -501,8 +624,9 @@ export async function generateTextForAgent(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; text: string }>,
   maxTokens: number,
   onEnqueued?: OnEnqueued,
+  imageUrls: string[] = [],
 ): Promise<FalTextResult> {
-  const request = buildAgentTextInput(model, messages, maxTokens)
+  const request = buildAgentTextInput(model, messages, maxTokens, imageUrls)
   const data = await subscribe(request.endpoint, request.input, () => {}, timeoutFor(model), onEnqueued)
   return parseAgentTextResult(data)
 }
@@ -510,9 +634,11 @@ export async function generateTextForAgent(
 export async function resumeTextForAgent(
   model: ResolvedModel,
   requestId: string,
+  providerEndpoint?: string,
 ): Promise<FalTextResult> {
   if (model.kind !== 'text' || model.endpoint !== 'openrouter/router') throw new Error('LLM endpoint not allowed for Agent Host')
-  const data = await resumeSubscription(model.endpoint, requestId, () => {}, timeoutFor(model))
+  const endpoint = providerEndpoint === 'openrouter/router/vision' ? providerEndpoint : model.endpoint
+  const data = await resumeSubscription(endpoint, requestId, () => {}, timeoutFor(model))
   return parseAgentTextResult(data)
 }
 
@@ -542,13 +668,13 @@ export function buildImageInput(
   const input: Record<string, unknown> = { output_format: 'png', ...params }
   if (model.promptInput) input[model.promptInput] = prompt
   if (model.refs && imageUrls.length) {
-    input[model.imageInput] = model.imageInput === 'image_urls' ? imageUrls : imageUrls[0]
+    input[model.imageInput] = model.imageInput.endsWith('_urls') ? imageUrls : imageUrls[0]
   }
   if (model.videoInput && videoUrls.length) {
-    input[model.videoInput] = model.videoInput === 'video_urls' ? videoUrls : videoUrls[0]
+    input[model.videoInput] = model.videoInput.endsWith('_urls') ? videoUrls : videoUrls[0]
   }
   if (model.audioInput && audioUrls.length) {
-    input[model.audioInput] = model.audioInput === 'audio_urls' ? audioUrls : audioUrls[0]
+    input[model.audioInput] = model.audioInput.endsWith('_urls') ? audioUrls : audioUrls[0]
   }
   return input
 }
@@ -567,19 +693,19 @@ export function buildVideoInput(
     // endpoint'а: раньше здесь была прибитая проверка на Seedance, и вторая
     // такая модель (MiniMax H3 Max) молча теряла бы последний кадр.
     if (model.endImageInput) {
-      input.image_url = imageUrls[0]
+      input[model.imageInput] = imageUrls[0]
       if (imageUrls[1]) input[model.endImageInput] = imageUrls[1]
-    } else if (model.imageInput === 'image_urls') {
-      input.image_urls = imageUrls
+    } else if (model.imageInput.endsWith('_urls')) {
+      input[model.imageInput] = imageUrls
     } else {
-      input.image_url = imageUrls[0]
+      input[model.imageInput] = imageUrls[0]
     }
   }
   if (model.videoInput && videoUrls.length) {
-    input[model.videoInput] = model.videoInput === 'video_urls' ? videoUrls : videoUrls[0]
+    input[model.videoInput] = model.videoInput.endsWith('_urls') ? videoUrls : videoUrls[0]
   }
   if (model.audioInput && audioUrls.length) {
-    input[model.audioInput] = model.audioInput === 'audio_urls' ? audioUrls : audioUrls[0]
+    input[model.audioInput] = model.audioInput.endsWith('_urls') ? audioUrls : audioUrls[0]
   }
   return input
 }
@@ -598,7 +724,7 @@ export function buildAudioInput(
   const input: Record<string, unknown> = { ...params }
   if (model.promptInput) input[model.promptInput] = prompt
   if (model.audioInput && audioUrls.length) {
-    input[model.audioInput] = model.audioInput === 'audio_urls' ? audioUrls : audioUrls[0]
+    input[model.audioInput] = model.audioInput.endsWith('_urls') ? audioUrls : audioUrls[0]
   }
   return input
 }
@@ -616,6 +742,31 @@ export function buildOtherInput(
 }
 
 // Универсальный вызов любой fal-модели по разрешённому endpoint'у.
+function falParamsForLog(params: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(params)) {
+    if (key === 'system_prompt' && typeof value === 'string') {
+      out[key] = `[redacted ${value.length} chars]`
+    } else if (typeof value === 'string' && value.length > 500) {
+      out[key] = `${value.slice(0, 500)}…[${value.length} chars]`
+    } else {
+      out[key] = value
+    }
+  }
+  return out
+}
+
+export function mergeFalParams(
+  defaults: Record<string, unknown>,
+  userParams: Record<string, unknown>,
+): Record<string, unknown> {
+  const cleaned = cleanParams(userParams)
+  const base = cleaned.image_size !== undefined
+    ? Object.fromEntries(Object.entries(defaults).filter(([k]) => k !== 'aspect_ratio' && k !== 'resolution'))
+    : defaults
+  return { ...base, ...cleaned }
+}
+
 // input = prompt + дефолты модели + настройки с ноды (userParams) + референсы.
 export async function generateByModel(
   model: ResolvedModel,
@@ -630,17 +781,41 @@ export async function generateByModel(
   // именованными входами (Ideogram: image_url/mask_url/reference_image_urls).
   // Пусто (канвас/обычные модели) → маппинг позиционный.
   imageRoles: Array<string | undefined> = [],
+  onTextDelta?: (accumulated: string) => void,
 ): Promise<GeneratedResult> {
-  const params = { ...model.defaults, ...cleanParams(userParams) }
+  const params = mergeFalParams(model.defaults, userParams)
   // лог в окно сервера: какой endpoint и какие параметры реально уходят (для
-  // проверки, что настройки — размер и т.п. — доносятся; ключ тут не светится)
-  console.log('[fal] →', model.endpoint, JSON.stringify(params))
+  // проверки, что настройки — размер и т.п. — доносятся; ключ и system_prompt тут не светятся)
+  console.log('[fal] →', model.endpoint, JSON.stringify(falParamsForLog(params)))
 
   // видео честно делается минутами; картинка/текст, зависшие на 4+ минут, — сбой
   const timeoutMs = timeoutFor(model)
 
   if (model.kind === 'text') {
     const request = buildTextRequest(model.endpoint, prompt, imageUrls, params, videoUrls, audioUrls)
+    if (onTextDelta && request.endpoint.startsWith('openrouter/router')) {
+      let requestId: string | undefined
+      const trackEnqueued: OnEnqueued = async (id, endpoint) => {
+        requestId = id
+        await onEnqueued?.(id, endpoint)
+      }
+      const data = await withDeadline(request.endpoint, timeoutMs, () => requestId, (signal) =>
+        runFalTextStream(
+          request.endpoint,
+          request.input,
+          {
+            onProgress,
+            onTextDelta,
+            onEnqueued: trackEnqueued,
+          },
+          signal,
+          {
+            fallbackSubscribe: () => subscribeWithSignal(request.endpoint, request.input, onProgress, signal, trackEnqueued),
+          },
+        ),
+      )
+      return parseGeneratedResult(model, data)
+    }
     const data = await subscribe(request.endpoint, request.input, onProgress, timeoutMs, onEnqueued)
     return parseGeneratedResult(model, data)
   }

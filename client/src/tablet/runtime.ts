@@ -30,6 +30,7 @@ export interface TabletBoardSession {
   flushAndWait?(): Promise<{ revision: number }>
   retryConflictRecovery?(): Promise<ProjectConflictSnapshot>
   resumeInvalidSnapshot?(): void
+  resumeMcpRebase?(): void
   isWritable?(): boolean
   undo?(): boolean
   canUndo?(): boolean

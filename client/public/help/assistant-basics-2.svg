@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc"><title id="title">Use Assistant actions</title><desc id="desc">Use Assistant actions</desc><rect width="640" height="360" rx="24" fill="#f6f7f8"/><rect x="20" y="20" width="600" height="48" rx="12" fill="#edeff2"/><circle cx="46" cy="44" r="7" fill="#d33f21"/><text x="64" y="50" text-anchor="start" font-family="Arial,sans-serif" font-size="20" font-weight="700" fill="#17181a">CanAI</text><rect x="42" y="104" width="230" height="140" rx="10" fill="#ffffff" stroke="#d8d0c8"/><text x="64" y="136" text-anchor="start" font-family="Arial,sans-serif" font-size="20" font-weight="700" fill="#17181a">Suggestions</text><rect x="64" y="158" width="186" height="48" rx="8" fill="#ffffff" stroke="#d8d0c8"/><text x="157" y="188" text-anchor="middle" font-family="Arial,sans-serif" font-size="15" font-weight="700" fill="#17181a">3 ready</text><line x1="298" y1="182" x2="393" y2="182" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/><path d="M393 173 L402 182 L393 191" fill="none" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/><rect x="420" y="104" width="176" height="140" rx="8" fill="#fff4ee" stroke="#d33f21"/><text x="508" y="160" text-anchor="middle" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#d33f21">Generate all</text><text x="508" y="198" text-anchor="middle" font-family="Arial,sans-serif" font-size="14" font-weight="400" fill="#6b625b">run together</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-labelledby="title description">
+  <title id="title">Approve the portrait before generating shots</title>
+  <desc id="description">The runner’s portrait is ready for review. The granola shot keeps its original cup reference and waits for the runner’s portrait.</desc>
+  <rect width="720" height="360" rx="16" fill="#eef1f3"/>
+  <rect x="22" y="20" width="676" height="320" rx="12" fill="#fff" stroke="#cdd5da"/>
+  <g font-family="Arial, sans-serif" fill="#1c2730">
+    <text x="45" y="57" font-size="18" font-weight="700">Assistant</text>
+    <line x1="45" y1="73" x2="675" y2="73" stroke="#d3dade"/>
+    <rect x="45" y="92" width="302" height="153" rx="9" fill="#fafbf9" stroke="#ced6d0"/>
+    <text x="62" y="125" font-size="17" font-weight="700">Character portrait</text>
+    <rect x="62" y="141" width="72" height="87" rx="5" fill="#efe9e2"/>
+    <path d="M75 186q-4-36 23-38 25 0 23 38l-9 12H84z" fill="#3c302d"/>
+    <path d="M85 169q12 4 22-8 9 10 5 24-3 10-13 12-15-1-16-16z" fill="#bd8569"/>
+    <path d="M72 228q2-30 27-32 26 1 27 32z" fill="#687f68"/>
+    <text x="146" y="181" font-size="14">Ready for review</text>
+    <rect x="365" y="92" width="310" height="153" rx="9" fill="#fafbf9" stroke="#ced6d0"/>
+    <text x="382" y="125" font-size="17" font-weight="700">Keyframe · Granola</text>
+    <text x="382" y="158" font-size="15">Waiting for the approved portrait</text>
+    <rect x="382" y="180" width="275" height="45" rx="6" fill="#edf4ee"/>
+    <path d="M395 193h19l-3 17h-13z" fill="#8dad94"/><path d="M394 192h21" stroke="#476749" stroke-width="3"/>
+    <text x="424" y="207" font-size="14">Packaging.pptx · Slide 2</text>
+    <rect x="45" y="269" width="171" height="44" rx="8" fill="#253b33"/>
+    <text x="130" y="297" text-anchor="middle" fill="#fff" font-size="16">Approve this portrait</text>
+  </g>
+</svg>

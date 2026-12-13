@@ -1,6 +1,7 @@
 // Заголовок с моделью и ручкой остаётся доступен и в свёрнутом виде.
 export const SHELF_MIN_HEIGHT = 72
 export const SHELF_DEFAULT_HEIGHT = 280
+export const WORKBENCH_DEFAULT_HEIGHT = 680
 // топ-бар (52) + отступ дока снизу (18) + запас на ряды промпт-бара под лентой
 const CHROME_RESERVE = 250
 

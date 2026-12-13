@@ -255,3 +255,71 @@ test('список корзины называет число объектов �
   assert.equal(текст?.itemCount, 1)
   assert.equal(текст?.preview, null)
 })
+
+test('restoring a trashed board redelivers an undelivered canvas job without locking itself out', async () => {
+  const { config } = await import('./config.js')
+  const dir = path.dirname(config.projectFile)
+  await fs.mkdir(dir, { recursive: true })
+  const { createProject, loadProjectSnapshot, saveProjectSnapshot } = await import('./projects.js')
+  const { restoreTrashedProject, trashProject } = await import('./projectTrash.js')
+  const { deliverJobResult } = await import('./runner.js')
+  const { jobs } = await import('./jobs.js')
+
+  const board = await createProject('Canvas restore delivery')
+  await saveProjectSnapshot(board.id, {
+    version: 1,
+    items: [],
+    pending: [{ id: 'ph-restore-1', kind: 'image', x: 10, y: 20, w: 120, h: 80 }],
+    camera: { x: 0, y: 0, scale: 1 },
+  }, 0)
+
+  const jobId = 'canvas-delivery-after-restore'
+  const canvasJob = jobs.create(
+    'image',
+    'Draw a lighthouse',
+    [],
+    'flux',
+    {},
+    { kind: 'canvas', projectId: board.id, placeholderId: 'ph-restore-1', source: 'local' },
+    false,
+    jobId,
+  )
+  canvasJob.status = 'done'
+  canvasJob.result = { url: '/media/restored-canvas.png', mime: 'image/png', width: 120, height: 80 }
+  await jobs.persistNow()
+
+  await trashProject(board.id)
+  await deliverJobResult(canvasJob)
+  assert.equal(canvasJob.deliveredAt, undefined)
+
+  const restored = await restoreTrashedProject(board.id)
+  assert.ok(restored)
+  assert.ok(canvasJob.deliveredAt, 'restored board should receive undelivered canvas job immediately')
+  const loaded = await loadProjectSnapshot(restored.id)
+  const snapshotItems = (loaded?.snapshot as { items?: Array<Record<string, unknown>> } | undefined)?.items ?? []
+  assert.ok(snapshotItems.some((item) => item.src === '/media/restored-canvas.png'))
+})
+
+test('trashProject closes active SSE streams only for the trashed project', async () => {
+  const { config } = await import('./config.js')
+  const dir = path.dirname(config.projectFile)
+  await fs.mkdir(dir, { recursive: true })
+  const { createProject } = await import('./projects.js')
+  const { registerBoardEventStream } = await import('./projectEvents.js')
+  const { trashProject } = await import('./projectTrash.js')
+
+  const trashed = await createProject('Trash closes streams')
+  const other = await createProject('Keep other streams')
+  let trashedClosed = 0
+  let otherClosed = 0
+  const unregTrashed = registerBoardEventStream(trashed.id, 'local', () => { trashedClosed += 1 })
+  const unregOther = registerBoardEventStream(other.id, 'local', () => { otherClosed += 1 })
+  try {
+    await trashProject(trashed.id)
+    assert.equal(trashedClosed, 1)
+    assert.equal(otherClosed, 0)
+  } finally {
+    unregTrashed?.()
+    unregOther?.()
+  }
+})

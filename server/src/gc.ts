@@ -3,8 +3,9 @@ import path from 'node:path'
 import { config } from './config.js'
 import { mediaRootsIn } from './mediaLayout.js'
 import { activeEditFileNames } from './editSessions.js'
-import { allProjectFiles } from './projects.js'
+import { allProjectFiles, withProjectsIndexLock } from './projects.js'
 import { hasPendingDurableRecovery } from './durableJsonRecovery.js'
+import { pruneScreenPreviews } from './shareMediaPreview.js'
 
 // Сборка мусора: удаляем файлы из media/, на которые не ссылается ни один
 // холст (project.json всех досок), ни черновик нод, ни макросы, ни сохранённая задача. Так папка
@@ -13,6 +14,10 @@ import { hasPendingDurableRecovery } from './durableJsonRecovery.js'
 const dataDir = path.dirname(config.projectFile)
 const promptChatsDir = path.join(dataDir, 'prompt-chats')
 const projectTrashDir = path.join(dataDir, 'trash')
+const projectsRootDir = path.join(dataDir, 'projects')
+const sessionDraftsDir = path.join(dataDir, 'session-drafts')
+const agentCheckpointsDir = path.join(dataDir, 'agent-checkpoints')
+const screenPreviewsDir = path.join(config.mediaDir, '..', 'screen-previews')
 
 async function walkJsonFiles(root: string): Promise<string[]> {
   let entries
@@ -31,6 +36,28 @@ async function walkJsonFiles(root: string): Promise<string[]> {
   return files
 }
 
+async function projectTransferFiles(): Promise<string[]> {
+  const files: string[] = []
+  for (const root of [projectsRootDir, projectTrashDir]) {
+    let entries
+    try {
+      entries = await fs.readdir(root, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      files.push(
+        root === projectTrashDir
+          ? path.join(root, entry.name, 'project', 'transfer-data.json')
+          : path.join(root, entry.name, 'transfer-data.json'),
+      )
+    }
+  }
+  return files
+}
+
 export async function allPromptChatJsonFiles(): Promise<string[]> {
   return [
     ...await walkJsonFiles(promptChatsDir),
@@ -38,35 +65,66 @@ export async function allPromptChatJsonFiles(): Promise<string[]> {
   ]
 }
 
+async function collectFromFile(
+  file: string,
+  referenced: Set<string>,
+  allowMissing: boolean,
+): Promise<boolean> {
+  let text: string
+  try {
+    text = await fs.readFile(file, 'utf8')
+  } catch (err) {
+    if (allowMissing && (err as NodeJS.ErrnoException).code === 'ENOENT') return true
+    return false
+  }
+  try {
+    JSON.parse(text)
+  } catch {
+    return false
+  }
+  for (const m of text.matchAll(/\/media\/([A-Za-z0-9._-]+)/g)) referenced.add(m[1])
+  return true
+}
+
 async function collectReferenced(): Promise<Set<string> | null> {
-  const sources = [
-    ...(await allProjectFiles()),
-    ...(await allPromptChatJsonFiles()),
+  const referenced = new Set<string>()
+  // Читаем индекс, холсты, transfer-data и prompt-чаты под тем же замком, что
+  // и перенос в корзину / восстановление, чтобы гонка ENOENT не скрыла живые ссылки.
+  const lockedOk = await withProjectsIndexLock(async () => {
+    const projectSources = await allProjectFiles()
+    const transferSources = await projectTransferFiles()
+    const chatSources = await allPromptChatJsonFiles()
+    for (const file of projectSources) {
+      if (!await collectFromFile(file, referenced, file.endsWith('.bak'))) return false
+    }
+    for (const file of transferSources) {
+      if (!await collectFromFile(file, referenced, true)) return false
+    }
+    for (const file of chatSources) {
+      if (!await collectFromFile(file, referenced, false)) return false
+    }
+    return true
+  })
+  if (!lockedOk) return null
+
+  const optionalSources = [
     path.join(dataDir, 'workflow-draft.json'),
     path.join(dataDir, 'macros.json'),
+    path.join(dataDir, 'macro-runs.json'),
     path.join(dataDir, 'edit-sessions.json'),
     config.jobsFile,
     config.mediaImportsFile,
     config.agentTasksFile,
   ]
-  const referenced = new Set<string>()
-  let sawAny = false
-  for (const file of sources) {
-    let text: string
-    try {
-      text = await fs.readFile(file, 'utf8')
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
-      return null // EACCES/EIO: не рискуем удалять media без полного набора ссылок
-    }
-    // если файл есть, но не парсится — прерываем GC, чтобы не снести лишнее
-    try {
-      JSON.parse(text)
-    } catch {
-      return null
-    }
-    sawAny = true
-    for (const m of text.matchAll(/\/media\/([A-Za-z0-9._-]+)/g)) referenced.add(m[1])
+  for (const file of optionalSources) {
+    if (!await collectFromFile(file, referenced, true)) return null
+  }
+  const dynamicSources = [
+    ...await walkJsonFiles(sessionDraftsDir),
+    ...await walkJsonFiles(agentCheckpointsDir),
+  ]
+  for (const file of dynamicSources) {
+    if (!await collectFromFile(file, referenced, false)) return null
   }
   // активные edit-сессии (в памяти + на диске) — Photoshop может держать файл
   // часами, пока он ещё не попал на холст
@@ -75,8 +133,6 @@ async function collectReferenced(): Promise<Set<string> | null> {
   } catch {
     return null
   }
-  // ни одного источника нет (совсем чистый старт) — тоже безопасно чистить
-  void sawAny
   return referenced
 }
 
@@ -122,5 +178,6 @@ export async function gcMedia(minAgeMs = 0): Promise<{ removed: number; kept: nu
       }
     }
   }
+  await pruneScreenPreviews({ previewDir: screenPreviewsDir }).catch(() => undefined)
   return { removed, kept }
 }

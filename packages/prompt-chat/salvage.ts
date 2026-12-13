@@ -39,6 +39,14 @@ interface Block {
   body: string[]
 }
 
+// Numbered production plans and shot lists are intentionally not generation
+// prompts.  They often contain long visual prose and used to be mistaken for
+// two giant collage prompts (notably in the Actibio brief).  Keep salvage for
+// responses that clearly introduce prompt/variant output while preserving the
+// legacy "Вот пять вариантов" shape.
+const PLAN_TEXT_RE = /(?:сценар(?:ий|ия|ию|ии|иями)?|раскадров(?:ка|ки|ку|кой)?|storyboard|shot\s+list|(?:творческий|производственный|съёмочный)\s+план|план\s+(?:ролика|видео|съёмки|производства)|таймлайн|монтаж|этап(?:ы|ов)?|чек[-\s]?лист|checklist|список\s+(?:сцен|кадров|планов|задач))/iu
+const PROMPT_INTRO_RE = /(?:промпт(?:ы|а|ов)?|prompt(?:s)?|вариант(?:ы|а|ов)?|variant(?:s)?|готов(?:ые|ых)?\s+(?:тексты|описания|кадры)|изображени(?:е|я|й)|фото(?:графи)?(?:и|й)?)/iu
+
 /** Заголовок пункта: «**Жирный**», «### Заголовок», «1. Короткая строка». */
 function titleOf(line: string): string | null {
   const trimmed = line.trim()
@@ -81,6 +89,13 @@ export function salvagePrompts(reply: string): PromptChatSuggestion[] {
   const found = blocks
     .map((block) => ({ title: block.title, prompt: block.body.join(' ').trim() }))
     .filter((block) => block.prompt.length >= SALVAGE_MIN_BODY)
+
+  // Only salvage an explicit prompt/variant list.  A plan/shot-list answer is
+  // useful prose, but turning its entries into launchable cards is unsafe.
+  const firstBlock = lines.findIndex(line => Boolean(titleOf(line)))
+  const intro = (firstBlock < 0 ? lines : lines.slice(0, firstBlock)).join(' ')
+  if (PLAN_TEXT_RE.test(intro) || found.some(block => PLAN_TEXT_RE.test(block.title))) return []
+  if (!PROMPT_INTRO_RE.test(intro) && !found.every(block => PROMPT_INTRO_RE.test(block.title))) return []
 
   return found.length >= SALVAGE_MIN_BLOCKS ? found.slice(0, SALVAGE_MAX) : []
 }

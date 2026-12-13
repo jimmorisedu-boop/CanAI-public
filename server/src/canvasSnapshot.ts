@@ -90,6 +90,30 @@ function isCanvasCrop(value: unknown): boolean {
   return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 + epsilon && y + h <= 1 + epsilon
 }
 
+const MAX_INK_POINTS = 6000
+const INK_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+function isCanvasInk(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const raw = value as Record<string, unknown>
+  if (raw.tool !== 'pen' && raw.tool !== 'highlighter') return false
+  if (raw.color !== 'auto' && (typeof raw.color !== 'string' || !INK_HEX_COLOR_RE.test(raw.color))) return false
+  if (!isFiniteNumber(raw.size) || raw.size <= 0 || raw.size > 500) return false
+  if (!isFiniteNumber(raw.opacity) || raw.opacity <= 0 || raw.opacity > 1) return false
+  if (!Array.isArray(raw.points) || raw.points.length < 3 || raw.points.length > MAX_INK_POINTS || raw.points.length % 3 !== 0) {
+    return false
+  }
+  for (let i = 0; i < raw.points.length; i += 3) {
+    const nx = raw.points[i]
+    const ny = raw.points[i + 1]
+    const p = raw.points[i + 2]
+    if (!isFiniteNumber(nx) || nx < -0.1 || nx > 1.1) return false
+    if (!isFiniteNumber(ny) || ny < -0.1 || ny > 1.1) return false
+    if (!isFiniteNumber(p) || p < 0 || p > 1) return false
+  }
+  return true
+}
+
 function isCanvasItem(item: unknown): boolean {
   if (!item || typeof item !== 'object') return false
   const raw = item as Record<string, unknown>
@@ -101,7 +125,7 @@ function isCanvasItem(item: unknown): boolean {
       || !['projectId', 'bindingId', 'path'].every(key => typeof link[key] === 'string' && (link[key] as string).length > 0 && (link[key] as string).length <= 500)
       || Object.keys(link).some(key => !['version', 'projectId', 'bindingId', 'path'].includes(key))) return false
   }
-  if (!['image', 'video', 'text', 'link', 'audio'].includes(kind)) return false
+  if (!['image', 'video', 'text', 'link', 'audio', 'ink'].includes(kind)) return false
   if (![raw.x, raw.y, raw.w, raw.h].every(isFiniteNumber)) return false
   if ((raw.w as number) <= 0 || (raw.h as number) <= 0) return false
   if (raw.rotation !== undefined && !isFiniteNumber(raw.rotation)) return false
@@ -134,6 +158,18 @@ function isCanvasItem(item: unknown): boolean {
     return isCanvasLink(raw.link)
   }
 
+  if (kind === 'ink') {
+    if (
+      raw.src !== undefined ||
+      raw.crop !== undefined ||
+      raw.text !== undefined ||
+      raw.link !== undefined ||
+      raw.workspaceImageFile !== undefined ||
+      raw.workspaceTextFile !== undefined
+    ) return false
+    return isCanvasInk(raw.ink)
+  }
+
   if (raw.duration !== undefined && (!isFiniteNumber(raw.duration) || (raw.duration as number) < 0)) return false
   // Волна звука: короткий список маленьких чисел. Длинный массив раздул бы
   // доску, а нечисловой — сломал бы отрисовку плашки.
@@ -156,6 +192,7 @@ function isCanvasItem(item: unknown): boolean {
 function isArchivedItem(entry: unknown): boolean {
   if (!isCanvasItem(entry)) return false
   const raw = entry as Record<string, unknown>
+  if (raw.kind === 'ink') return false
   return raw.archivedAt === undefined || isFiniteNumber(raw.archivedAt)
 }
 
@@ -200,7 +237,7 @@ function isPlaceholder(item: unknown): boolean {
   if (!item || typeof item !== 'object') return false
   const raw = item as Record<string, unknown>
   if (typeof raw.id !== 'string' || raw.id.length > 100) return false
-  if (!['image', 'video', 'audio'].includes(String(raw.kind))) return false
+  if (!['image', 'video', 'audio', 'text'].includes(String(raw.kind))) return false
   if (![raw.x, raw.y, raw.w, raw.h].every(isFiniteNumber)) return false
   if ((raw.w as number) <= 0 || (raw.h as number) <= 0) return false
   if (raw.jobId !== undefined && (typeof raw.jobId !== 'string' || raw.jobId.length > 100)) return false

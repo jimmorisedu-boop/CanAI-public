@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-labelledby="title desc">
+  <title id="title">Run a video plan</title>
+  <desc id="desc">The request specifies a five-second video. The approved plan lists the closed flower first and the open flower last.</desc>
+  <rect width="720" height="360" rx="14" fill="#eef1f3"/>
+  <rect x="24" y="24" width="672" height="312" rx="12" fill="white" stroke="#cdd5da"/>
+  <g font-family="Arial,sans-serif" fill="#182329">
+    <text x="50" y="59" font-size="17" font-weight="bold">Assistant · Plan</text>
+    <path d="M50 76H670" stroke="#d3dade"/>
+    <text x="50" y="108" font-size="17">Make a 5-second, 16:9 video of the flower opening, without audio.</text>
+    <g fill="#e1eadf"><rect x="50" y="130" width="82" height="54" rx="6"/><rect x="306" y="130" width="82" height="54" rx="6"/></g>
+    <g stroke="#536f51" stroke-width="3"><path d="M91 177v-24m250 24v-24"/></g>
+    <g fill="#c47f9b"><ellipse cx="91" cy="151" rx="7" ry="13"/><ellipse cx="341" cy="150" rx="19" ry="6"/><ellipse cx="341" cy="150" rx="7" ry="14"/></g>
+    <circle cx="341" cy="150" r="5" fill="#d2a461"/>
+    <g font-size="15"><text x="146" y="152">@1 · First frame</text><text x="402" y="152">@2 · Last frame</text></g>
+    <g font-size="14" fill="#546067"><text x="146" y="174">closed.jpg</text><text x="402" y="174">open.jpg</text></g>
+    <text x="50" y="207" font-size="17">Keep the camera still while the petals open.</text>
+    <text x="50" y="235" font-size="16" fill="#43594d">5 sec · 16:9 · Audio off</text>
+    <rect x="50" y="263" width="146" height="44" rx="8" fill="#253b33"/>
+    <text x="123" y="291" text-anchor="middle" fill="white" font-size="16">Run this plan</text>
+    <rect x="208" y="263" width="128" height="44" rx="8" fill="#e1eadf"/>
+    <text x="272" y="291" text-anchor="middle" font-size="16">Revise plan</text>
+  </g>
+</svg>

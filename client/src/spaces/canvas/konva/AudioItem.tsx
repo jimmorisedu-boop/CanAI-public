@@ -6,7 +6,8 @@ import { CANVAS_MONO_FONT, CANVAS_SANS_FONT } from './fonts'
 import { AUDIO_ITEM_MIN_WIDTH, audioTitle, formatDuration } from './audioMeta'
 import { nextAudioTime, timeFromWaveRatio } from './audioSeek'
 import { getCompareSession } from '../compare/compareBus'
-import { timelineBlocksCanvas } from '../timeline/timelineBus'
+import { onTimelineTarget, timelineBlocksCanvas } from '../timeline/timelineBus'
+import { createCanvasVideoPlaybackCommands, type CanvasVideoPlaybackCommands } from './videoPlaybackCoordinator'
 import {
   onCanvasItemDragMove,
   onCanvasItemDragStart,
@@ -37,29 +38,58 @@ function playIconPoints(cx: number, cy: number, size: number): number[] {
   return [cx - h * 0.62, cy - h, cx - h * 0.62, cy + h, cx + h * 0.8, cy]
 }
 
-export const AudioItem = memo(function AudioItem({ item, store, draggable, selected }: ItemProps) {
+export const AudioItem = memo(function AudioItem({ item, store, draggable, selected, visible = true }: ItemProps) {
   const groupRef = useRef<Konva.Group>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const playbackRef = useRef<CanvasVideoPlaybackCommands | null>(null)
+  const listenersCleanupRef = useRef<(() => void) | null>(null)
+  const durationRef = useRef(item.duration)
+  durationRef.current = item.duration
   const tc = useThemeColors()
   const [playing, setPlaying] = useState(false)
   const [progress, setProgress] = useState(0)
   useArrival(store, item.id, () => groupRef.current, true)
 
+  function releaseAudioElement(): void {
+    listenersCleanupRef.current?.()
+    listenersCleanupRef.current = null
+    playbackRef.current?.release()
+    playbackRef.current = null
+    const el = audioRef.current
+    audioRef.current = null
+    if (!el) return
+    el.pause()
+    el.removeAttribute('src')
+    el.load()
+  }
+
   // Элемент создаём лениво — доска может держать сотню дорожек, и заводить на
   // каждую <audio> при монтировании значит держать сотню открытых потоков.
-  useEffect(() => () => {
-    audioRef.current?.pause()
-    audioRef.current = null
-  }, [])
-
   useEffect(() => {
-    // сменился файл (например, объект вернули из архива) — старое воспроизведение
-    // к нему уже не относится
-    audioRef.current?.pause()
-    audioRef.current = null
+    // сменился файл (например, объект вернули из архива) или размонтируем — старое воспроизведение освобождаем полностью
     setPlaying(false)
     setProgress(0)
-  }, [item.src])
+    return () => {
+      releaseAudioElement()
+    }
+  }, [item.src, store, item.id])
+
+  useEffect(() => {
+    if (!visible) playbackRef.current?.pause()
+  }, [visible])
+
+  useEffect(() => {
+    if (!playing) return
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') playbackRef.current?.pause()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [playing])
+
+  useEffect(() => onTimelineTarget((target) => {
+    if (target) playbackRef.current?.pause()
+  }), [])
 
   /** Элемент создаётся лениво: доска может держать сотню дорожек, и заводить
    *  <audio> на каждую при монтировании значит держать сотню потоков. */
@@ -68,16 +98,37 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
     let el = audioRef.current
     if (!el) {
       el = new Audio(item.src)
-      el.addEventListener('timeupdate', () => {
-        const total = el?.duration ?? item.duration ?? 0
+      const playback = createCanvasVideoPlaybackCommands(store, item.id, el, {
+        setPlaying,
+        setCurrentTime(value) {
+          const total = el?.duration ?? durationRef.current ?? 0
+          setProgress(total > 0 ? Math.min(1, value / total) : 0)
+        },
+        redraw() {
+          groupRef.current?.getLayer()?.batchDraw()
+        },
+      })
+      const onTimeUpdate = () => {
+        const total = el?.duration ?? durationRef.current ?? 0
         setProgress(total > 0 ? Math.min(1, (el?.currentTime ?? 0) / total) : 0)
-      })
-      el.addEventListener('ended', () => {
-        setPlaying(false)
+      }
+      const onEnded = () => {
+        playback.finish()
         setProgress(0)
-      })
-      el.addEventListener('error', () => setPlaying(false))
+      }
+      const onError = () => {
+        playback.finish()
+      }
+      el.addEventListener('timeupdate', onTimeUpdate)
+      el.addEventListener('ended', onEnded)
+      el.addEventListener('error', onError)
       audioRef.current = el
+      playbackRef.current = playback
+      listenersCleanupRef.current = () => {
+        el?.removeEventListener('timeupdate', onTimeUpdate)
+        el?.removeEventListener('ended', onEnded)
+        el?.removeEventListener('error', onError)
+      }
     }
     return el
   }
@@ -96,12 +147,12 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
   // молчит при открытых режимах, которые сами работают с клавишами, — иначе
   // повторилась бы история с видео, съедавшим стрелки у таймлайна.
   useEffect(() => {
-    if (!selected || !item.src) return
+    if (!selected || !visible || !item.src) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       const target = e.target as HTMLElement | null
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
-      if (document.querySelector('.settings-backdrop')) return
+      if (document.querySelector('.settings-backdrop, [role="dialog"][aria-modal="true"]')) return
       if (getCompareSession() || timelineBlocksCanvas()) return
       e.preventDefault()
       const el = ensureAudio()
@@ -116,7 +167,7 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, item.src, item.duration])
+  }, [selected, visible, item.src, item.duration])
 
   /** Клик по волне: доля ширины дорожки → время. Позицию берём у сцены и
    *  переводим в координаты плашки — она может быть повёрнута и растянута. */
@@ -139,11 +190,10 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
     const el = ensureAudio()
     if (!el) return
     if (playing) {
-      el.pause()
-      setPlaying(false)
+      playbackRef.current?.pause()
       return
     }
-    void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false))
+    playbackRef.current?.start()
   }
 
   const w = Math.max(AUDIO_ITEM_MIN_WIDTH, item.w)

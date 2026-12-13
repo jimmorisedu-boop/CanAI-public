@@ -1,4 +1,4 @@
-export const CATALOG_REVISION = '2026-11-05.1'
+export const CATALOG_REVISION = '2026-12-09.2'
 export const EXECUTOR_VERSION = 3
 export const ADAPTER_VERSION = 3
 

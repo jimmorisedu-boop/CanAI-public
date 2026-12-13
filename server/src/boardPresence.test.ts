@@ -136,3 +136,44 @@ test('сразу после запуска сервер не считает ни
   resetBoardPresence()
   assert.equal(presenceWarmingUp(1000), false, 'сброс для тестов снимает и паузу')
 })
+
+test('вкладка браузера без замка только отмечается: свободную доску не занимает', () => {
+  // В одном браузере доску занимает только вкладка с замком (замок на
+  // клиенте, см. boardTabLease). Иначе при одновременном открытии двух окон
+  // обе услышали бы «твоя», и каждая вторая запись уехала бы в конфликтную
+  // копию.
+  resetBoardPresence()
+  const waiting = heartbeatBoard('доска', WIN, 'Windows', 1000, true, true, false)
+  assert.equal(waiting.mine, false)
+  assert.equal(waiting.holder, null)
+  assert.equal(boardHolder('доска', 1000), null)
+  // Доска при этом ОТКРЫТА: серверная доставка не должна писать под ней.
+  assert.equal(boardAttached('доска', 1000), true)
+  // Чужую доску такая отметка тем более не трогает.
+  resetBoardPresence()
+  heartbeatBoard('доска', PAD, 'iPad', 1000)
+  const beside = heartbeatBoard('доска', WIN, 'Windows', 1500, true, true, false)
+  assert.equal(beside.mine, false)
+  assert.equal(beside.holder?.clientId, PAD)
+  // Как только замок у вкладки — свободную доску она занимает, как прежде.
+  resetBoardPresence()
+  heartbeatBoard('доска', WIN, 'Windows', 1000, true, true, false)
+  assert.equal(heartbeatBoard('доска', WIN, 'Windows', 2000).mine, true)
+  resetBoardPresence()
+})
+
+test('claimBoard and heartbeatBoard preserve and update local holder flag', () => {
+  resetBoardPresence()
+  const hbLocal = heartbeatBoard('доска', WIN, 'Windows', 1000, true, true)
+  assert.equal(hbLocal.holder?.local, true)
+
+  const hbStillLocal = heartbeatBoard('доска', WIN, 'Windows', 2000, true, true)
+  assert.equal(hbStillLocal.holder?.local, true)
+
+  const claimedRemote = claimBoard('доска', PAD, 'iPad', 3000, false)
+  assert.equal(claimedRemote.holder?.local, false)
+
+  const flippedLocal = heartbeatBoard('доска', PAD, 'Windows', 4000, true, true)
+  assert.equal(flippedLocal.holder?.local, true)
+  resetBoardPresence()
+})

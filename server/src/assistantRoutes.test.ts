@@ -191,3 +191,45 @@ test('библиотека не читается — каждая ручка о�
   assert.equal(await fs.readFile(backupFile, 'utf8'), '')
   assert.deepEqual(await docFiles(), docs, 'документов не прибавилось и не убавилось')
 })
+
+test('duplicate missing returns 404 and docs accept JSON content directly or after express.json', async (t) => {
+  const send = await serve(t)
+  const missingDup = await send('POST', '/assistants/нет-такого/duplicate')
+  assert.equal(missingDup.status, 404)
+  assert.equal(missingDup.body?.error, 'Assistant not found')
+
+  const created = await send('POST', '/assistants', { name: 'JSON Spec', instructions: '', modelId: 'gemini' })
+  const id = presetOf(created).id
+
+  const viaUpstreamJson = await send('POST', `/assistants/${id}/docs`, { rule: 'use JSON', nested: [1, 2] }, {
+    'content-type': 'application/json',
+    'x-file-name': 'spec-upstream.json',
+  })
+  assert.equal(viaUpstreamJson.status, 200)
+
+  const bareApp = express()
+  bareApp.use('/api', assistantRouter)
+  const bareServer = http.createServer(bareApp)
+  await new Promise<void>((resolve) => bareServer.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>((resolve) => {
+    bareServer.closeAllConnections()
+    bareServer.close(() => resolve())
+  }))
+  const addr = bareServer.address()
+  assert.ok(addr && typeof addr !== 'string')
+  const directJson = await fetch(`http://127.0.0.1:${addr.port}/api/assistants/${id}/docs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-file-name': 'spec-direct.json' },
+    body: JSON.stringify({ rule: 'direct text body', ok: true }),
+  })
+  assert.equal(directJson.status, 200)
+
+  const exported = await send('GET', `/assistants/${id}/export`)
+  assert.equal(exported.status, 200)
+  const docs = (exported.body as { docs: Array<{ name: string; text: string }> }).docs
+  assert.equal(docs.length, 2)
+  assert.equal(docs[0]?.name, 'spec-upstream.json')
+  assert.match(docs[0]?.text ?? '', /"rule": "use JSON"/u)
+  assert.equal(docs[1]?.name, 'spec-direct.json')
+  assert.match(docs[1]?.text ?? '', /"rule":"direct text body"/u)
+})

@@ -110,9 +110,16 @@ test('фиксация жестов холста идёт только чере�
     ts.ScriptTarget.Latest,
     true,
   )
-  for (const fn of ['onDragEnd', 'onTransformEnd', 'commitTextTransform']) {
+  for (const fn of ['onDragEnd', 'queueTransformCommit']) {
     const text = bodyOf(source, fn)
     assert.match(text, /commitGestureWithLease\(/, `${fn} обязана фиксировать жест через аренду`)
+  }
+  for (const fn of ['onTransformEnd', 'commitTextTransform']) {
+    const text = bodyOf(source, fn)
+    assert.match(text, /queueTransformCommit\(/, `${fn} обязана фиксировать изменение размера через общую пачку аренды`)
+  }
+  for (const fn of ['onDragEnd', 'onTransformEnd', 'commitTextTransform', 'queueTransformCommit']) {
+    const text = bodyOf(source, fn)
     assert.doesNotMatch(
       text,
       /if \(!store\.canMutateItems\(/,

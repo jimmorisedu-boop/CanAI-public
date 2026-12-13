@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Transfer a prompt from an Assistant answer</title>
+  <desc id="desc">The Use prompt button transfers only the prompt text. Explanations stay in Assistant. Generation starts separately.</desc>
+  <rect width="640" height="360" rx="20" fill="#f6f7f8"/>
+  <rect x="24" y="24" width="592" height="312" rx="12" fill="#fff" stroke="#d7dce1"/>
+  <g font-family="Arial,sans-serif" fill="#17181a">
+    <text x="48" y="60" font-size="18" font-weight="700">Assistant</text>
+    <text x="592" y="60" text-anchor="end" font-size="12" fill="#626970">Work with folder</text>
+    <text x="48" y="98" font-size="14">The prompt is ready. Review it before generating.</text>
+    <rect x="48" y="118" width="544" height="142" rx="8" fill="#f6f7f8" stroke="#d7dce1"/>
+    <text x="64" y="144" font-size="12" fill="#626970">Prompt 1</text>
+    <text x="64" y="174" font-size="15">A close-up portrait in soft evening light.</text>
+    <text x="64" y="198" font-size="15">Preserve the reference clothing and composition.</text>
+    <path d="M64 214h512" stroke="#d7dce1"/>
+    <text x="64" y="242" font-size="14" fill="#b1371e">↗ Use prompt</text>
+    <text x="202" y="242" font-size="13" fill="#626970">Copy</text>
+    <text x="272" y="242" font-size="13" fill="#626970">Add to canvas</text>
+    <text x="48" y="292" font-size="14">Next: check the framing in the Prompt tab.</text>
+    <text x="48" y="316" font-size="12" fill="#626970">Text transfer only — generation starts with a separate action.</text>
+  </g>
+</svg>

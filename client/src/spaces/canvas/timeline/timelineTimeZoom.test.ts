@@ -39,9 +39,12 @@ test('zoomTimeWindow приближает и отдаляет относител
 
 test('zoomTimeWindow зажимает окно в границах клипа и максимального зума', () => {
   const full = fullTimeWindow(16)
-  // Огромный зум не делает окно уже 1 секунды и сохраняет якорную позицию под курсором
+  // Огромный зум не делает окно уже minSpan и сохраняет якорную позицию под курсором
   const deep = zoomTimeWindow(full, 16, 100, 15.8)
   assert.ok(Math.abs((deep.end - deep.start) - 1) < 1e-6)
+  // Короткий клип (3с) теперь тоже приближается вплоть до 0.25с
+  const shortDeep = zoomTimeWindow(fullTimeWindow(3), 3, 100, 1.5)
+  assert.ok(Math.abs((shortDeep.end - shortDeep.start) - 0.25) < 1e-6)
   assert.ok(Math.abs(timeToWindowPercent(15.8, deep) - (15.8 / 16) * 100) < 1e-6)
   assert.ok(deep.start >= 0 && deep.end <= 16)
 

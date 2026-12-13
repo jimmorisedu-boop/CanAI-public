@@ -59,7 +59,10 @@ regexes = [
 description = "Exact synthetic client conflict identifiers only"
 condition = "AND"
 regexTarget = "secret"
-paths = ['''^client/src/spaces/canvas/projectSyncReceipt\.test\.ts$''']
+paths = [
+  '''^client/src/spaces/canvas/projectSyncReceipt\.test\.ts$''',
+  '''^client/src/spaces/canvas/projectSyncLive\.test\.ts$''',
+]
 regexes = [
   '''^9b2ca32f-c155-4c5e-b5db-8273070710de$''',
   '''^d8d0f0e1-8a8d-4d69-9c1a-4a9d74d5a111$''',

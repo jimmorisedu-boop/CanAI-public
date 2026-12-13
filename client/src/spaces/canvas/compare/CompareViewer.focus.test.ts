@@ -102,6 +102,7 @@ function fixture(kind = 'video', empty = false, candidateIds = ['candidate']) {
   const focus = load('client/src/tablet/modalFocus.ts')
   const mocks = {
     '../../../tablet/modalFocus':focus,
+    '../konva/boardLeaseActions':{runWithBoardLease:(_store: unknown, _ids: unknown, fn: () => unknown) => fn()},
     '../konva/useStore':{useContentVersion:()=>0},
     '../konva/markInput':{isMarkDigit},
     './compareBus':{closeCompare:()=>closeCalls++},
@@ -316,4 +317,18 @@ test('comparison material names distinguish files and prompts before falling bac
   assert.equal(comparisonName(item,[]),'take-02.png')
   assert.equal(comparisonName({...item,name:''},[]),'Warm light study')
   assert.equal(comparisonName({...item,name:'',prompt:''},[]),'same-model')
+})
+
+test('slider input keeps ArrowLeft/ArrowRight instead of switching comparison candidate', () => {
+  const f = fixture('image', false, ['candidate', 'rival'])
+  try {
+    const before = f.shownCandidate()
+    const slider = new Element(f.document, 'INPUT')
+    f.modal.append(slider)
+    slider.focus()
+    const evt = f.key('ArrowRight', false, { target: slider })
+    assert.equal(evt.defaultPrevented, false)
+    f.render()
+    assert.equal(f.shownCandidate(), before)
+  } finally { f.close() }
 })

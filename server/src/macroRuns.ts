@@ -1,13 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { retryJournalFileOperation } from './agents/journal-file-operation.js'
 import { config } from './config.js'
-import type { CanvasJobTarget } from './canvasDelivery.js'
+import { freeSpotFor, placedItem, probeCanvasResultSize, type CanvasJobTarget } from './canvasDelivery.js'
+import { boxesOverlap, findNearestFreeOffset, itemAabb, toObstacleBox } from './mcp/boardHelpers.js'
+import { isCanvasSnapshot } from './canvasSnapshot.js'
 import { jobs, JobLimitError, type Job, type JobKind } from './jobs.js'
 import { logError } from './log.js'
 import { MacroCancelledError, runMacroGraph } from './macroEngine.js'
 import { deliveringNodeIds, type MacroGraph, type MacroInputSnapshot, type MacroResult } from './macroGraph.js'
 import { extractAudio, muxAudio } from './mediaOps.js'
+import { mutateProjectSnapshot } from './projects.js'
 import type { IncomingRef } from './refs.js'
 import { cancelJobById, deliverJobResult, persistAndEnqueueJob } from './runner.js'
 import { validateModelParams } from './modelParams.js'
@@ -82,6 +86,8 @@ export interface MacroRunState {
    * неправильный результат. Честнее прерваться.
    */
   resumable: boolean
+  /** Deliver completed outputs straight into the board snapshot (e.g. MCP-launched runs). */
+  deliverDirectlyToBoard?: boolean
 }
 
 const runs = new Map<string, MacroRunState>()
@@ -128,16 +134,40 @@ async function renamePersistedRuns(source: string, destination: string): Promise
   }
 }
 
-function persist(): void {
+export function flushMacroRuns(): Promise<void> {
+  return writeQueue.then(() => undefined)
+}
+
+function parseMacroRunsList(raw: string): MacroRunState[] {
+  const parsed: unknown = JSON.parse(raw)
+  const list = (parsed as { runs?: MacroRunState[] })?.runs
+  if (!Array.isArray(list)) throw new Error('macro-runs.json: invalid runs array')
+  return list
+}
+
+function persist(options: { skipBackup?: boolean } = {}): void {
   // Фиксируем снимок сейчас: пока запись ждёт очереди, run может завершиться.
   // Иначе старая запись публиковала done раньше финального durable состояния.
   const contents = JSON.stringify({ version: 1, runs: trimmed().map(forDisk) }, null, 2)
   writeQueue = writeQueue.then(async () => {
     const file = runsFile()
     await fs.mkdir(path.dirname(file), { recursive: true })
-    const tmp = `${file}.${process.pid}.tmp`
-    await fs.writeFile(tmp, contents)
-    await renamePersistedRuns(tmp, file)
+    if (!options.skipBackup) {
+      await retryJournalFileOperation(async () => {
+        try {
+          await fs.copyFile(file, `${file}.bak`)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+        }
+      })
+    }
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      await fs.writeFile(tmp, contents)
+      await renamePersistedRuns(tmp, file)
+    } finally {
+      await fs.rm(tmp, { force: true }).catch(() => undefined)
+    }
   }).catch((error) => logError('macro-runs', error))
 }
 
@@ -156,37 +186,58 @@ function persist(): void {
  */
 export async function restoreMacroRuns(): Promise<void> {
   const resuming: MacroRunState[] = []
+  const file = runsFile()
+  let list: MacroRunState[] | null = null
+  let recoveredFromBackup = false
   try {
-    const parsed: unknown = JSON.parse(await fs.readFile(runsFile(), 'utf8'))
-    const list = (parsed as { runs?: MacroRunState[] })?.runs
-    if (!Array.isArray(list)) return
-    for (const raw of list) {
-      if (!raw?.id) continue
-      const run: MacroRunState = {
-        ...raw,
-        deliveredNodeIds: Array.isArray(raw.deliveredNodeIds) ? raw.deliveredNodeIds : [],
-        nodes: raw.nodes ?? {},
-      }
-      if (run.status !== 'running') {
-        runs.set(run.id, run)
-        continue
-      }
-      if (run.resumable && run.graph) {
-        runs.set(run.id, run)
-        resuming.push(run)
-        continue
-      }
-      runs.set(run.id, {
-        ...run,
-        status: 'interrupted',
-        finishedAt: Date.now(),
-        error: run.graph
-          ? 'Run cannot continue: an input frame was captured in a browser'
-          : 'Run interrupted; restart the app',
-      })
+    list = parseMacroRunsList(await fs.readFile(file, 'utf8'))
+  } catch (primaryError) {
+    const isMissingPrimary = (primaryError as NodeJS.ErrnoException)?.code === 'ENOENT'
+    if (!isMissingPrimary) {
+      logError('macro-runs', `Primary macro-runs.json unreadable (${primaryError instanceof Error ? primaryError.message : String(primaryError)}); checking backup`)
     }
-  } catch {
-    // Файла нет или он повреждён — начинаем с чистого листа.
+    try {
+      list = parseMacroRunsList(await fs.readFile(`${file}.bak`, 'utf8'))
+      recoveredFromBackup = true
+      if (!isMissingPrimary) {
+        await fs.rename(file, `${file}.corrupt-${Date.now()}`).catch(() => undefined)
+      }
+      logError('macro-runs', 'Recovered macro runs from macro-runs.json.bak')
+    } catch (backupError) {
+      const isMissingBackup = (backupError as NodeJS.ErrnoException)?.code === 'ENOENT'
+      if (!isMissingPrimary && !isMissingBackup) {
+        logError('macro-runs', `Backup macro-runs.json.bak also unreadable (${backupError instanceof Error ? backupError.message : String(backupError)})`)
+      }
+      return
+    }
+  }
+  for (const raw of list) {
+    if (!raw?.id) continue
+    const run: MacroRunState = {
+      ...raw,
+      deliveredNodeIds: Array.isArray(raw.deliveredNodeIds) ? raw.deliveredNodeIds : [],
+      nodes: raw.nodes ?? {},
+    }
+    if (run.status !== 'running') {
+      runs.set(run.id, run)
+      continue
+    }
+    if (run.resumable && run.graph) {
+      runs.set(run.id, run)
+      resuming.push(run)
+      continue
+    }
+    runs.set(run.id, {
+      ...run,
+      status: 'interrupted',
+      finishedAt: Date.now(),
+      error: run.graph
+        ? 'Run cannot continue: an input frame was captured in a browser'
+        : 'Run interrupted; restart the app',
+    })
+  }
+  if (recoveredFromBackup) {
+    persist({ skipBackup: true })
   }
   if (resuming.length > 0) {
     console.log(`[CanAI] continuing macros after restart: ${resuming.length}`)
@@ -245,6 +296,7 @@ export interface StartMacroRunInput {
   snapshot?: MacroInputSnapshot
   /** Заглушки, заранее занятые клиентом: по одной на доставляющую ноду. */
   placeholderIds: string[]
+  deliverDirectlyToBoard?: boolean
 }
 
 /** Встроенная копия картинки во входах: такую в состояние прогона не записать. */
@@ -287,11 +339,85 @@ export function startMacroRun(input: StartMacroRunInput): MacroRunState {
     seedRefs: input.seedRefs,
     snapshot: input.snapshot,
     resumable: !hasInlineRefs(input.seedRefs, input.snapshot),
+    ...(input.deliverDirectlyToBoard === true ? { deliverDirectlyToBoard: true } : {}),
   }
   runs.set(run.id, run)
   persist()
   void driveRun(run)
   return run
+}
+
+async function deliverMacroOutputDirectly(
+  projectId: string,
+  job: Job,
+  placeholderId: string,
+): Promise<boolean> {
+  if (job.status !== 'done' || (!job.result?.url && !job.result?.text)) return false
+  const size = job.result.url ? await probeCanvasResultSize(job.result.url, job.result) : null
+  let alreadyOnBoard = false
+  const outcome = await mutateProjectSnapshot(projectId, (raw) => {
+    const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+    const rawCam = base.camera && typeof base.camera === 'object' && !Array.isArray(base.camera)
+      ? base.camera as Record<string, unknown>
+      : {}
+    const items = Array.isArray(base.items) ? [...(base.items as Array<Record<string, unknown>>)] : []
+    const archive = Array.isArray(base.archive) ? (base.archive as Array<Record<string, unknown>>) : []
+    const pending = Array.isArray(base.pending) ? [...(base.pending as Array<Record<string, unknown>>)] : []
+    const slot = pending.find((entry) => entry.jobId === job.id || entry.id === placeholderId)
+    if (items.some((item) => item.sourceJobId === job.id) || archive.some((item) => item.sourceJobId === job.id)) {
+      alreadyOnBoard = true
+      if (!slot) return null
+      const next = {
+        ...base,
+        version: 1,
+        camera: {
+          x: typeof rawCam.x === 'number' && Number.isFinite(rawCam.x) ? rawCam.x : 0,
+          y: typeof rawCam.y === 'number' && Number.isFinite(rawCam.y) ? rawCam.y : 0,
+          scale: typeof rawCam.scale === 'number' && Number.isFinite(rawCam.scale) && rawCam.scale > 0 && rawCam.scale <= 100 ? rawCam.scale : 1,
+        },
+        items,
+        pending: pending.filter((entry) => entry !== slot),
+      }
+      return isCanvasSnapshot(next) ? next : null
+    }
+    const box = slot ?? freeSpotFor([...items, ...pending], size)
+    const remainingPending = slot ? pending.filter((entry) => entry !== slot) : pending
+    const delivered = placedItem(job, box, size)
+    const obstacles = [...items, ...remainingPending].map(toObstacleBox)
+    const deliveredBox = itemAabb(delivered)
+    if (obstacles.some((obs) => boxesOverlap(deliveredBox, obs))) {
+      const boxY = Number(box.y) || 0
+      const topAnchored = Number(delivered.y) < boxY ? { ...deliveredBox, y: boxY } : null
+      if (topAnchored && !obstacles.some((obs) => boxesOverlap(topAnchored, obs))) {
+        delivered.y = boxY
+      } else {
+        const shift = findNearestFreeOffset([deliveredBox], obstacles, { gap: 40 })
+        if (shift.shifted) {
+          delivered.x = (Number(delivered.x) || 0) + shift.dx
+          delivered.y = (Number(delivered.y) || 0) + shift.dy
+        }
+      }
+    }
+    const next = {
+      ...base,
+      version: 1,
+      camera: {
+        x: typeof rawCam.x === 'number' && Number.isFinite(rawCam.x) ? rawCam.x : 0,
+        y: typeof rawCam.y === 'number' && Number.isFinite(rawCam.y) ? rawCam.y : 0,
+        scale: typeof rawCam.scale === 'number' && Number.isFinite(rawCam.scale) && rawCam.scale > 0 && rawCam.scale <= 100 ? rawCam.scale : 1,
+      },
+      items: [...items, delivered],
+      pending: remainingPending,
+    }
+    return isCanvasSnapshot(next) ? next : null
+  }, 'mcp')
+
+  if (outcome === 'saved' || alreadyOnBoard) {
+    job.deliveredAt = Date.now()
+    await jobs.persistNow().catch(() => undefined)
+    return true
+  }
+  return false
 }
 
 /**
@@ -354,7 +480,12 @@ async function driveRun(run: MacroRunState): Promise<void> {
             : result.mime?.startsWith('video/') ? 'video'
               : result.mime?.startsWith('audio/') ? 'audio' : 'image'
           job = jobs.create(kind, graph.nodes.find((node) => node.id === nodeId)?.data.prompt ?? run.macroName,
-            [], undefined, undefined, { kind: 'canvas', projectId: run.projectId, placeholderId }, true, jobId)
+            [], undefined, undefined, {
+              kind: 'canvas',
+              projectId: run.projectId,
+              placeholderId,
+              ...(run.deliverDirectlyToBoard === true ? { origin: 'mcp' as const } : {}),
+            }, true, jobId)
           job.status = 'done'
           job.result = result
           job.finishedAt = Date.now()
@@ -369,10 +500,29 @@ async function driveRun(run: MacroRunState): Promise<void> {
         run.placeholderByNode[nodeId] = placeholderId
         run.nodes[nodeId] = { ...run.nodes[nodeId], status: 'done', result, jobId }
         persist()
-        await deliverJobResult(job)
+        const deliveredDirect = run.deliverDirectlyToBoard === true
+          ? await deliverMacroOutputDirectly(run.projectId, job, placeholderId).catch(() => false)
+          : false
+        if (!deliveredDirect) {
+          await deliverJobResult(job)
+        }
         jobs.expireLater(job.id)
       },
       generate: async ({ node, prompt, refs, placeholderId, onJob, onProgress }) => {
+        const awaitAndDeliver = async (jobId: string): Promise<MacroResult> => {
+          const result = await awaitJob(jobId, run.id, onProgress)
+          if (run.deliverDirectlyToBoard === true && placeholderId) {
+            const finished = jobs.get(jobId)
+            if (finished?.status === 'done') {
+              const delivered = await deliverMacroOutputDirectly(run.projectId, finished, placeholderId).catch(() => false)
+              if (delivered && !run.deliveredNodeIds.includes(node.id)) {
+                run.deliveredNodeIds.push(node.id)
+                persist()
+              }
+            }
+          }
+          return result
+        }
         // Задача этого шага могла быть отправлена ДО перезапуска. Тогда её
         // надо дождаться, а не заводить новую: она уже оплачена, а восстановить
         // её умеет restoreJobs.
@@ -385,7 +535,7 @@ async function driveRun(run: MacroRunState): Promise<void> {
             throw new Error(MISSING_SAVED_JOB_ERROR)
           }
           onJob(known)
-          return awaitJob(known, run.id, onProgress)
+          return awaitAndDeliver(known)
         }
         const kind = node.data.kind as JobKind
         const params = singleResultParams(node.data.params)
@@ -395,7 +545,12 @@ async function driveRun(run: MacroRunState): Promise<void> {
         if (refError) throw new Error(refError)
         if (!validateModelParams(node.data.model, kind, refs, params ?? {})) throw new Error('The model is disabled or the macro parameters do not match')
         const target: CanvasJobTarget | undefined = placeholderId
-          ? { kind: 'canvas', projectId: run.projectId, placeholderId }
+          ? {
+            kind: 'canvas',
+            projectId: run.projectId,
+            placeholderId,
+            ...(run.deliverDirectlyToBoard === true ? { origin: 'mcp' as const } : {}),
+          }
           : undefined
         let job: Job
         try {
@@ -406,7 +561,8 @@ async function driveRun(run: MacroRunState): Promise<void> {
         }
         await persistAndEnqueueJob(job)
         onJob(job.id)
-        return awaitJob(job.id, run.id, onProgress)
+        await flushMacroRuns()
+        return awaitAndDeliver(job.id)
       },
       muxAudio: async (videoSrc, audioSrc) => {
         const done = await muxAudio(videoSrc, audioSrc)
@@ -430,6 +586,17 @@ async function driveRun(run: MacroRunState): Promise<void> {
   } finally {
     run.finishedAt = Date.now()
     cancelled.delete(run.id)
+    if (run.deliverDirectlyToBoard === true && run.placeholderIds.length > 0) {
+      const placeholderSet = new Set(run.placeholderIds)
+      await mutateProjectSnapshot(run.projectId, (raw) => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+        const base = raw as Record<string, unknown>
+        const pending = Array.isArray(base.pending) ? (base.pending as Array<Record<string, unknown>>) : []
+        const remaining = pending.filter((entry) => !placeholderSet.has(String(entry.id)))
+        if (remaining.length === pending.length) return null
+        return { ...base, pending: remaining }
+      }, 'mcp').catch(() => undefined)
+    }
     persist()
   }
 }

@@ -152,21 +152,4 @@
   }
 }
 
-.prompt-dock.is-collapsed.has-collapsed-helper {
-  width: min(380px, calc(100% - 120px));
-}
-
-.prompt-dock.is-collapsed.has-collapsed-helper > .prompt-bar {
-  display: block;
-  padding: 4px 8px;
-}
-
-.prompt-dock.is-collapsed.has-collapsed-helper > .prompt-bar > :not(.action-dock-persona-wrapper) {
-  display: none;
-}
-
-.prompt-dock.is-collapsed.has-collapsed-helper .action-dock-persona-bar {
-  margin-top: 0;
-}
-
 

@@ -5,7 +5,7 @@
 // задать «своим endpoint'ом» — тип и дефолты подберутся автоматически.
 
 export type ModelKind = 'image' | 'video' | 'text' | 'audio' | 'other'
-import { gpt26EditModels } from './gpt26Models.js'
+import { gpt26EditModels, gpt26TextModels } from './gpt26Models.js'
 import { CATALOG_REVISION, ADAPTER_VERSION } from './version.js'
 import { variantForImageCount } from './imageCapacity.js'
 import { GPT_IMAGE_2_QUALITY, GPT_IMAGE_25_QUALITY, GPT_IMAGE_INPUT_IMAGE_USD, gptImagePriceTable } from './gptImagePricing.js'
@@ -55,6 +55,8 @@ export interface MediaPricing {
   perOutputMegapixel?: number
   // Фиксированная доплата за каждый входной референс (не зависит от длительности).
   perReferenceUsd?: number
+  /** One-time difference between text-only and reference editing estimates. */
+  firstReferenceUsd?: number
   // Некоторые edit-endpoint'ы включают в базовую цену только первый референс.
   additionalReferenceUsd?: number
   byParam?: {
@@ -68,7 +70,7 @@ export interface MediaPricing {
 }
 
 export interface CatalogModel {
-  imageInputField?: 'image_url' | 'image_urls'
+  imageInputField?: 'image_url' | 'image_urls' | 'reference_image_urls' | 'start_image_url'
   /** Conditional input contracts discovered from the provider schema. */
   conditionalReferenceRequirement?: 'image-or-video-or-pdf'
   contractRevision?: string
@@ -94,9 +96,9 @@ export interface CatalogModel {
   // КАКИМ полем слать видео этой модели — задаём ЯВНО, не угадываем по строке
   // endpoint'а: у Seedance и Gemini обе модели называются «reference-to-video»,
   // но Seedance берёт видео (video_urls), а Gemini — только картинки
-  videoInputField?: 'video_url' | 'video_urls'
+  videoInputField?: 'video_url' | 'video_urls' | 'reference_video_urls'
   // Явное поле аудиореференсов; сейчас оно есть у Seedance reference-to-video.
-  audioInputField?: 'audio_url' | 'audio_urls'
+  audioInputField?: 'audio_url' | 'audio_urls' | 'reference_audio_urls'
   // ⚠️ Модель умеет ПОСЛЕДНИЙ кадр отдельным полем (первый идёт в image_url,
   // второй — сюда). Задаётся ЯВНО: раньше это была прибитая проверка строки
   // endpoint'а Seedance в fal.ts, и вторая такая модель молча теряла бы
@@ -188,6 +190,72 @@ const NANO_2_RESOLUTION: ParamSpec = {
   default: '1K',
   options: opts(['0.5K', '1K', '2K', '4K']),
 }
+const NANO_21_ASPECT: ParamSpec = {
+  name: 'aspect_ratio',
+  label: 'Aspect ratio',
+  widget: 'select',
+  default: 'auto',
+  options: aspectOpts(['auto', '21:9', '16:9', '3:2', '4:3', '5:4', '1:1', '4:5', '3:4', '2:3', '9:16', '4:1', '1:4', '8:1', '1:8']),
+}
+const NANO_21_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '1K',
+  options: opts(['1K', '2K', '4K']),
+}
+const NANO_21_THINKING: ParamSpec = {
+  name: 'thinking_level',
+  label: 'Thinking level',
+  widget: 'select',
+  default: 'medium',
+  options: [
+    { value: 'minimal', label: 'Minimal' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+  ],
+}
+const ENABLE_WEB_SEARCH: ParamSpec = { name: 'enable_web_search', label: 'Web search', widget: 'boolean', default: false }
+const KREA_ASPECT: ParamSpec = {
+  name: 'aspect_ratio',
+  label: 'Aspect ratio',
+  widget: 'select',
+  default: 'auto',
+  options: COMMON_IMAGE_ASPECTS,
+}
+const KREA_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '1K',
+  options: opts(['1K', '2K']),
+}
+const KREA_REASONING: ParamSpec = {
+  name: 'reasoning_level',
+  label: 'Reasoning',
+  widget: 'select',
+  default: 'medium',
+  options: [
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
+    { value: 'ultra', label: 'Ultra' },
+  ],
+}
+const KREA_NEGATIVE_PROMPT: ParamSpec = {
+  name: 'negative_prompt',
+  label: 'Negative prompt',
+  widget: 'textarea',
+}
+const KREA_OUTPUT_FORMAT: ParamSpec = {
+  name: 'output_format',
+  label: 'File format',
+  widget: 'select',
+  default: 'png',
+  options: [
+    { value: 'png', label: 'PNG' },
+    { value: 'jpeg', label: 'JPEG' },
+  ],
+}
 const NANO_PRO_ASPECT: ParamSpec = {
   name: 'aspect_ratio',
   label: 'Aspect ratio',
@@ -221,6 +289,31 @@ const SEEDREAM_RESOLUTION: ParamSpec = {
   widget: 'select',
   default: '2K',
   options: opts(['1K', '2K']),
+}
+const SEEDREAM_55_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '2K',
+  options: opts(['1K', '2K', '4K']),
+}
+const NANO_3_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '1K',
+  options: opts(['1K', '2K', '4K', '8K']),
+}
+const IMAGE_BACKGROUND: ParamSpec = {
+  name: 'background',
+  label: 'Background',
+  widget: 'select',
+  default: 'auto',
+  options: [
+    { value: 'auto', label: 'Auto' },
+    { value: 'opaque', label: 'Opaque' },
+    { value: 'transparent', label: 'Transparent' },
+  ],
 }
 const GPT_ASPECT: ParamSpec = {
   name: 'aspect_ratio',
@@ -484,6 +577,29 @@ const H3_EXPANSION: ParamSpec = {
     { value: 'quality', label: 'Max' },
   ],
 }
+const H3_REFS_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '768P',
+  options: opts(['480P', '768P', '1080P']),
+}
+const H3_REFS_DURATION: ParamSpec = {
+  name: 'duration',
+  label: 'Duration (sec)',
+  widget: 'slider',
+  default: 5,
+  min: 1,
+  max: 15,
+  step: 1,
+}
+const H3_REFS_ASPECT: ParamSpec = {
+  name: 'aspect_ratio',
+  label: 'Aspect ratio',
+  widget: 'select',
+  default: 'adaptive',
+  options: [{ value: 'adaptive', label: 'Auto' }, ...opts(['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'])],
+}
 // Seedance 2.0: fal принимает строковый enum 4..15 или auto.
 const SEEDANCE_DURATION: ParamSpec = {
   name: 'duration',
@@ -501,6 +617,37 @@ const SEEDANCE_BITRATE: ParamSpec = {
     { value: 'standard', label: 'Standard' },
     { value: 'high', label: 'High' },
   ],
+}
+// Seedance 2.5: схема fal (2026-11-10) — 480p/720p/1080p, длительность
+// строкой auto или 4..30 секунд.  Это отдельный контракт: у Seedance 2.0
+// есть 4K и потолок 15 секунд, которых здесь нет.
+const SEEDANCE_25_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '720p',
+  options: opts(['480p', '720p', '1080p']),
+}
+const SEEDANCE_25_DURATION: ParamSpec = {
+  name: 'duration',
+  label: 'Duration (sec)',
+  widget: 'select',
+  default: 'auto',
+  options: opts(['auto', ...Array.from({ length: 27 }, (_, index) => String(index + 4))]),
+}
+const SEEDANCE_CODEC: ParamSpec = {
+  name: 'codec',
+  label: 'Codec',
+  widget: 'select',
+  default: 'auto',
+  options: opts(['auto', 'H264', 'H265']),
+}
+const SEEDANCE_TASK: ParamSpec = {
+  name: 'task',
+  label: 'Task',
+  widget: 'select',
+  default: 'reference',
+  options: opts(['auto', 'reference', 'editing', 'extension']),
 }
 // Gemini Omni Flash: длительность числом (3–10 сек), аудио генерится нативно
 const GEMINI_DURATION: ParamSpec = { name: 'duration', label: 'Duration (sec)', widget: 'slider', default: 8, min: 3, max: 10, step: 1 }
@@ -534,6 +681,101 @@ const VEO_ASPECT: ParamSpec = {
   options: opts(['16:9', '9:16']),
 }
 const GENERATE_AUDIO: ParamSpec = { name: 'generate_audio', label: 'With audio', widget: 'boolean', default: true }
+const SEEDANCE_25_PARAMS_T2V: ParamSpec[] = [
+  SEEDANCE_25_RESOLUTION, SEEDANCE_25_DURATION, ASPECT, GENERATE_AUDIO,
+  SEEDANCE_BITRATE, SEEDANCE_CODEC,
+]
+const SEEDANCE_25_PARAMS_I2V: ParamSpec[] = [
+  SEEDANCE_25_RESOLUTION, SEEDANCE_25_DURATION, GENERATE_AUDIO,
+  SEEDANCE_BITRATE, SEEDANCE_CODEC,
+]
+const SEEDANCE_25_PARAMS_REFS: ParamSpec[] = [
+  SEEDANCE_25_RESOLUTION, SEEDANCE_25_DURATION, ASPECT, GENERATE_AUDIO,
+  SEEDANCE_BITRATE, SEEDANCE_CODEC, SEEDANCE_TASK, SEED,
+]
+// fal публикует Seedance 2.5 как token-metered.  Эти per-second значения —
+// только 16:9 ориентиры для котировки интерфейса; фактическое списание идёт
+// по площади кадра и длительности (а входное видео добавляет свои секунды).
+const SEEDANCE_25_PRICING = {
+  unit: 'second' as const,
+  usd: 0.473,
+  // `auto` can choose any 4..30s duration; quote the documented upper bound
+  // when no concrete duration is selected rather than under-quoting the job.
+  defaultDuration: 30,
+  byParam: { name: 'resolution', usd: { '480p': 0.2205, '720p': 0.473, '1080p': 1.164 } },
+}
+const SEEDANCE_25_PRICING_NOTE = 'Estimated 16:9 output rate on fal: $0.2205/s at 480p, $0.4730/s at 720p, and $1.164/s at 1080p. fal bills video tokens by output frame area and duration; input video duration is added for reference-video jobs. Actual cost varies with aspect ratio and duration.'
+
+const HAPPY_WAN_ASPECT: ParamSpec = {
+  name: 'aspect_ratio',
+  label: 'Aspect ratio',
+  widget: 'select',
+  default: 'auto',
+  options: aspectOpts(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9']),
+}
+const HAPPY_WAN_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '1080p',
+  options: opts(['480p', '720p', '1080p']),
+}
+const HAPPY_WAN_DURATION: ParamSpec = {
+  name: 'duration',
+  label: 'Duration (sec)',
+  widget: 'slider',
+  default: 5,
+  min: 2,
+  max: 45,
+  step: 1,
+}
+const HAPPY_WAN_PRICING = {
+  unit: 'second' as const,
+  usd: 0.2,
+  defaultDuration: 5,
+  byParam: { name: 'resolution', usd: { '480p': 0.05, '720p': 0.1, '1080p': 0.2 } },
+}
+const HAPPY_WAN_REF_PRICING_NOTE = 'fal rate: $0.05/s at 480p, $0.10/s at 720p, and $0.20/s at 1080p. Input video duration is added to billed seconds for reference-video jobs.'
+
+const FLUX_3_MAX_ASPECT: ParamSpec = {
+  name: 'aspect_ratio',
+  label: 'Aspect ratio',
+  widget: 'select',
+  default: 'auto',
+  options: aspectOpts(['auto', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2:1']),
+}
+const FLUX_3_MAX_RESOLUTION: ParamSpec = {
+  name: 'resolution',
+  label: 'Resolution',
+  widget: 'select',
+  default: '720p',
+  options: opts(['720p', '1080p', '2K', '4K']),
+}
+const FLUX_3_MAX_DURATION: ParamSpec = {
+  name: 'duration',
+  label: 'Duration (sec)',
+  widget: 'slider',
+  default: 5,
+  min: 5,
+  max: 20,
+  step: 1,
+}
+const FLUX_3_MAX_REASONING: ParamSpec = {
+  name: 'reasoning_level',
+  label: 'Reasoning',
+  widget: 'select',
+  default: 'low',
+  options: [
+    { value: 'low', label: 'Low' },
+    { value: 'high', label: 'High' },
+  ],
+}
+const FLUX_3_MAX_PRICING = {
+  unit: 'second' as const,
+  usd: 0.17,
+  defaultDuration: 5,
+  byParam: { name: 'resolution', usd: { '720p': 0.17, '1080p': 0.29, '2K': 0.4, '4K': 0.8 } },
+}
 
 // ── текст (LLM) ──
 const SYSTEM_PROMPT: ParamSpec = { name: 'system_prompt', label: 'System prompt', widget: 'textarea', default: '' }
@@ -552,6 +794,7 @@ const TEXT_PRICING = {
   grok: { inputPerMillion: 2, outputPerMillion: 6, cachedInputPerMillion: 0.5, checkedAt: '2026-10-06' },
   qwen: { inputPerMillion: 0.03, outputPerMillion: 0.13, cachedInputPerMillion: 0.006, checkedAt: '2026-10-06' },
   deepseek: { inputPerMillion: 0.02, outputPerMillion: 1.2, cachedInputPerMillion: 0.006, checkedAt: '2026-10-06' },
+  gpt56Sol: { inputPerMillion: 5.5, outputPerMillion: 33, cachedInputPerMillion: 0.55, checkedAt: '2026-12-09' },
 } as const
 
 // ── GPT Image 2: цена по кадру, который уходит в fal (gptImagePricing.ts) ──
@@ -577,8 +820,8 @@ function gptQualityLadder(table: Record<string, number>, aspect: string): { name
 }
 
 // Курируемый список моделей: LLM — Gemini/GPT/Claude/Qwen; картинки —
-// Nano Banana / Seedream 5 Pro / ChatGPT Image 2; видео — Seedance 2 / Grok /
-// Gemini Omni Flash. Порядок = порядок в списке.
+// Nano Banana / Seedream 5 Pro / ChatGPT Image 2; видео — Seedance 2 / 2.5 /
+// Grok / Gemini Omni Flash. Порядок = порядок в списке.
 //
 // ENDPOINT'Ы СВЕРЕНЫ по fal.ai/models 2026-07-12 (первый реальный прогон дал
 // «Path /edit-image not found» — все пути, кроме nano-banana, были догадками с
@@ -593,6 +836,9 @@ function gptQualityLadder(table: Record<string, number>, aspect: string): { name
 // 2026-07-28: deprecated fal-ai/any-llm заменён на openrouter/router, конкретные
 // model id сверены по каталогу OpenRouter. Схему любого fal endpoint читать так:
 // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=<endpoint>
+// Seedance 2.5 (text/image/reference-to-video) сверено по official OpenAPI
+// 2026-11-10; его тариф token-metered, поэтому pricingNote явно помечает
+// per-second значения как ориентир для стандартного 16:9 кадра.
 const GPT_25_PARAMS: ParamSpec[] = [
   GPT_ASPECT, GPT_RESOLUTION,
   { name: 'quality', label: 'Quality', widget: 'select', default: 'high', options: [
@@ -657,23 +903,31 @@ export const CATALOG: CatalogModel[] = [
   // по тарифам на 2026-10-06; фактическая стоимость у fal зависит от usage.
   { id: 'gemini', name: 'Gemini 3.8 Flash', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image', 'video', 'audio'], mediaInputMode: 'single', maxImageRefs: 16, maxVideoRefs: 16, maxAudioRefs: 1, maxTotalRefs: 16, defaults: { model: 'google/gemini-3.8-flash', reasoning: true }, params: LLM_PARAMS, pricing: { unit: 'image', usd: 0.009 }, textPricing: TEXT_PRICING.gemini, contextWindowTokens: 1_000_000 },
   { id: 'chatgpt', name: 'GPT-6 Sol', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image'], mediaInputMode: 'single', maxImageRefs: 16, maxTotalRefs: 16, defaults: { model: 'openai/gpt-6-sol' }, params: LLM_PARAMS_NO_TEMPERATURE, pricing: { unit: 'image', usd: 0.00875 }, textPricing: TEXT_PRICING.chatgpt, contextWindowTokens: 400_000 },
-  { id: 'claude', name: 'Claude Opus 5.5', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image'], mediaInputMode: 'single', maxImageRefs: 16, maxTotalRefs: 16, defaults: { model: 'anthropic/claude-opus-5.5' }, params: LLM_PARAMS, pricing: { unit: 'image', usd: 0.024 }, textPricing: TEXT_PRICING.claude, contextWindowTokens: 200_000 },
+  { id: 'claude', name: 'Claude Opus 5.5', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image'], mediaInputMode: 'single', maxImageRefs: 16, maxTotalRefs: 16, defaults: { model: 'anthropic/claude-opus-5.5', reasoning: true }, params: LLM_PARAMS, pricing: { unit: 'image', usd: 0.024 }, textPricing: TEXT_PRICING.claude, contextWindowTokens: 200_000 },
   { id: 'grok-chat', name: 'Grok 4.7', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image'], mediaInputMode: 'single', maxImageRefs: 16, maxTotalRefs: 16, defaults: { model: 'x-ai/grok-4.7' }, params: LLM_PARAMS, pricing: { unit: 'image', usd: 0.008 }, textPricing: TEXT_PRICING.grok, contextWindowTokens: 500_000 },
   { id: 'qwen', name: 'Qwen 3.8 Max', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image', 'video'], mediaInputMode: 'single', maxImageRefs: 16, maxVideoRefs: 16, maxTotalRefs: 16, defaults: { model: 'qwen/qwen3.8-max-0902' }, params: LLM_PARAMS, pricing: { unit: 'image', usd: 0.00016 }, textPricing: TEXT_PRICING.qwen, contextWindowTokens: 1_000_000 },
   { id: 'deepseek', name: 'DeepSeek V4.1 Flash', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image'], mediaInputMode: 'single', maxImageRefs: 16, maxTotalRefs: 16, defaults: { model: 'deepseek/deepseek-v4.1-flash', reasoning: true }, params: LLM_PARAMS, pricing: { unit: 'image', usd: 0.00122 }, textPricing: TEXT_PRICING.deepseek, contextWindowTokens: 1_048_576 },
+  { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', kind: 'text', endpoint: 'openrouter/router', inputModalities: ['text', 'image'], mediaInputMode: 'single', maxImageRefs: 16, maxTotalRefs: 16, defaults: { model: 'openai/gpt-5.6-sol' }, params: LLM_PARAMS_NO_TEMPERATURE, pricing: { unit: 'image', usd: 0.0385 }, textPricing: TEXT_PRICING.gpt56Sol, contextWindowTokens: 1_050_000 },
 
   // ── картинки: текст → картинка (pairId → авто-переключение на *-edit при референсе) ──
   { id: 'nano-banana', name: 'Nano Banana 2', kind: 'image', endpoint: 'fal-ai/nano-banana-2', pairId: 'nano-banana-edit', defaults: { output_format: 'png' }, params: [NANO_2_ASPECT, NANO_2_RESOLUTION, NUM_IMAGES, SEED], pricing: { unit: 'image', usd: 0.08, byParam: { name: 'resolution', usd: { '0.5K': 0.06, '1K': 0.08, '2K': 0.12, '4K': 0.16 } } } },
+  { id: 'nano-banana-2.1', name: 'Nano Banana 2.1', kind: 'image', endpoint: 'google/nano-banana-2.1', pairId: 'nano-banana-2.1-edit', defaults: { output_format: 'png' }, params: [NANO_21_ASPECT, NANO_21_RESOLUTION, NANO_21_THINKING, NUM_IMAGES, SEED, OUTPUT_FORMAT, ENABLE_WEB_SEARCH, SYSTEM_PROMPT], pricing: { unit: 'image', usd: 0.04, byParam: { name: 'resolution', usd: { '1K': 0.04, '2K': 0.059, '4K': 0.134 } } }, pricingNote: 'Price from the official fal table: 1K $0.040, 2K $0.059, 4K $0.134 per image with a short prompt and medium thinking. fal bills by tokens: high thinking, long prompts and web search cost more.' },
+  { id: 'nano-banana-3', name: 'Nano Banana 3', kind: 'image', endpoint: 'google/nano-banana-3', pairId: 'nano-banana-3-edit', defaults: { output_format: 'png' }, params: [NANO_21_ASPECT, NANO_3_RESOLUTION, NANO_21_THINKING, IMAGE_BACKGROUND, OUTPUT_FORMAT, SEED], pricingNote: 'Pricing follows fal actual token usage; total varies with input size, output resolution, and thinking level. No fixed price is declared.' },
   { id: 'nano-banana-pro', name: 'Nano Banana Pro', kind: 'image', endpoint: 'fal-ai/nano-banana-pro', pairId: 'nano-banana-pro-edit', defaults: { output_format: 'png' }, params: [NANO_PRO_ASPECT, NANO_PRO_RESOLUTION, NUM_IMAGES, SEED], pricing: { unit: 'image', usd: 0.15, byParam: { name: 'resolution', usd: { '1K': 0.15, '2K': 0.15, '4K': 0.3 } } } },
   { id: 'seedream-5-pro', name: 'Seedream 5.0 Pro', kind: 'image', endpoint: 'bytedance/seedream/v5/pro/text-to-image', pairId: 'seedream-5-pro-edit', defaults: { output_format: 'png' }, params: [SEEDREAM_ASPECT, SEEDREAM_RESOLUTION, NUM_IMAGES, SAFETY], pricing: { unit: 'image', usd: 0.135, byParam: { name: 'resolution', usd: { '1K': 0.0675, '2K': 0.135 } } } },
+  { id: 'seedream-5-5', name: 'Seedream 5.5', kind: 'image', endpoint: 'bytedance/seedream/v5.5/text-to-image', pairId: 'seedream-5-5-edit', defaults: { output_format: 'png' }, params: [SEEDREAM_ASPECT, SEEDREAM_55_RESOLUTION, KREA_OUTPUT_FORMAT, IMAGE_BACKGROUND], pricing: { unit: 'image', usd: 0.0525, byParam: { name: 'resolution', usd: { '1K': 0.03, '2K': 0.0525, '4K': 0.1185 } } } },
   { id: 'chatgpt-image-2', name: 'GPT Image 2', kind: 'image', endpoint: 'openai/gpt-image-2', pairId: 'chatgpt-image-2-edit', defaults: { output_format: 'png' }, params: [GPT_ASPECT, GPT_RESOLUTION, GPT_QUALITY, NUM_IMAGES], pricing: { unit: 'image', usd: GPT_IMAGE_2_PRICES['4:3|1K|high']!, byParam: gptQualityLadder(GPT_IMAGE_2_PRICES, '4:3'), byParams: { names: ['aspect_ratio', 'resolution', 'quality'], usd: GPT_IMAGE_2_PRICES } } },
   { id: 'grok-image', name: 'Grok Image', kind: 'image', endpoint: 'xai/grok-imagine-image', pairId: 'grok-image-edit', defaults: { output_format: 'png' }, params: [GROK_IMG_ASPECT, GROK_IMG_RESOLUTION, NUM_IMAGES], pricing: { unit: 'image', usd: 0.02 } },
   { id: 'grok-image-hq', name: 'Grok Image HQ', kind: 'image', endpoint: 'xai/grok-imagine-image/quality/text-to-image', pairId: 'grok-image-hq-edit', defaults: { output_format: 'png' }, params: [GROK_IMG_ASPECT, GROK_IMG_RESOLUTION, NUM_IMAGES], pricing: { unit: 'image', usd: 0.05, byParam: { name: 'resolution', usd: { '1k': 0.05, '2k': 0.07 } } } },
 
   // ── картинки: картинка(и) + текст → картинка (по референсам) ──
   { id: 'nano-banana-edit', name: 'Nano Banana 2 — by reference', kind: 'image', endpoint: 'fal-ai/nano-banana-2/edit', refs: true, maxImageRefs: 14, defaults: { output_format: 'png' }, params: [NANO_2_EDIT_ASPECT, NANO_2_RESOLUTION, NUM_IMAGES, SEED], pricing: { unit: 'image', usd: 0.08, byParam: { name: 'resolution', usd: { '0.5K': 0.06, '1K': 0.08, '2K': 0.12, '4K': 0.16 } } } },
+  { id: 'nano-banana-2.1-edit', name: 'Nano Banana 2.1 — by reference', kind: 'image', endpoint: 'google/nano-banana-2.1/edit', refs: true, imageInputField: 'image_urls', maxImageRefs: 14, maxTotalRefs: 14, defaults: { output_format: 'png' }, params: [NANO_21_ASPECT, NANO_21_RESOLUTION, NANO_21_THINKING, NUM_IMAGES, SEED, OUTPUT_FORMAT, ENABLE_WEB_SEARCH, SYSTEM_PROMPT], pricing: { unit: 'image', usd: 0.04, perReferenceUsd: 0.002, byParam: { name: 'resolution', usd: { '1K': 0.04, '2K': 0.059, '4K': 0.134 } } }, pricingNote: 'Price from the official fal table: 1K $0.040, 2K $0.059, 4K $0.134 per image with a short prompt and medium thinking. fal bills by tokens: high thinking, long prompts and web search cost more. Each input image adds about $0.002.' },
+  { id: 'nano-banana-3-edit', name: 'Nano Banana 3 — by reference', kind: 'image', endpoint: 'google/nano-banana-3/edit', refs: true, imageInputField: 'image_urls', maxImageRefs: 14, maxTotalRefs: 14, defaults: { output_format: 'png' }, params: [NANO_21_ASPECT, NANO_3_RESOLUTION, NANO_21_THINKING, IMAGE_BACKGROUND, OUTPUT_FORMAT, SEED], pricingNote: 'Pricing follows fal actual token usage; total varies with input size, output resolution, and thinking level. No fixed price is declared.' },
   { id: 'nano-banana-pro-edit', name: 'Nano Banana Pro — by reference', kind: 'image', endpoint: 'fal-ai/nano-banana-pro/edit', refs: true, maxImageRefs: 14, defaults: { output_format: 'png' }, params: [NANO_PRO_EDIT_ASPECT, NANO_PRO_RESOLUTION, NUM_IMAGES, SEED], pricing: { unit: 'image', usd: 0.15, byParam: { name: 'resolution', usd: { '1K': 0.15, '2K': 0.15, '4K': 0.3 } } } },
   { id: 'seedream-5-pro-edit', name: 'Seedream 5.0 Pro — by reference', kind: 'image', endpoint: 'bytedance/seedream/v5/pro/edit', refs: true, maxImageRefs: 10, defaults: { output_format: 'png' }, params: [SEEDREAM_ASPECT, SEEDREAM_RESOLUTION, NUM_IMAGES, SAFETY], pricing: { unit: 'image', usd: 0.135, byParam: { name: 'resolution', usd: { '1K': 0.0675, '2K': 0.135 } } } },
+  { id: 'seedream-5-5-edit', name: 'Seedream 5.5 — by reference', kind: 'image', endpoint: 'bytedance/seedream/v5.5/edit', refs: true, imageInputField: 'image_urls', maxImageRefs: 10, maxTotalRefs: 10, defaults: { output_format: 'png' }, params: [SEEDREAM_ASPECT, SEEDREAM_55_RESOLUTION, KREA_OUTPUT_FORMAT, IMAGE_BACKGROUND], pricing: { unit: 'image', usd: 0.0525, perReferenceUsd: 0.012, byParam: { name: 'resolution', usd: { '1K': 0.03, '2K': 0.0525, '4K': 0.1185 } } } },
+  { id: 'krea-v3-edit', name: 'Krea V3 Edit', kind: 'image', endpoint: 'krea/v3/edit', refs: true, imageInputField: 'image_urls', minImageRefs: 1, maxImageRefs: 8, maxTotalRefs: 8, defaults: { output_format: 'png' }, params: [KREA_ASPECT, KREA_RESOLUTION, KREA_REASONING, KREA_NEGATIVE_PROMPT, SEED, KREA_OUTPUT_FORMAT, SAFETY], pricing: { unit: 'image', usd: 0.025, perReferenceUsd: 0.025, byParam: { name: 'resolution', usd: { '1K': 0.025, '2K': 0.1006 } } }, pricingNote: 'Estimated from fal megapixel pricing ($0.025/MP for output and each reference, up to 4.02 MP). Actual fal usage depends on dimensions and reasoning level.' },
   { id: 'chatgpt-image-2-edit', name: 'GPT Image 2 — by reference', kind: 'image', endpoint: 'openai/gpt-image-2/edit', refs: true, maxImageRefs: 16, defaults: { output_format: 'png' }, params: [GPT_EDIT_ASPECT, GPT_RESOLUTION, GPT_QUALITY, NUM_IMAGES], pricing: { unit: 'image', usd: GPT_IMAGE_2_EDIT_PRICES['auto|1K|high']!, additionalReferenceUsd: GPT_IMAGE_INPUT_IMAGE_USD, byParam: gptQualityLadder(GPT_IMAGE_2_EDIT_PRICES, 'auto'), byParams: { names: ['aspect_ratio', 'resolution', 'quality'], usd: GPT_IMAGE_2_EDIT_PRICES } } },
   { id: 'grok-image-edit', name: 'Grok Image Edit', kind: 'image', endpoint: 'xai/grok-imagine-image/edit', refs: true, maxImageRefs: 3, maxTotalRefs: 3, defaults: { output_format: 'png' }, params: [GROK_IMG_ASPECT_EDIT, GROK_IMG_RESOLUTION, NUM_IMAGES], pricing: { unit: 'image', usd: 0.022 } },
   { id: 'grok-image-hq-edit', name: 'Grok Image HQ Edit', kind: 'image', endpoint: 'xai/grok-imagine-image/quality/edit', refs: true, maxImageRefs: 3, maxTotalRefs: 3, defaults: { output_format: 'png' }, params: [GROK_IMG_ASPECT_EDIT, GROK_IMG_RESOLUTION, NUM_IMAGES], pricing: { unit: 'image', usd: 0.05, perReferenceUsd: 0.01, byParam: { name: 'resolution', usd: { '1k': 0.05, '2k': 0.07 } } } },
@@ -682,6 +936,7 @@ export const CATALOG: CatalogModel[] = [
   // ── видео: текст → видео (pairId → авто-переключение на image-to-video при
   // референсе-картинке; videoPairId → на video-to-video при референсе-видео) ──
   { id: 'seedance-2', name: 'ByteDance Seedance 2.0', kind: 'video', endpoint: 'bytedance/seedance-2.0/text-to-video', pairId: 'seedance-2-i2v', videoPairId: 'seedance-2-refs', params: [SEEDANCE_RESOLUTION, SEEDANCE_DURATION, ASPECT, GENERATE_AUDIO, SEEDANCE_BITRATE], pricing: { unit: 'second', usd: 0.3034, defaultDuration: 8, byParam: { name: 'resolution', usd: { '480p': 0.141, '720p': 0.3034, '1080p': 0.682, '4k': 1.5552 } } } },
+  { id: 'seedance-2-5', name: 'ByteDance Seedance 2.5', kind: 'video', endpoint: 'bytedance/seedance-2.5/text-to-video', pairId: 'seedance-2-5-i2v', videoPairId: 'seedance-2-5-refs', params: SEEDANCE_25_PARAMS_T2V, pricing: SEEDANCE_25_PRICING, pricingNote: SEEDANCE_25_PRICING_NOTE },
   { id: 'grok', name: 'Grok Video', kind: 'video', endpoint: 'xai/grok-imagine-video/text-to-video', pairId: 'grok-i2v', videoPairId: 'grok-video-edit', params: [GROK_ASPECT, GROK_RESOLUTION, VIDEO_DURATION], pricing: { unit: 'second', usd: 0.07, byParam: { name: 'resolution', usd: { '480p': 0.05, '720p': 0.07 } } } },
   { id: 'veo-omni', name: 'Gemini Omni Flash', kind: 'video', endpoint: 'google/gemini-omni-flash', pairId: 'veo-omni-i2v', videoPairId: 'veo-omni-video-edit', params: [VEO_ASPECT, GEMINI_DURATION], pricing: { unit: 'second', usd: 0.125 } },
   // MiniMax H3 Max. Схема сверена по openapi fal 27.08.2026.
@@ -689,9 +944,13 @@ export const CATALOG: CatalogModel[] = [
   // по промо-скидке 50%, которая действует до 1 сентября 2026. Занизить цену
   // хуже, чем завысить: человек подтверждает запуск, глядя на эту сумму.
   { id: 'minimax-h3', name: 'MiniMax H3 Max', kind: 'video', endpoint: 'minimax/h3-max/text-to-video', pairId: 'minimax-h3-i2v', params: [H3_RESOLUTION, H3_DURATION, H3_ASPECT, H3_EXPANSION, SAFETY, SEED], pricing: { unit: 'second', usd: 0.08, defaultDuration: 5, byParam: { name: 'resolution', usd: { '480P': 0.05, '768P': 0.08 } } } },
+  { id: 'happy-wan', name: 'Happy Wan', kind: 'video', endpoint: 'alibaba/happy-wan/text-to-video', pairId: 'happy-wan-i2v', params: [HAPPY_WAN_ASPECT, HAPPY_WAN_RESOLUTION, HAPPY_WAN_DURATION], pricing: HAPPY_WAN_PRICING },
+  { id: 'happy-wan-reference', name: 'Happy Wan Reference', kind: 'video', endpoint: 'alibaba/happy-wan/text-to-video', pairId: 'happy-wan-reference-refs', videoPairId: 'happy-wan-reference-refs', params: [HAPPY_WAN_ASPECT, HAPPY_WAN_RESOLUTION, HAPPY_WAN_DURATION], pricing: HAPPY_WAN_PRICING, pricingNote: HAPPY_WAN_REF_PRICING_NOTE },
+  { id: 'flux-3-max', name: 'FLUX 3 Max', kind: 'video', endpoint: 'blackforestlabs/flux-3-max/text-to-video', pairId: 'flux-3-max-i2v', params: [FLUX_3_MAX_ASPECT, FLUX_3_MAX_RESOLUTION, FLUX_3_MAX_DURATION, FLUX_3_MAX_REASONING, SEED], pricing: FLUX_3_MAX_PRICING },
 
   // ── видео: картинка → видео (оживить референс) ──
   { id: 'seedance-2-i2v', name: 'ByteDance Seedance 2.0 — first/last frame', kind: 'video', endpoint: 'bytedance/seedance-2.0/image-to-video', refs: true, maxImageRefs: 2, endImageInputField: 'end_image_url', params: [SEEDANCE_RESOLUTION, SEEDANCE_DURATION, ASPECT, GENERATE_AUDIO, SEEDANCE_BITRATE], pricing: { unit: 'second', usd: 0.3034, defaultDuration: 8, byParam: { name: 'resolution', usd: { '480p': 0.141, '720p': 0.3034, '1080p': 0.682, '4k': 1.5552 } } } },
+  { id: 'seedance-2-5-i2v', name: 'ByteDance Seedance 2.5 — first/last frame', kind: 'video', endpoint: 'bytedance/seedance-2.5/image-to-video', refs: true, maxImageRefs: 2, maxTotalRefs: 2, endImageInputField: 'end_image_url', params: SEEDANCE_25_PARAMS_I2V, pricing: SEEDANCE_25_PRICING, pricingNote: SEEDANCE_25_PRICING_NOTE },
   { id: 'veo-omni-i2v', name: 'Gemini Omni Flash — by reference', kind: 'video', endpoint: 'google/gemini-omni-flash/reference-to-video', refs: true, maxImageRefs: 10, refTagStyle: 'gemini', params: [VEO_ASPECT, GEMINI_DURATION], pricing: { unit: 'second', usd: 0.125 } },
   { id: 'grok-i2v', name: 'Grok Video', kind: 'video', endpoint: 'xai/grok-imagine-video/image-to-video', refs: true, maxImageRefs: 1, maxTotalRefs: 1, params: [GROK_I2V_ASPECT, GROK_RESOLUTION, VIDEO_DURATION], pricing: { unit: 'second', usd: 0.07, byParam: { name: 'resolution', usd: { '480p': 0.05, '720p': 0.07 } } } },
   // ⚠️ Пропорций у неё НЕТ намеренно: их задаёт сама картинка (в схеме поля
@@ -699,6 +958,8 @@ export const CATALOG: CatalogModel[] = [
   // endImageInputField.
   { id: 'minimax-h3-i2v', name: 'MiniMax H3 Max — first/last frame', kind: 'video', endpoint: 'minimax/h3-max/image-to-video', refs: true, maxImageRefs: 2, maxTotalRefs: 2, endImageInputField: 'end_image_url', params: [H3_RESOLUTION, H3_DURATION, H3_EXPANSION, SAFETY, SEED], pricing: { unit: 'second', usd: 0.08, defaultDuration: 5, byParam: { name: 'resolution', usd: { '480P': 0.05, '768P': 0.08 } } } },
   { id: 'grok-video-1-5', name: 'Grok Video 1.5', kind: 'video', endpoint: 'xai/grok-imagine-video/v1.5/image-to-video', refs: true, maxImageRefs: 1, maxTotalRefs: 1, params: [GROK_15_RESOLUTION, VIDEO_DURATION], pricing: { unit: 'second', usd: 0.14, perReferenceUsd: 0.01, byParam: { name: 'resolution', usd: { '480p': 0.08, '720p': 0.14, '1080p': 0.25 } } } },
+  { id: 'happy-wan-i2v', name: 'Happy Wan — first/last frame', kind: 'video', endpoint: 'alibaba/happy-wan/image-to-video', refs: true, imageInputField: 'start_image_url', endImageInputField: 'end_image_url', maxImageRefs: 2, maxTotalRefs: 2, params: [HAPPY_WAN_ASPECT, HAPPY_WAN_RESOLUTION, HAPPY_WAN_DURATION], pricing: HAPPY_WAN_PRICING },
+  { id: 'flux-3-max-i2v', name: 'FLUX 3 Max — first/last frame', kind: 'video', endpoint: 'blackforestlabs/flux-3-max/image-to-video', refs: true, imageInputField: 'image_url', endImageInputField: 'end_image_url', maxImageRefs: 2, maxTotalRefs: 2, params: [FLUX_3_MAX_ASPECT, FLUX_3_MAX_RESOLUTION, FLUX_3_MAX_DURATION, FLUX_3_MAX_REASONING, SEED], pricing: FLUX_3_MAX_PRICING },
 
   // ── видео: видео → видео (редактировать существующее видео референсом) ──
   // Sverено по openapi fal (2026-07-14). У Gemini Omni Flash video-редактирование
@@ -707,6 +968,9 @@ export const CATALOG: CatalogModel[] = [
   // угадка по имени endpoint'а — у Seedance и Gemini обе называются
   // «reference-to-video», но возможности разные.
   { id: 'seedance-2-refs', name: 'ByteDance Seedance 2.0 — by reference', kind: 'video', endpoint: 'bytedance/seedance-2.0/reference-to-video', refs: true, videoRefs: true, videoInputField: 'video_urls', audioInputField: 'audio_urls', maxImageRefs: 9, maxVideoRefs: 3, maxAudioRefs: 3, maxTotalRefs: 12, audioRequiresVisualRef: true, audioFormats: ['mp3', 'wav'], refTagStyle: 'seedance', params: [SEEDANCE_RESOLUTION, SEEDANCE_DURATION, ASPECT, GENERATE_AUDIO, SEEDANCE_BITRATE], pricing: { unit: 'second', usd: 0.3034, defaultDuration: 8, byParam: { name: 'resolution', usd: { '480p': 0.141, '720p': 0.3034, '1080p': 0.682, '4k': 1.5552 } } } },
+  { id: 'seedance-2-5-refs', name: 'ByteDance Seedance 2.5 — by reference', kind: 'video', endpoint: 'bytedance/seedance-2.5/reference-to-video', refs: true, videoRefs: true, videoInputField: 'video_urls', audioInputField: 'audio_urls', maxImageRefs: 30, maxVideoRefs: 10, maxAudioRefs: 10, maxTotalRefs: 50, audioFormats: ['mp3', 'wav'], refTagStyle: 'seedance', params: SEEDANCE_25_PARAMS_REFS, pricing: SEEDANCE_25_PRICING, pricingNote: SEEDANCE_25_PRICING_NOTE },
+  { id: 'minimax-h3-refs', name: 'H3 Max Reference to Video', kind: 'video', endpoint: 'minimax/h3-max/reference-to-video', refs: true, imageInputField: 'reference_image_urls', minImageRefs: 1, maxImageRefs: 9, videoRefs: true, videoInputField: 'reference_video_urls', maxVideoRefs: 3, audioInputField: 'reference_audio_urls', maxAudioRefs: 3, maxTotalRefs: 12, audioFormats: ['mp3', 'wav'], params: [H3_REFS_RESOLUTION, H3_REFS_DURATION, H3_REFS_ASPECT, H3_EXPANSION, SAFETY, SEED], pricing: { unit: 'second', usd: 0.08, defaultDuration: 5, byParam: { name: 'resolution', usd: { '480P': 0.05, '768P': 0.08, '1080P': 0.16 } } }, pricingNote: 'Estimated fal output rate: $0.05/s at 480P, $0.08/s at 768P, and $0.16/s at 1080P. Reference tokens beyond 4,096 add $0.02 per 1,000 tokens.' },
+  { id: 'happy-wan-reference-refs', name: 'Happy Wan Reference — by reference', kind: 'video', endpoint: 'alibaba/happy-wan/reference-to-video', refs: true, videoRefs: true, imageInputField: 'reference_image_urls', videoInputField: 'reference_video_urls', audioInputField: 'reference_audio_urls', maxImageRefs: 50, maxVideoRefs: 10, maxAudioRefs: 10, params: [HAPPY_WAN_ASPECT, HAPPY_WAN_RESOLUTION, HAPPY_WAN_DURATION], pricing: HAPPY_WAN_PRICING, pricingNote: HAPPY_WAN_REF_PRICING_NOTE },
   { id: 'grok-video-edit', name: 'Grok Video Edit', kind: 'video', endpoint: 'xai/grok-imagine-video/edit-video', refs: true, videoRefs: true, videoInputField: 'video_url', maxVideoRefs: 1, maxTotalRefs: 1, params: [GROK_EDIT_RESOLUTION], pricing: { unit: 'second', usd: 0.07, byParam: { name: 'resolution', usd: { '480p': 0.05, '720p': 0.07 } } } },
   { id: 'veo-omni-video-edit', name: 'Gemini Omni Flash — edit video', kind: 'video', endpoint: 'google/gemini-omni-flash/edit', refs: true, videoRefs: true, videoInputField: 'video_url', maxVideoRefs: 1, maxTotalRefs: 1, params: [], pricing: { unit: 'second', usd: 0.125 } },
 
@@ -740,7 +1004,7 @@ export const CATALOG: CatalogModel[] = [
 ]
 
 // дефолтная модель для каждого типа (когда конкретная не выбрана — напр. с канваса)
-CATALOG.push(...gpt26EditModels(GPT_EDIT_ASPECT, GPT_RESOLUTION), ...GPT_25_MODELS)
+CATALOG.push(...gpt26TextModels(GPT_ASPECT, GPT_RESOLUTION), ...gpt26EditModels(GPT_EDIT_ASPECT, GPT_RESOLUTION), ...GPT_25_MODELS)
 for (const model of CATALOG) {
   model.contractRevision ??= CATALOG_REVISION
   model.adapterVersion ??= ADAPTER_VERSION
@@ -828,12 +1092,12 @@ export interface ResolvedModel {
   refs: boolean
   // как передавать референсы: 'image_url' (одна картинка — обычное
   // image-to-video) или 'image_urls' (массив — image-edit / reference-to-video)
-  imageInput: 'image_url' | 'image_urls'
+  imageInput: 'image_url' | 'image_urls' | 'reference_image_urls' | 'start_image_url'
   // видео-референс: 'video_url' (edit-video, одно видео) или 'video_urls'
   // (reference-to-video, массив); null — модель видео на вход не берёт
-  videoInput: 'video_url' | 'video_urls' | null
+  videoInput: 'video_url' | 'video_urls' | 'reference_video_urls' | null
   // Аудиореференсы задаются только явным контрактом каталога.
-  audioInput: 'audio_url' | 'audio_urls' | null
+  audioInput: 'audio_url' | 'audio_urls' | 'reference_audio_urls' | null
   // Куда класть ВТОРОЙ кадр (первый/последний); null — модель этого не умеет.
   endImageInput: 'end_image_url' | null
   promptInput: 'prompt' | 'text_prompt' | 'text' | null

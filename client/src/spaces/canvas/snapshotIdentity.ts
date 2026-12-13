@@ -51,6 +51,18 @@ function sortKeys(value: unknown, depth: number): unknown {
   return sorted
 }
 
+function withoutCamera(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const copy = { ...(value as Record<string, unknown>) }
+  delete copy.camera
+  return copy
+}
+
+/** Compare board snapshots by content (items/archive/assets/pending), ignoring camera state. */
+export function sameSnapshotContent(left: unknown, right: unknown): boolean {
+  return sameSnapshot(withoutCamera(left), withoutCamera(right))
+}
+
 /** Нужно ли вообще отправлять отложенный снимок на сервер. */
 export function recoveryWorthSending(recovery: CanvasDoc | null | undefined, server: unknown): boolean {
   if (!recovery) return false

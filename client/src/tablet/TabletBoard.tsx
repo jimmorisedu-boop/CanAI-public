@@ -23,6 +23,15 @@ import { TabletPrompt } from './TabletPrompt'
 import { TabletRail } from './TabletRail'
 import { TabletTasks } from './TabletTasks'
 import { TabletTopbar } from './TabletTopbar'
+import { TabletInkPalette } from './TabletInkPalette'
+import type { DrawToolMode } from '../spaces/canvas/konva/InkControls'
+import {
+  inkSizesForTool,
+  readInkPrefs,
+  writeInkPrefs,
+  type InkPrefs,
+} from '../spaces/canvas/konva/inkPalette'
+import type { InkColor, InkTool } from '../spaces/canvas/konva/types'
 import { TabletOverlays, type TabletEditor } from './TabletOverlays'
 import { applyTheme, nextTheme, readTheme } from './tabletTheme'
 import { useBoardActions } from './useBoardActions'
@@ -46,7 +55,7 @@ import { AgentPanel } from '../spaces/canvas/agents/AgentPanel'
 import { useAgentPanel } from '../spaces/canvas/agents/useAgentPanel'
 import { tabletSystemMessage } from './tabletSystemMessage'
 import { useT } from '../i18n/context.js'
-import { ProjectWorkspace } from '../projects/workspace/ProjectWorkspace'
+import { notify } from '../spaces/canvas/notifications'
 import { registerWorkspaceTransport } from '../projects/workspace/api'
 import { t as translate } from '../i18n/translate.js'
 
@@ -124,6 +133,7 @@ export function classifyTabletBoardLoadError(error: unknown): TabletBoardLoadFai
 export function TabletBoard({
   projectId,
   boardName,
+  initialFocusItemId,
   onExit,
   onOpenProject,
   onRenamed,
@@ -133,6 +143,7 @@ export function TabletBoard({
 }: {
   projectId: string
   boardName: string
+  initialFocusItemId?: string
   onExit(): void
   onOpenProject(project: TabletProject): void
   onRenamed(name: string): void
@@ -156,7 +167,18 @@ export function TabletBoard({
   const [conflictRetrying, setConflictRetrying] = useState(false)
   const [handoff, setHandoff] = useState<BoardHolder | null>(null)
   const [returning, setReturning] = useState(false)
+  const [ownershipKey, setOwnershipKey] = useState<string | null>(null)
   const [multiSelect, setMultiSelect] = useState(false)
+  const [drawTool, setDrawTool] = useState<DrawToolMode>('select')
+  const [inkVisible, setInkVisible] = useState(true)
+  const [inkPrefs, setInkPrefs] = useState<InkPrefs>(readInkPrefs)
+  const [fingerDraw, setFingerDraw] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('canai:tablet-pencil-mode') !== 'pencil-only'
+    } catch {
+      return true
+    }
+  })
   const [menu, setMenu] = useState<{ itemId: string; at: Point } | null>(null)
   const [clipboardMenu, setClipboardMenu] = useState<ClipboardMenuState | null>(null)
   // ⚠️ Спрятанный интерфейс — состояние ВИДА, а не доски: возвращается
@@ -180,6 +202,7 @@ export function TabletBoard({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const acceptRef = useRef('image/*,video/*,audio/*')
+  const appliedInitialFocusRef = useRef<string | null>(null)
   const visualViewport = useTabletVisualViewport()
 
   useContentVersion(store)
@@ -199,6 +222,12 @@ export function TabletBoard({
 
 
   useEffect(() => {
+    handoffRef.current = null
+    setHandoff(null)
+    setOwnershipKey(null)
+  }, [projectId, runtime.kind])
+
+  useEffect(() => {
     let cancelled = false
     let handle: TabletBoardSession | undefined
     let errorReported = false
@@ -209,7 +238,10 @@ export function TabletBoard({
     setBoardSession(null)
     const reportState = (state: TabletBoardState) => {
       if (cancelled) return
-      if (state === 'ready') setLoadError(null)
+      if (state === 'ready') {
+        setLoadError(null)
+        setOwnershipKey(`${runtime.kind}:${projectId}`)
+      }
       setLoadState(state)
     }
     const reportConflict = (next: ProjectConflictSnapshot | null) => {
@@ -235,7 +267,7 @@ export function TabletBoard({
       opened = Promise.reject(error)
     }
     void opened.then((created) => {
-      if (cancelled) {
+      if (cancelled || handoffRef.current) {
         void Promise.resolve(created.dispose()).catch(() => {})
         return
       }
@@ -268,8 +300,10 @@ export function TabletBoard({
   // Local tablet uses the same selection/lease controller as desktop. Attach it
   // only after the board session exists; loading a document must remain a pure
   // snapshot operation and must not make a stale local selection authoritative.
-    useEffect(() => {
-    if ((runtime.kind !== 'lan') || loadState !== 'ready') return
+    const ownershipReady = (runtime.kind !== 'lan' ? false : true)
+    && ownershipKey === `${runtime.kind}:${projectId}`
+  useEffect(() => {
+    if (!ownershipReady) return
     const session = startBoardOwnership(projectId, (state) => {
       if (state.status === 'other') {
         if (handoffRef.current?.clientId === state.holder.clientId) return
@@ -295,7 +329,7 @@ export function TabletBoard({
       session.stop()
       ownershipRef.current = null
     }
-  }, [loadState, projectId, runtime.kind])
+  }, [ownershipReady, projectId])
 
   // ⚠️ Сетевая доска без живого канала работает дальше и копит правки
   // («тихое переподключение», 24.09.2026): канал рвался по расписанию каждые
@@ -362,13 +396,17 @@ export function TabletBoard({
   }, [store])
 
   const takeBoard = useCallback(async () => {
+    const session = ownershipRef.current
+    if (!session) return
     setReturning(true)
     try {
-      const state = await ownershipRef.current?.claim()
-      if (state && state.status === 'other') return
-      handoffRef.current = null
-      setHandoff(null)
-      setLoadAttempt((attempt) => attempt + 1)
+      const state = await session.claim()
+      if (state.status !== 'mine') return
+      if (handoffRef.current) {
+        handoffRef.current = null
+        setHandoff(null)
+        setLoadAttempt((attempt) => attempt + 1)
+      }
     } finally {
       setReturning(false)
     }
@@ -397,6 +435,31 @@ export function TabletBoard({
       h: canvas?.clientHeight ?? bodyRef.current?.clientHeight ?? window.innerHeight,
     }
   }, [])
+
+  useEffect(() => {
+    const focusReady = loadState === 'ready' || loadState === 'readonly' || loadState === 'offline'
+    if (!focusReady || !initialFocusItemId) return
+    const key = `${projectId}:${initialFocusItemId}`
+    if (appliedInitialFocusRef.current === key) return
+    appliedInitialFocusRef.current = key
+    const raf = window.requestAnimationFrame(() => {
+      const vp = viewport()
+      if (vp.w > 0 && vp.h > 0) store.setContainerSize(vp.w, vp.h)
+      const status = store.focusLinkedItem(initialFocusItemId)
+      if (status === 'archived') {
+        notify({ kind: 'info', message: t('Item is in Archive') })
+      } else if (status === 'missing') {
+        notify({ kind: 'error', message: t('Item not found on this board') })
+      }
+    })
+    return () => {
+      window.cancelAnimationFrame(raf)
+    }
+  }, [loadState, initialFocusItemId, projectId, store, viewport, t])
+
+  useEffect(() => () => {
+    store.clearItemFocus()
+  }, [store])
 
   // Док сообщает раскладке свою высоту: от неё считаются потолок полки и место
   // пилюли масштаба. Высота живая — она меняется, когда открывают помощника,
@@ -431,7 +494,17 @@ export function TabletBoard({
     }
   }, [live])
 
-  const actions = useBoardActions({ store, projectId, viewport, setEditor, setBusyNote, onUndo: history.undo })
+  const cloudExport = undefined
+  const actions = useBoardActions({
+    store,
+    projectId,
+    projectRef,
+    cloudExport,
+    viewport,
+    setEditor,
+    setBusyNote,
+    onUndo: history.undo,
+  })
 
   const runBoardAction = useCallback((action: InspectorAction, items: CanvasItem[]) => {
     const first = items[0]
@@ -452,6 +525,68 @@ export function TabletBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store, store.getContentVersion()],
   )
+
+  const activeInkTool: InkTool = drawTool === 'highlighter' ? 'highlighter' : 'pen'
+  const activeInkPref = inkPrefs[activeInkTool]
+  const activeInkSizeScreen = inkSizesForTool(activeInkTool)[activeInkPref.sizeIndex] ?? inkSizesForTool(activeInkTool)[1]!
+  const hasInkItems = store.getItems().some((item) => item.kind === 'ink')
+
+  const toggleDraw = useCallback(() => {
+    setDrawTool((prev) => {
+      if (prev === 'select') {
+        setMultiSelect(false)
+        setInkVisible(true)
+        store.clearSelection()
+        return 'pen'
+      }
+      return 'select'
+    })
+  }, [store])
+
+  const handlePencilDetected = useCallback(() => {
+    setFingerDraw(false)
+    try {
+      window.sessionStorage.setItem('canai:tablet-pencil-mode', 'pencil-only')
+    } catch {
+      // Ignore restricted sessionStorage
+    }
+  }, [])
+
+  const toggleFingerDraw = useCallback(() => {
+    setFingerDraw((prev) => {
+      const next = !prev
+      try {
+        window.sessionStorage.setItem('canai:tablet-pencil-mode', next ? 'finger' : 'pencil-only')
+      } catch {
+        // Ignore restricted sessionStorage
+      }
+      return next
+    })
+  }, [])
+
+  const setInkColor = useCallback((color: InkColor) => {
+    setInkPrefs((prev) => {
+      const next: InkPrefs = { ...prev, [activeInkTool]: { ...prev[activeInkTool], color } }
+      writeInkPrefs(next)
+      return next
+    })
+  }, [activeInkTool])
+
+  const setInkSizeIndex = useCallback((sizeIndex: number) => {
+    setInkPrefs((prev) => {
+      const next: InkPrefs = { ...prev, [activeInkTool]: { ...prev[activeInkTool], sizeIndex } }
+      writeInkPrefs(next)
+      return next
+    })
+  }, [activeInkTool])
+
+  useEffect(() => {
+    if (inkVisible) return
+    const nonInk = [...store.getSelectedIds()].filter((id) => store.getItem(id)?.kind !== 'ink')
+    if (nonInk.length !== store.getSelectedIds().size) {
+      store.setSelection(nonInk)
+    }
+  }, [inkVisible, store])
 
   const activeTasks = tasks.filter(
     (task) => task.target.kind === 'canvas'
@@ -512,9 +647,12 @@ export function TabletBoard({
                 : live ? 'offline · edits pending' : 'view only'
             : SAVE_NOTE[saveStatus],
           selectionCount: selectedItems.length,
-          exportCount: store.getItems().filter((item) => item.kind !== 'link').length,
+          exportCount: store.getItems().filter((item) => item.kind !== 'link' && item.kind !== 'ink').length,
           activeTasks,
           multiSelect,
+          drawing: drawTool !== 'select',
+          inkVisible,
+          hasInk: hasInkItems,
           canUndo: history.canUndo(),
           canRedo: history.canRedo(),
           canEdit: live,
@@ -537,7 +675,12 @@ export function TabletBoard({
             if (fileInputRef.current) fileInputRef.current.accept = acceptRef.current
             fileInputRef.current?.click()
           },
-          onToggleSelect: () => setMultiSelect((on) => !on),
+          onToggleSelect: () => {
+            setDrawTool('select')
+            setMultiSelect((on) => !on)
+          },
+          onToggleDraw: toggleDraw,
+          onToggleInkVisible: () => setInkVisible((visible) => !visible),
           onTasks: () => setTasksOpen(true),
           onExport: () => { void actions.exportBoard(boardName) },
           onExportSelected: () => { void actions.exportBoard(boardName, true) },
@@ -553,7 +696,6 @@ export function TabletBoard({
         }}
       />
 
-      <ProjectWorkspace projectId={workspaceProjectId} canEdit={live} visible={loadState === 'ready'} transport={materialsTransport} deviceFolder={false} />
       <input
         ref={fileInputRef}
         type="file"
@@ -591,6 +733,7 @@ export function TabletBoard({
               onUseServer={retryLoad}
               onRetry={() => void retryConflictRecovery()}
               onRepair={() => boardSession?.resumeInvalidSnapshot?.()}
+              onResumeMcp={() => boardSession?.resumeMcpRebase?.()}
               onDownload={() => conflict && downloadProjectSnapshot(conflict.local)}
             />
           </div>
@@ -616,6 +759,12 @@ export function TabletBoard({
                 multiSelect={multiSelect}
                 showObjects={showObjects}
                 chromeHidden={chromeHidden}
+                drawTool={drawTool}
+                inkColor={activeInkPref.color}
+                inkSizeScreen={activeInkSizeScreen}
+                inkVisible={inkVisible}
+                fingerDraw={fingerDraw}
+                onPencilDetected={handlePencilDetected}
                 onLongPress={(itemId, at) => { if (live) setMenu({ itemId, at }) }}
                 onResizeGesture={(itemId, at) => { if (live) setGestureResize({ itemId, at }) }}
                 onDoubleTap={(id) => {
@@ -627,6 +776,19 @@ export function TabletBoard({
                 onSelectionRect={setSelectionRect}
                 onGestureStart={() => { setContextHidden(true); setMenu(null); setGestureResize(null) }}
               />
+              {live && drawTool !== 'select' && !chromeHidden && (
+                <TabletInkPalette
+                  tool={drawTool}
+                  color={activeInkPref.color}
+                  sizeIndex={activeInkPref.sizeIndex}
+                  fingerDraw={fingerDraw}
+                  onTool={setDrawTool}
+                  onColor={setInkColor}
+                  onSizeIndex={setInkSizeIndex}
+                  onToggleFingerDraw={toggleFingerDraw}
+                  onDone={() => setDrawTool('select')}
+                />
+              )}
               {gestureResize && live && store.getItem(gestureResize.itemId) && (
                 <TabletResize
                   store={store}
@@ -657,6 +819,7 @@ export function TabletBoard({
                 items={selectedItems}
                 selectionRect={selectionRect}
                 busyNote={busyNote}
+                canCopyLink={false}
                 onAction={(action, items) => {
                   const item = items[0]
                   if (action === 'resize' && items.length === 1 && (item.kind === 'image' || item.kind === 'video')) {
@@ -725,6 +888,7 @@ export function TabletBoard({
           store={store}
           itemId={menu.itemId}
           at={menu.at}
+          canCopyLink={false}
           onAction={runBoardAction}
           onClose={() => setMenu(null)}
         />

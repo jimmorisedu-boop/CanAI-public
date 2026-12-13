@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { api, type Macro } from '../../api'
-import type { GenRef, Job, JobKind, ProjectSource, ServerStatus } from '../../types'
-import { IconArchive, IconCombine, IconCopy, IconEdit, IconFolder, IconImage, IconLLM, IconSound, IconStop, IconVideo, IconTrash, IconCollapse, IconMemory, IconPlus } from '../../ui/icons'
+import type { JobKind, ProjectSource, ServerStatus } from '../../types'
+import { IconArchive, IconAttach, IconCombine, IconCopy, IconEdit, IconImage, IconLLM, IconSound, IconStop, IconVideo, IconTrash, IconCollapse, IconMemory, IconPlus } from '../../ui/icons'
 import { openArchive } from './archive/archiveBus'
 import { usePromptCollapse } from './usePromptCollapse'
 import { useT } from '../../i18n/context.js'
@@ -10,16 +10,9 @@ import { priceBadgeTitle } from '../../ui/quotePresentation'
 import { useCompactLayout } from '../../ui/useCompactLayout'
 import { onSettingsSaved, openSettings } from '../../settings/settingsBus'
 import { onImageEditRequest } from './editorBus'
-import { askConfirm } from '../../ui/confirmBus'
-import {
-  trackFailedGeneration,
-  type GenerationRetryDescriptor,
-} from './generationRegistry'
-import { createGenerationLaunch, launchGenerationVariants } from './generationLaunches'
-import { shouldAskLocalCostConfirmation } from './generationEstimate'
 import { canGenerate, canStartGeneration } from './generationAvailability'
 import { startServerStatusMonitor } from './serverStatusMonitor'
-import { acceptsImageReference, panelParams, useCatalogModels } from './genOptions'
+import { panelParams, useCatalogModels } from './genOptions'
 import { isAutoModelId, selectableModelId } from './smartModelSelection'
 import {
   registerGenerationComposer,
@@ -32,13 +25,35 @@ import { onPromptFill } from './promptFillBus'
 import { PromptMacros } from './PromptMacros'
 import { AssistantShelf, AssistantShelfResizeGrip } from './AssistantShelf'
 import { AssistantPreparationProgress } from './AssistantPreparationProgress'
-import { sameGenerationTarget } from '../../../../packages/assistant-generation/contract.js'
 import { ProjectMemoryNotice } from '../../projects/workspace/ProjectMemoryNotice'
 import { AssistantPresets } from './AssistantPresets'
-import { askAssistant, recordAssistantScenarioInput } from './assistantAsk'
+import { askAssistant, activeAssistantMessageId, approvedPlanExecutionText, planRequiresGenerationTarget, recordAssistantScenarioInput, type AssistantPlanExecutionContext } from './assistantAsk'
 import { assistantScenarioInput } from './assistantScenarioInput'
-import { clampShelfHeight } from './assistantShelfHeight'
+import { clampShelfHeight, SHELF_DEFAULT_HEIGHT, WORKBENCH_DEFAULT_HEIGHT } from './assistantShelfHeight'
 import { boardMemoryToggleShown, promptChatStore } from './promptChatStore'
+import type { AssistantCanvasPrompt, AssistantEffort, AssistantMode, QueuedFollowUp } from './promptChatTypes'
+import {
+  enqueueQueuedFollowUp,
+  queuedFollowUpsFor,
+  removeQueuedFollowUp,
+  shouldDispatchQueuedFollowUp,
+  type QueuedFollowUpState,
+} from './promptFollowUpQueue'
+import { AssistantContextMeter } from './AssistantContextMeter'
+import { computeContextMeter } from './contextMeterModel'
+import { filterSlashCommands, matchExactSlashCommand, parseSlashCommandTrigger, type AssistantSlashCommand } from './assistantSlashCommands'
+import { collectMentionCandidates, applyMentionInsertion, detectMentionTrigger, rankMentionCandidates, type MentionCandidate } from './assistantFileMentions'
+import { registerAssistantInvokeHandler, type AssistantInvokeRequest } from './assistantInvokeBus'
+import { openCompareViewer } from './compare/compareBus'
+import { onMacrosChanged } from './macrosBus'
+import { setActiveStudioKitProject, useStudioKit } from './studioKitStore'
+import {
+  allStudioRecipes,
+  deleteCustomStudioRecipe,
+  saveCustomStudioRecipe,
+  type StudioRecipe,
+} from './studioRecipes'
+import { showToast } from './toastBus'
 import { usePromptDraft } from './continuity/usePromptDraft'
 import { draftModelCatalog } from './continuity/sessionDraftModel'
 import {
@@ -52,7 +67,6 @@ import { composerReferenceView } from './composerReferenceView'
 import { PromptNotices } from './PromptNotices'
 import { PromptSettingsRow } from './PromptSettingsRow'
 import { PromptSettingsSection } from './PromptSettingsSection'
-import { withoutPromptAspectPersistence } from './modelAspect'
 import { ReferenceChips } from './ReferenceChips'
 import { shortText } from './RefChip'
 import {
@@ -65,16 +79,15 @@ import {
   removeComposerReference,
 } from './referenceComposer'
 import type { CanvasStore } from './konva/canvasStore'
-import { isGifReference, toGenRefs, type SelectionRef } from './konva/selection'
+import { isGifReference, itemToRef, type SelectionRef } from './konva/selection'
 import type { Placeholder } from './konva/types'
 import { assetToRef } from './konva/assetRef'
-import { exportImageWithSketch } from './konva/sketchExport'
-import { useSelectionRefs } from './konva/useStore'
+import { useSelectedItemIds, useSelectionRefs } from './konva/useStore'
+import { PromptBarSeasonalAccent } from '../../ui/shaders'
 import { getSketchTarget, onSketchTarget, setSketchTarget } from './sketchBus'
 import { useExternalEdit } from './useExternalEdit'
-import { useGeneration, type GenerationPreparation } from './useGeneration'
+import { useGeneration } from './useGeneration'
 import { useAssistantPanel } from './useAssistantPanel'
-import { useAssistantWorkspace } from './useAssistantWorkspace'
 import { useModelSelection } from './useModelSelection'
 import { usePromptInputSize } from './usePromptInputSize'
 import { usePromptTextHistory } from './usePromptTextHistory'
@@ -89,29 +102,22 @@ import {
 } from './ActionDock'
 import type { ActionBatchMode } from './actionDockBatch'
 import {
-  dockAttemptConsentInput,
   dockLeadRefs,
   planDockLaunch,
   type DockLaunchState,
 } from './actionDockLaunch'
-import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch, targetForAssistant } from './assistantCanvasLaunch'
+import { planRevisionDraft, planSettingsError, resolvePlanVideoSettings, targetForAssistant } from './assistantCanvasLaunch'
 import { zoomToBounds } from './konva/cameraOps'
 import { animateCamera } from './konva/cameraAnimation'
 import { useDockHelperRuns } from './useDockHelperRuns'
 import {
   dockHelperEligibility,
   dockHelperHint,
-  helperInstruction,
-  helperSampleRefs,
   helperEstimateUsd,
-  preparedPromptProblem,
-  applyPreparedPrompt,
-  helperLaunchConfirmation,
 } from './dockHelper'
-import { executeDockHelperRun } from './dockHelperRun'
-import { canvasActionTransport } from './canvasActionTransport'
 import type { AssistantSelectionInfo } from './AssistantPresets'
-import { ASSISTANT_PRESET_TASK, assistantPresetRequest } from './assistantPresetRun'
+import { executePromptBarSubmit } from './promptBarSubmit'
+import { dispatchAssistantCanvasGeneration } from './assistantCanvasDispatch'
 
 
 // Типы генерации на канвасе: картинка, видео и звук. Текста здесь нет — он
@@ -142,6 +148,25 @@ interface ReferenceReplacementSession {
   baselineSelectionKey: string
 }
 
+function readStoredAssistantMode(): AssistantMode {
+  if (typeof window === 'undefined') return 'act'
+  try {
+    return window.localStorage.getItem('canai:assistant-mode') === 'plan' ? 'plan' : 'act'
+  } catch {
+    return 'act'
+  }
+}
+
+function readStoredAssistantEffort(): AssistantEffort {
+  if (typeof window === 'undefined') return 'medium'
+  try {
+    const raw = window.localStorage.getItem('canai:assistant-effort')
+    return raw === 'low' || raw === 'high' ? raw : 'medium'
+  } catch {
+    return 'medium'
+  }
+}
+
 export function PromptBar({
   store,
   projectId,
@@ -169,6 +194,43 @@ export function PromptBar({
     if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('dockMode') === 'discuss') return 'discuss'
     return chatOpen ? 'discuss' : 'make'
   })
+  const [assistantMode, setAssistantMode] = useState<AssistantMode>(readStoredAssistantMode)
+  const [assistantEffort, setAssistantEffort] = useState<AssistantEffort>(readStoredAssistantEffort)
+  const [workbenchOpen, setWorkbenchOpen] = useState(false)
+  const [compactShelfHeight, setCompactShelfHeight] = useState<number | null>(null)
+  const [workbenchHeight, setWorkbenchHeight] = useState(WORKBENCH_DEFAULT_HEIGHT)
+  const assistantShelfRef = useRef<HTMLElement>(null)
+  const requestedShelfHeight = workbenchOpen ? workbenchHeight : compactShelfHeight ?? SHELF_DEFAULT_HEIGHT
+  const shelfHeight = typeof window === 'undefined'
+    ? requestedShelfHeight
+    : clampShelfHeight(requestedShelfHeight, window.innerHeight)
+  // Follow-ups belong to the conversation that was busy when they were
+  // entered. Keep a FIFO per chat so switching threads cannot replace (or
+  // accidentally release) another chat's pending question.
+  const [queuedFollowUps, setQueuedFollowUps] = useState<QueuedFollowUpState>({})
+  const queuedDispatchRef = useRef<QueuedFollowUp | null>(null)
+  const pendingAutoSendRef = useRef<{
+    text: string
+    refs: SelectionRef[]
+    assistantMode?: AssistantMode
+    /** Pin an invocation to the chat visible when it was requested. */
+    conversationId: string | null
+  } | null>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [fileMentionIndex, setFileMentionIndex] = useState(0)
+  const [compactingMemory, setCompactingMemory] = useState(false)
+  function chooseAssistantMode(next: AssistantMode): void {
+    setAssistantMode(next)
+    if (typeof window !== 'undefined') {
+      try { window.localStorage.setItem('canai:assistant-mode', next) } catch { /* Ignore storage quota errors. */ }
+    }
+  }
+  function chooseAssistantEffort(next: AssistantEffort): void {
+    setAssistantEffort(next)
+    if (typeof window !== 'undefined') {
+      try { window.localStorage.setItem('canai:assistant-effort', next) } catch { /* Ignore storage quota errors. */ }
+    }
+  }
   const discussOpen = mode === 'discuss'
   const modeRef = useRef<ActionDockMode>(mode)
   const askingRef = useRef(false)
@@ -178,11 +240,13 @@ export function PromptBar({
     if (modeRef.current !== next) {
       modeRef.current = next
       setMode(next)
+      if (next !== 'discuss') setWorkbenchOpen(false)
     }
   }, [chatOpen])
   function changeMode(next: ActionDockMode): void {
     modeRef.current = next
     setMode(next)
+    if (next !== 'discuss') setWorkbenchOpen(false)
     onChatOpenChange(next === 'discuss')
   }
   const [compactSettingsOpen, setCompactSettingsOpen] = useState(false)
@@ -276,6 +340,7 @@ export function PromptBar({
 
   // референсы = выделение канваса + вручную добавленные из полки ассетов
   const selRefs = useSelectionRefs(store)
+  const selectedItemIds = useSelectedItemIds(store)
   const [manualRefs, setManualRefs] = useState<SelectionRef[]>([])
   const manualRefsRef = useRef<SelectionRef[]>([])
   manualRefsRef.current = manualRefs
@@ -295,6 +360,14 @@ export function PromptBar({
   // Keep edits made in that small window until an active conversation exists;
   // otherwise the empty server draft would overwrite the visible composer.
   const pendingDiscussDraftRef = useRef<ReturnType<typeof draftFromComposer> | null>(null)
+  const pendingInvokeRef = useRef<AssistantInvokeRequest | null>(null)
+  const pendingInvokeConversationRef = useRef<string | null>(null)
+  const applyInvokeRef = useRef<(
+    request: AssistantInvokeRequest,
+    baseText: string,
+    baseRefs: SelectionRef[],
+    conversationId?: string | null,
+  ) => void>(() => {})
   const previousChatOpenRef = useRef(false)
   const previousConversationRef = useRef<string | null>(null)
   useEffect(() => {
@@ -307,9 +380,13 @@ export function PromptBar({
     setPrompt('')
     setManualRefs([])
     setBatchMode('together')
+    setQueuedFollowUps({})
+    queuedDispatchRef.current = null
     setReplacementSession(null)
     canvasComposerRef.current = { projectId, prompt: '', refs: [] }
     pendingDiscussDraftRef.current = null
+    pendingInvokeRef.current = null
+    pendingInvokeConversationRef.current = null
   }, [projectId, projectSource])
 
   useEffect(() => {
@@ -339,8 +416,24 @@ export function PromptBar({
           refs: manualRefs.map((ref) => ({ ...ref })),
         }
       }
-      if ((!wasOpen || previousId !== activeId) && promptChatSnapshot.active) {
-        const draft = pending ?? promptChatSnapshot.active.meta.draft
+      const draftRestoring = (!wasOpen || previousId !== activeId) && Boolean(promptChatSnapshot.active)
+      const draft = draftRestoring && promptChatSnapshot.active
+        ? (pending ?? promptChatSnapshot.active.meta.draft)
+        : null
+      const pendingInvoke = pendingInvokeRef.current
+      const pendingInvokeConversation = pendingInvokeConversationRef.current
+      // Do not consume an invocation while another chat is selected.
+      if (pendingInvoke && (!pendingInvokeConversation || activeId === pendingInvokeConversation)) {
+        pendingInvokeRef.current = null
+        const pendingConversationId = pendingInvokeConversationRef.current
+        pendingInvokeConversationRef.current = null
+        applyInvokeRef.current(
+          pendingInvoke,
+          draft ? draft.text : (!wasOpen ? '' : promptRef.current),
+          draft ? refsFromConversationDraft(draft) : (!wasOpen ? [] : manualRefsRef.current),
+          pendingConversationId,
+        )
+      } else if (draft) {
         setPrompt(draft.text)
         setManualRefs(refsFromConversationDraft(draft))
         requestAnimationFrame(() => {
@@ -489,7 +582,7 @@ export function PromptBar({
       return
     }
     setManualRefs((prev) => (
-      prev.some((current) => current.shapeId === ref.shapeId)
+      prev.some((current) => current.shapeId === ref.shapeId) || prev.length >= 8
         ? prev
         : [...prev, ref]
     ))
@@ -626,15 +719,8 @@ export function PromptBar({
 
   // помощник: поле ввода одно на всё приложение, поэтому вопрос уходит отсюда же.
   // discussOpen === окно «Обсудить» вместо строки генерации.
-  const assistantWorkspace = useAssistantWorkspace({
-    projectId,
-    source: projectSource,
-    supported: promptChatSnapshot.workspaceAgentSupported === true,
-    open: discussOpen,
-  })
+  const folderContextEnabled = false
   const {
-    shelfHeight,
-    setShelfHeight,
     dropActive,
     setDropActive,
     estimate: chatEstimate,
@@ -652,9 +738,83 @@ export function PromptBar({
     hasConversation: Boolean(promptChatSnapshot.active),
     boardMemoryEnabled: promptChatSnapshot.boardMemoryEnabled,
     boardMemorySaving: promptChatSnapshot.boardMemorySaving,
-    workspaceAgent: assistantWorkspace.enabled,
+    workspaceAgent: false,
+    folderContextEnabled,
+    preparing: Boolean(preparationMessage),
+    assistantMode,
+    effort: assistantEffort,
     textareaRef,
   })
+
+  const activeMessages = promptChatSnapshot.active?.messages ?? []
+  const activeQueuedFollowUps = queuedFollowUpsFor(queuedFollowUps, promptChatSnapshot.activeId)
+  const queuedFollowUp = activeQueuedFollowUps[0] ?? null
+  const studioKit = useStudioKit(promptChatProjectId)
+  const [assistantMacros, setAssistantMacros] = useState<Macro[]>([])
+  const [recipesOpen, setRecipesOpen] = useState(false)
+  const [recipeName, setRecipeName] = useState('')
+  const [recipesVersion, setRecipesVersion] = useState(0)
+  const [profileSyncSeq, setProfileSyncSeq] = useState(0)
+  const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null)
+  const studioRecipesList = useMemo(() => allStudioRecipes(), [recipesVersion, recipesOpen])
+
+  useEffect(() => {
+    setActiveStudioKitProject(promptChatProjectId)
+  }, [promptChatProjectId])
+
+  useEffect(() => {
+    if (!discussOpen || projectSource === 'cloud') return
+    let active = true
+    const reloadMacros = () => {
+      api.listMacros()
+        .then(({ macros }) => { if (active) setAssistantMacros(macros) })
+        .catch(() => {})
+    }
+    reloadMacros()
+    const off = onMacrosChanged(reloadMacros)
+    return () => { active = false; off() }
+  }, [discussOpen, projectSource])
+
+  const slashTrigger = discussOpen ? parseSlashCommandTrigger(prompt) : { active: false, query: '' }
+  const slashCommands = slashTrigger.active ? filterSlashCommands(slashTrigger.query) : []
+  const fileMentionCandidates: MentionCandidate[] = useMemo(() => {
+    if (!discussOpen) return []
+    return collectMentionCandidates({
+      studioKit,
+      boardItems: store.getItems(),
+      macros: assistantMacros,
+    })
+  }, [discussOpen, studioKit, assistantMacros, store, promptChatSnapshot.activeId])
+  const caretPos = textareaRef.current?.selectionStart ?? prompt.length
+  const rawFileMentionTrigger = discussOpen && !mention && !slashTrigger.active
+    ? detectMentionTrigger(prompt, caretPos)
+    : null
+  const fileMentionKey = rawFileMentionTrigger ? `${rawFileMentionTrigger.start}:${rawFileMentionTrigger.query}` : null
+  const fileMentionTrigger = rawFileMentionTrigger && fileMentionKey !== dismissedMentionKey
+    ? rawFileMentionTrigger
+    : null
+  const fileMentions = fileMentionTrigger
+    ? rankMentionCandidates(fileMentionCandidates, fileMentionTrigger.query, 8)
+    : []
+  const activeChatModel = models.find((m) => m.id === promptChatSnapshot.active?.meta.selectedModelId)
+  const contextMeterReading = computeContextMeter({
+    messages: activeMessages,
+    draftText: prompt,
+    attachmentsCount: composerRefs.length,
+    summaryPresent: promptChatSnapshot.active?.contextHealth === 'stale',
+    contextWindowTokens: activeChatModel?.contextWindowTokens,
+  })
+
+  useEffect(() => {
+    if (!discussOpen || !workbenchOpen) return
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !mention && !recipesOpen && slashCommands.length === 0 && fileMentions.length === 0) {
+        setWorkbenchOpen(false)
+      }
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [discussOpen, workbenchOpen, mention, recipesOpen, slashCommands.length, fileMentions.length])
 
   // sessions/stopSession здесь больше не нужны: сообщения о внешних правках
   // ушли в общий угол (ExternalEditStatusHost), над холстом их больше нет
@@ -812,10 +972,10 @@ export function PromptBar({
       prompt,
       kind,
       modelId,
-      params: withoutPromptAspectPersistence(params),
+      params,
       count,
       pane: discussOpen ? 'assistant' : 'prompt',
-      selection: selRefs.map((ref) => ref.shapeId),
+      selection: selectedItemIds,
       manualRefs,
     },
     apply: {
@@ -930,313 +1090,39 @@ export function PromptBar({
 
 
   async function submit(override?: GenerationComposerRequest): Promise<void> {
-    if (modeRef.current !== 'make') return
-    if (!ready) return
-    if (!generationAvailable) {
-      setLocalError(projectSource === 'cloud'
-        ? "Generation is not available: connect to the team server in the settings."
-        : "Generation is not available: add the fal.ai key in the settings.")
-      return
-    }
-    if (!generationReady) {
-      setLocalError("Generation is not available: wait for the model catalog or click “Repeat”.")
-      return
-    }
-
-    // Freeze both text and refs before any frame extraction, upload, quote or
-    // generation request. A new selection while the request is preparing must
-    // never alter the paid request that the user just admitted.
-    // Без подсказки помощника уходит ровно то, что показано чипами: по тем же
-    // референсам построены предпросмотр, цена и согласие.
-    const launchState: DockLaunchState = {
-      ...dockState,
-      refs: (override?.refs ?? composerRefs).map((ref) => ({ ...ref })),
-      prompt: override?.prompt ?? prompt,
-      params: structuredClone(params),
-      sketchTarget: override ? null : sketchTarget,
-    }
-    const activeSketchTarget = launchState.sketchTarget
-    const launchPlan = planDockLaunch(launchState)
-    const batch = launchPlan.batch
-    if (batch.admission.error) {
-      if (!override && batch.admission.error === modelRefusal) {
-        // Отказ подбора модели уже стоит под полем и уйдёт сам, когда набор
-        // изменится. Закреплять его копией незачем — только вернуть на глаза.
-        setLocalError(null)
-        setDismissedModelRefusal(null)
-      } else {
-        setLocalError(batch.admission.error)
-      }
-      return
-    }
-    if (batch.requests.length === 0 || batch.requests.some((request) => !request.plan.text)) return
-    if (batch.requests.some((request) => (
-      request.plan.refsToSend.some(isGifReference) && !acceptsImageReference(request.plan.model)
-    ))) {
-      setLocalError("This model does not accept GIF images. Select a model with a reference picture or remove the GIF.")
-      return
-    }
-    setLocalError(null)
-
-    const estimatedCost = batch.totalCost
-    const firstPlan = batch.requests[0]?.plan
-    const helperActive = Boolean(helperEligibility.eligible && selectedAssistant.id)
-    const helperCost = helperActive && estimatedCost !== null ? estimatedCost + helperEstimate : helperEstimate
-    const helperConf = helperActive && estimatedCost !== null && selectedAssistant.id
-      ? helperLaunchConfirmation(
-          firstPlan?.model?.name ?? "default",
-          selectedAssistant.name || "Assistant",
-          helperEstimate,
-          estimatedCost,
-          batch.jobs,
-        )
-      : null
-    const costToCheck = helperActive ? helperCost : estimatedCost
-    // Дешёвое уходит молча — вопрос перед каждым запуском мешал бы сериям.
-    // Для «Изменить каждое» здесь одна aggregate-проверка до создания всех
-    // рядов; отмена не оставляет призрачных карточек.
-    if (costToCheck !== null && shouldAskLocalCostConfirmation(
-      projectSource, Boolean(serverStatus?.falConfigured), costToCheck, confirmCostAboveUsd,
-    )) {
-      if (compact) setCompactSettingsOpen(true)
-      const rows: Array<[string, string]> = helperConf
-        ? helperConf.rows
-        : [
-            ["Model", firstPlan?.model?.name ?? "default"],
-            ["Tasks", `${batch.jobs}`],
-          ]
-      const title = helperConf ? helperConf.title : `Run for $${costToCheck.toFixed(2)}?`
-      const confirmLabel = helperConf ? helperConf.confirmLabel : `Run for $${costToCheck.toFixed(2)}`
-      const ok = await askConfirm({
-        title,
-        rows,
-        confirmLabel,
-      })
-      if (!ok) {
-        setLocalError("Run cancelled.")
-        return
-      }
-      if (modeRef.current !== 'make') return
-    }
-
-    let effectiveBatch = batch
-    if (helperActive && selectedAssistant.id) {
-      const runId = `prep_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-      const controller = new AbortController()
-      helperRuns.registerRun(runId, controller, selectedAssistant.name || "Assistant")
-
-      const sampleRefs = helperSampleRefs(composerRefs, launchPlan.mode)
-      let sampleGenRefs: GenRef[] = []
-      try {
-        sampleGenRefs = await toGenRefs(sampleRefs, 'image')
-      } catch (err) {
-        helperRuns.unregisterRun(runId)
-        setLocalError(err instanceof Error ? err.message : "Failed to prepare references.")
-        return
-      }
-      const instruction = helperInstruction(
-        launchState.prompt,
-        launchState.refs.filter((r) => r.kind === 'text'),
-      )
-      const imageGenRefs = sampleGenRefs.filter((r): r is { kind: 'image'; src: string; assetId?: string; width?: number; height?: number; role?: string } => r.kind === 'image')
-
-      const runResult = await executeDockHelperRun({
-        projectRef: { source: projectSource, id: projectId },
-        prompt: instruction,
-        refs: imageGenRefs,
-        assistantId: selectedAssistant.id,
-        profileVersionId: selectedAssistant.versionId ?? undefined,
-        idempotencyKey: runId,
-        transport: canvasActionTransport,
-        signal: controller.signal,
-        isCurrentScope: () => modeRef.current === 'make' && lastProjectIdRef.current === projectId,
-        askConfirm: async (params) => {
-          return askConfirm({
-            title: params.title,
-            rows: params.rows,
-            confirmLabel: params.confirmLabel,
-          })
-        },
-        expectedEstimateUsd: helperEstimate,
-      })
-
-      helperRuns.unregisterRun(runId)
-
-      if (runResult.status === 'cancelled') {
-        setLocalError("Run cancelled.")
-        return
-      }
-      if (runResult.status === 'stale') {
-        return
-      }
-      if (runResult.status === 'error') {
-        setLocalError(`The assistant did not prepare the request - nothing was launched: ${runResult.error}`)
-        return
-      }
-
-      const problem = preparedPromptProblem(runResult.prompt, launchPlan.mode, sampleRefs.length)
-      if (problem) {
-        setLocalError(`The assistant did not prepare the request - nothing was launched: ${problem}`)
-        return
-      }
-
-      effectiveBatch = applyPreparedPrompt(batch, runResult.prompt)
-    }
-
-    type PendingBatch = {
-      request: (typeof effectiveBatch.requests)[number]
-      launch: ReturnType<typeof createGenerationLaunch>
-      slots: string[]
-      genRefs?: Awaited<ReturnType<typeof toGenRefs>>
-      retry?: GenerationRetryDescriptor
-    }
-    const pendingBatches: PendingBatch[] = []
-    try {
-      // Every placeholder is committed synchronously before the first async
-      // media conversion or cloud preflight. If the selection changes now,
-      // these rows still belong to the frozen request below.
-      for (const request of effectiveBatch.requests) {
-        const plan = request.plan
-        const n = plan.jobs
-        const launch = createGenerationLaunch({
-          variantCount: n,
-          projectId,
-          promptPreview: plan.text.trim().slice(0, 120),
-          modelId: plan.model?.id,
-          modelName: plan.model?.name ?? "Generation",
-          estimatedTotalCostUsd: request.estimatedCost ?? undefined,
-          createdAt: Date.now(),
-        })
-        const slots = store.addPendingRow(n, {
-          kind,
-          label: plan.model?.name ?? "Generation",
-          anchorIds: plan.anchorIds.length > 0 ? plan.anchorIds : undefined,
-          aspect: plan.aspect,
-          prompt: plan.text,
-          // На карточке и объекте — модель ИЗ СПИСКА: по ней строка сведений,
-          // подписи сравнения и возврат модели в док двойным кликом. Номер
-          // варианта («…-edit») в списке выбрать нельзя. В запрос, котировку и
-          // описание повтора ниже идёт сама запускаемая модель.
-          modelId: (request.baseModel ?? plan.model)?.id ?? undefined,
-          referenceIds: request.refs.map((ref) => ref.shapeId),
-          usedReferences: false,
-          launch,
-        })
-        pendingBatches.push({ request, launch, slots })
-      }
-
-      await Promise.all(pendingBatches.map(async (entry) => {
-        const plan = entry.request.plan
-        const genRefs = activeSketchTarget
-          ? [{
-              kind: 'image' as const,
-              src: await exportImageWithSketch(
-                store,
-                activeSketchTarget,
-                store.getItem(activeSketchTarget)?.src ?? '',
-              ),
-            }]
-          : await toGenRefs(plan.refsToSend, kind)
-        entry.genRefs = genRefs
-        const genParams = Object.keys(plan.params).length ? plan.params : undefined
-        const retry: GenerationRetryDescriptor = {
-          kind,
-          prompt: plan.text,
-          refs: structuredClone(genRefs),
-          model: plan.model?.id ?? undefined,
-          params: genParams ? structuredClone(genParams) : undefined,
-          projectRef: { source: projectSource, id: projectId },
-        }
-        entry.retry = retry
-        for (const slotId of entry.slots) {
-          store.updatePending(slotId, {
-            usedReferences: genRefs.length > 0,
-            retry,
-          }, { system: true })
-        }
-      }))
-      if (modeRef.current !== 'make') {
-        for (const entry of pendingBatches) {
-          for (const slotId of entry.slots) store.failPendingById(slotId, "Run cancelled.")
-        }
-        return
-      }
-
-      const results = await Promise.all(pendingBatches.map(async (entry) => {
-        const plan = entry.request.plan
-        const genRefs = entry.genRefs ?? []
-        const genParams = Object.keys(plan.params).length ? plan.params : undefined
-        const retry = entry.retry ?? {
-          kind,
-          prompt: plan.text,
-          refs: structuredClone(genRefs),
-          model: plan.model?.id ?? undefined,
-          params: genParams ? structuredClone(genParams) : undefined,
-          projectRef: { source: projectSource, id: projectId },
-        }
-        return launchGenerationVariants({
-          slots: entry.slots,
-          launch: entry.launch,
-          ...(projectSource === 'cloud' ? {
-            prepare: (variant, slotId) => prepare(
-              kind,
-              plan.text,
-              genRefs,
-              plan.model?.id ?? undefined,
-              genParams,
-              slotId,
-              dockAttemptConsentInput({
-                projectRef: launchState.projectRef,
-                kind,
-                mode: launchPlan.mode,
-                request: entry.request,
-                genRefs,
-                mediaTransferConsent: true,
-              }),
-            ),
-            approve: approvePreparedGenerationQuotes,
-          } : {}),
-          start: (variant, slotId, prepared) => start(
-            kind,
-            plan.text,
-            genRefs,
-            plan.model?.id ?? undefined,
-            genParams,
-            variant,
-            slotId,
-            prepared as GenerationPreparation | undefined,
-          ),
-          recordFailure: (variant, message) => trackFailedGeneration(
-            { kind: 'canvas', projectId },
-            kind,
-            retry,
-            variant,
-            message,
-          ),
-          bindJob: (slotId, jobId) => store.setPendingJob(slotId, jobId),
-          failSlot: (slotId, message) => store.failPendingById(slotId, message),
-          failLaunch: (slotId, jobId, message) => store.updatePending(
-            slotId,
-            { jobId, status: 'error', error: message },
-            { system: true },
-          ),
-          fallbackError: "Failed to start generation",
-        })
-      }))
-      const failedCount = results.reduce((sum, result) => sum + result.failedCount, 0)
-      if (failedCount > 0) {
-        if (compact && !generationAvailable) setCompactSettingsOpen(true)
-        setLocalError(`Tasks did not start: ${failedCount} from ${batch.jobs}`)
-      }
-    } catch (err) {
-      for (const entry of pendingBatches) {
-        if (!entry.genRefs) {
-          for (const slotId of entry.slots) store.failPendingById(slotId, err instanceof Error ? err.message : "Failed to prepare generation")
-        }
-      }
-      if (compact && !generationAvailable) setCompactSettingsOpen(true)
-      setLocalError(err instanceof Error ? err.message : "Failed to start generation")
-    }
+    return executePromptBarSubmit(
+      {
+        getMode: () => modeRef.current,
+        getCurrentProjectId: () => lastProjectIdRef.current,
+        ready,
+        generationAvailable,
+        generationReady,
+        projectId,
+        projectSource,
+        kind,
+        dockState,
+        composerRefs,
+        prompt,
+        params,
+        sketchTarget,
+        modelRefusal,
+        serverStatus,
+        confirmCostAboveUsd,
+        compact,
+        selectedAssistant,
+        helperEligibility,
+        helperEstimate,
+        helperRuns,
+        store,
+        prepare,
+        approvePreparedGenerationQuotes,
+        start,
+        setLocalError,
+        setDismissedModelRefusal,
+        setCompactSettingsOpen,
+      },
+      override,
+    )
   }
 
 
@@ -1247,47 +1133,248 @@ export function PromptBar({
   // не блокирует поле и «Сгенерировать»: пока идёт ответ, она просто становится
   // «Стоп» (инвариант — серия платных запусков не должна страдать).
 
-  async function ask(textOverride?: string, refsOverride?: SelectionRef[]): Promise<void> {
-    if (modeRef.current !== 'discuss') return
+  const handleCompactMemory = useCallback(async () => {
+    const activeId = promptChatSnapshot.activeId
+    if (!activeId || compactingMemory) return
+    setCompactingMemory(true)
+    setLocalError(null)
+    try {
+      await promptChatStore.rebuildContext(promptChatProjectId)
+    } catch (reason) {
+      setLocalError(reason instanceof Error ? reason.message : t('Could not compact chat memory'))
+    } finally {
+      setCompactingMemory(false)
+    }
+  }, [compactingMemory, promptChatProjectId, promptChatSnapshot.activeId, t])
+
+  const runSlashCommand = useCallback(async (command: AssistantSlashCommand) => {
+    setSlashIndex(0)
+    setPrompt('')
+    promptRef.current = ''
+    pushPromptHistory('', true)
+    switch (command.id) {
+      case 'plan':
+        chooseAssistantMode('plan')
+        return
+      case 'work':
+        chooseAssistantMode('act')
+        return
+      case 'new':
+        await promptChatStore.createConversation(promptChatProjectId).catch((err) => {
+          setLocalError(err instanceof Error ? err.message : t('Failed to create chat'))
+        })
+        return
+      case 'compact':
+        await handleCompactMemory()
+        return
+      case 'memory':
+        if (promptChatSnapshot.boardMemoryControlSupported && !promptChatSnapshot.boardMemorySaving) {
+          await promptChatStore.setBoardMemoryEnabled(promptChatProjectId, !promptChatSnapshot.boardMemoryEnabled).catch((err) => {
+            setLocalError(err instanceof Error ? err.message : t('Failed to save board memory'))
+          })
+        }
+        return
+      case 'attach':
+        if (selRefs.length > 0 && !activeAssistantId) {
+          setManualRefs((current) => [...new Map([...current, ...selRefs.map((ref) => ({ ...ref }))].map((ref) => [ref.shapeId, ref])).values()].slice(0, 8))
+        }
+        return
+      case 'expand':
+        setWorkbenchOpen((open) => !open)
+        return
+      case 'profile': {
+        if (projectSource === 'cloud') {
+          showToast(t('Use Manage profiles to switch team profiles'))
+          return
+        }
+        try {
+          const state = await api.listAssistants()
+          const sorted = [...state.presets].sort((a, b) => a.slot - b.slot)
+          if (sorted.length === 0) {
+            showToast(t('No saved studio profiles yet'))
+            return
+          }
+          const idx = state.activeId ? sorted.findIndex((p) => p.id === state.activeId) : -1
+          const nextPreset = idx >= 0 && idx + 1 < sorted.length ? sorted[idx + 1] : idx === sorted.length - 1 ? null : sorted[0]
+          await api.setActiveAssistant(nextPreset?.id ?? null)
+          setSelectedAssistant({
+            id: nextPreset?.id ?? null,
+            versionId: null,
+            name: nextPreset?.name ?? t('Universal'),
+            modelId: nextPreset?.modelId ?? null,
+          })
+          setProfileSyncSeq((s) => s + 1)
+          showToast(t('Active profile: {0}', { 0: nextPreset?.name ?? t('Universal') }))
+        } catch (err) {
+          setLocalError(err instanceof Error ? err.message : t('Failed to switch profile'))
+        }
+        return
+      }
+      case 'macro':
+        setPrompt('@macro:')
+        promptRef.current = '@macro:'
+        requestAnimationFrame(() => {
+          textareaRef.current?.focus()
+          textareaRef.current?.setSelectionRange(7, 7)
+        })
+        return
+      case 'compare': {
+        const visuals = selRefs.filter((ref) => (ref.kind === 'image' || ref.kind === 'video') && Boolean(ref.src))
+        if (visuals.length < 2) {
+          showToast(t('Select at least 2 images or videos on the board to compare'))
+          return
+        }
+        openCompareViewer(visuals[0]!.shapeId, visuals.slice(1).map((ref) => ref.shapeId))
+        return
+      }
+      case 'qa': {
+        const qaRefs = selRefs.filter((ref) => ref.kind === 'image' && Boolean(ref.src)).slice(0, 6)
+        if (!qaRefs.length) {
+          showToast(t('Select generated image cards on the board to run Brief QA'))
+          return
+        }
+        await askRef.current(
+          t('Review these attached results against the brief: highlight strengths, list defects, and suggest fixes.'),
+          qaRefs,
+          'act',
+          assistantEffort,
+        )
+        return
+      }
+      case 'recipe':
+        setRecipesOpen((open) => !open)
+        return
+      case 'clear':
+        setManualRefs([])
+        setRecipesOpen(false)
+        return
+    }
+  }, [activeAssistantId, assistantEffort, handleCompactMemory, projectSource, promptChatProjectId, promptChatSnapshot.boardMemoryControlSupported, promptChatSnapshot.boardMemoryEnabled, promptChatSnapshot.boardMemorySaving, selRefs, t])
+
+  async function ask(
+    textOverride?: string,
+    refsOverride?: SelectionRef[],
+    modeOverride?: AssistantMode,
+    effortOverride?: AssistantEffort,
+    conversationIdOverride?: string,
+    executionOverride?: {
+      generationTarget?: AssistantPlanExecutionContext['generationTarget']
+      preserveReferences?: boolean
+      workspaceAgent?: boolean
+    },
+  ): Promise<boolean> {
+    // A queued dispatch is retried when Discuss is visible again. Do not
+    // consume it merely because the panel was hidden between two frames.
+    if (modeRef.current !== 'discuss') return false
     if (!generationAvailable) {
       setLocalError(projectSource === 'cloud'
         ? "The assistant is unavailable: connect to the team server in settings."
         : "Assistant not available: add fal.ai key in settings.")
-      return
+      return false
     }
     if (!generationReady) {
       setLocalError("The assistant is not available: wait for the model catalog or click “Retry”.")
-      return
+      return false
     }
     const text = (textOverride ?? prompt).trim()
-    if (!text) return
-    // GIF, звук и видео для помощника сетевой доски решает askAssistant
-    // (assistantCloudRefs) — одно правило на компьютер и планшет.
-    // Alt+Enter не должен молчать, когда помощник ещё отвечает
-    if (activeAssistantId) {
-      setLocalError("The assistant is still responding. Wait or press Stop.")
-      return
+    if (!text) return false
+    // A manual Send/Enter supersedes an auto-send that was waiting for the
+    // initial chat/catalogue load.
+    if (conversationIdOverride === undefined) pendingAutoSendRef.current = null
+    if (textOverride === undefined) {
+      const exactSlash = matchExactSlashCommand(text)
+      if (exactSlash) {
+        await runSlashCommand(exactSlash)
+        return true
+      }
     }
+    const effectiveMode = modeOverride ?? assistantMode
+    const effectiveEffort = effortOverride ?? assistantEffort
+    const sentRefs = (refsOverride ?? composerRefs).slice(0, 8).map((ref) => ({ ...ref }))
     // ⚠️ Вопрос с роликом на сетевой доске уходит не сразу: сначала снимается
     // и заливается кадр. «Стоп» появляется только после ответа сервера, и
     // повторный клик в эти секунды отправил бы второй ОПЛАЧЕННЫЙ вопрос.
     // Замок синхронный и только на отправку вопроса: поле и «Создать» свободны.
-    if (askingRef.current) return
+    if (askingRef.current) return false
     askingRef.current = true
     setLocalError(null)
     onChatOpenChange(true)
-    const sentConversationId = promptChatSnapshot.activeId
-    const sentRefs = (refsOverride ?? composerRefs).map((ref) => ({ ...ref }))
     const sentRefsKey = JSON.stringify(sentRefs)
     try {
-      if (assistantWorkspace.enabled) await onBeforeWorkspaceTask?.()
-      await askAssistant(promptChatProjectId, text, sentRefs, (prepared) => targetForAssistant({
-        projectRef: { source: projectSource, id: projectId },
-        kind: /видео|ролик|motion|video|клип|анимац/iu.test(text) ? 'video' : kind === 'video' ? 'video' : 'image',
-        models, defaults, modelId, params, refs: prepared, prompt: text, count: 1, batchMode: 'together',
-        sketchTarget: null, itemById: id => store.getItem(id), items: store.getItems(),
-        boardMemoryEnabled: promptChatSnapshot.boardMemoryEnabled,
-      }), () => store.getItems(), assistantWorkspace.enabled)
+      // The first render may still have an empty chat snapshot.  Wait for the
+      // shared load before deciding whether this is a follow-up or a new turn.
+      await promptChatStore.loadProject(promptChatProjectId)
+      const sentChat = promptChatStore.getSnapshot(promptChatProjectId)
+      const sentConversationId = conversationIdOverride ?? sentChat.activeId
+      if (!sentConversationId) throw new Error('No chat selected')
+      // A queued/auto-sent request may only run while its originating chat is
+      // still selected. This prevents a hidden Discuss panel from redirecting
+      // the request into whichever chat the user opened in the meantime.
+      if (
+        conversationIdOverride !== undefined
+        && promptChatStore.getSnapshot(promptChatProjectId).activeId !== sentConversationId
+      ) return false
+      if (conversationIdOverride !== undefined && modeRef.current !== 'discuss') return false
+      const sentBoardMemoryEnabled = sentChat.boardMemoryEnabled
+      const activeId = activeAssistantMessageId(promptChatProjectId)
+      // If Assistant is busy, queue the follow-up cleanly just like Codex
+      // instead of rejecting the user's message.  Store the conversation and
+      // response ids so changing chats cannot redirect or release this queue.
+      if (activeId) {
+        const draftNow = draftFromComposer(
+          text,
+          sentRefs,
+          text.length,
+          text.length,
+        )
+        const queuedItem: QueuedFollowUp = {
+          text,
+          attachments: draftNow.attachments,
+          refs: sentRefs.map((ref) => ({ ...ref })),
+          ...(executionOverride?.generationTarget ? { generationTarget: executionOverride.generationTarget } : {}),
+          ...(executionOverride?.preserveReferences !== undefined ? { preserveReferences: executionOverride.preserveReferences } : {}),
+          ...(executionOverride?.workspaceAgent !== undefined ? { workspaceAgent: executionOverride.workspaceAgent } : {}),
+          assistantMode: effectiveMode,
+          effort: effectiveEffort,
+          createdAt: Date.now(),
+          conversationId: sentConversationId,
+          assistantMessageId: activeId,
+        }
+        setQueuedFollowUps((previous) => enqueueQueuedFollowUp(previous, queuedItem))
+        if (textOverride === undefined) {
+          setPrompt('')
+          setManualRefs([])
+          pushPromptHistory('', true)
+          setMention(null)
+        }
+        return false
+      }
+      // Capture the board-memory choice together with the chat id. The
+      // workspace preflight below may activate another chat before the request
+      // starts, but it must not change this turn's destination or context.
+      const useWorkspaceAgent = false
+      const requestedVideo = /видео|ролик|motion|video|клип|анимац/iu.test(text)
+      if (conversationIdOverride !== undefined && modeRef.current !== 'discuss') return false
+      await askAssistant(
+        promptChatProjectId,
+        text,
+        sentRefs,
+        executionOverride
+          ? executionOverride.generationTarget
+          : (prepared) => targetForAssistant({
+            projectRef: { source: projectSource, id: projectId },
+            kind: requestedVideo || kind === 'video' ? 'video' : 'image',
+            models, defaults, modelId, params, refs: prepared, prompt: text, count: 1, batchMode: 'together',
+            sketchTarget: null, itemById: id => store.getItem(id), items: store.getItems(),
+            boardMemoryEnabled: sentBoardMemoryEnabled,
+          }, effectiveMode === 'plan' && requestedVideo ? 'video' : undefined),
+        () => store.getItems(),
+        useWorkspaceAgent,
+        effectiveMode,
+        effectiveEffort,
+        sentConversationId,
+        { preserveReferences: executionOverride?.preserveReferences, folderContextEnabled },
+      )
       if (
         promptChatStore.getSnapshot(promptChatProjectId).activeId === sentConversationId
         && promptRef.current.trim() === text
@@ -1298,8 +1385,10 @@ export function PromptBar({
         pushPromptHistory('', true)
         setMention(null)
       }
+      return true
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to send question to assistant")
+      return false
     } finally {
       askingRef.current = false
     }
@@ -1340,220 +1429,182 @@ export function PromptBar({
   }, [store])
 
   const handleGenerateFromAssistant = useCallback(async (
-    promptsToRun: Array<{ title?: string; prompt: string }>,
+    promptsToRun: AssistantCanvasPrompt[],
     requestedKind?: 'image' | 'video',
     sourceRefs: SelectionRef[] = [],
     requestBoardMemoryEnabled?: boolean,
     requestedTarget?: import('../../../../packages/assistant-generation/contract.js').GenerationTarget,
+    onSlotsPlaced?: (slotIds: string[]) => void,
   ): Promise<string[]> => {
-    if (!ready) return []
-    setLocalError(null)
-    if (!generationAvailable) {
-      setLocalError(projectSource === 'cloud'
-        ? "Generation is not available: connect to the team server in the settings."
-        : "Generation is not available: add the fal.ai key in the settings.")
-      return []
-    }
-    if (!generationReady) {
-      setLocalError("Generation is not available: wait for the model catalog or click “Repeat”.")
-      return []
-    }
-    if (promptsToRun.length === 0) return []
-    if (requestedTarget && requestedKind && requestedTarget.kind !== requestedKind) {
-      setLocalError(t('The model or settings changed. Ask Assistant to review this prompt again, or use Use prompt to restore its setup.'))
-      return []
-    }
-
-    // 1. Определение типа медиа: видео или картинка
-    const effKind: 'image' | 'video' = requestedTarget?.kind ?? requestedKind ?? (
-      promptsToRun.some((p) => /видео|ролик|motion|video|клип|анимац/i.test(p.prompt)) ? 'video' : 'image'
-    )
-
-    // Источники берём из исходного сообщения, а не из нового выделения.
-    const frozenRefs = sourceRefs.map(ref => ({ ...ref }))
-    // The current board switch is an upper bound: disabling it now must stop
-    // late/manual dispatches, while a response created with it disabled stays
-    // disabled even if the user re-enables the board preference meanwhile.
-    const useBoardMemory = promptChatSnapshot.boardMemoryEnabled && requestBoardMemoryEnabled !== false
-    const launches = promptsToRun.map(item => planAssistantCanvasLaunch({
-      projectRef: { source: projectSource, id: projectId },
-      kind: effKind, models, defaults, modelId, params,
-      refs: frozenRefs, prompt: item.prompt, count: 1, batchMode: 'together',
-      sketchTarget: null, itemById: id => store.getItem(id), items: store.getItems(),
-      boardMemoryEnabled: useBoardMemory,
-    }))
-    const invalid = launches.find(launch => launch.batch.admission.error || !launch.batch.requests[0])
-    if (requestedTarget && launches.some(launch => !sameGenerationTarget(requestedTarget, {
-      kind: effKind, modelId: launch.batch.requests[0]?.plan.model?.id ?? '',
-      params: launch.batch.requests[0]?.plan.params ?? {},
-    }))) {
-      setLocalError(t('The model or settings changed. Ask Assistant to review this prompt again, or use Use prompt to restore its setup.'))
-      return []
-    }
-    if (invalid) {
-      setLocalError(invalid.batch.admission.error || "Failed to prepare generation from helper response")
-      return []
-    }
-
-    // Freeze launch metadata and convert every reference before opening a
-    // consent dialog or sending a quote.  The selection/model/params may
-    // change while an async preflight is running, but these entries remain the
-    // exact requests that the user is about to approve.
-    const entries = launches.map((launchPlan) => {
-      const plan = launchPlan.batch.requests[0]!.plan
-      const launch = createGenerationLaunch({
-        variantCount: 1,
+    return dispatchAssistantCanvasGeneration(
+      {
+        getMode: () => modeRef.current,
+        ready,
+        generationAvailable,
+        generationReady,
         projectId,
-        promptPreview: plan.text.trim().slice(0, 120),
-        modelId: plan.model?.id,
-        modelName: plan.model?.name ?? "Generation",
-        estimatedTotalCostUsd: launchPlan.batch.totalCost ?? undefined,
-        createdAt: Date.now(),
-      })
-      return {
-        launchPlan,
-        plan,
-        launch,
-        // `prepare` needs a canvas target to quote a cloud request.  This id
-        // is only a preflight address; the paid submit below uses the real
-        // placeholder id and the same immutable quote/idempotency options.
-        preflightSlotId: `assistant-preflight-${launch.launchId}`,
-      }
-    })
-
-    let frozenEntries: Array<(typeof entries)[number] & { genRefs: GenRef[]; prepared?: GenerationPreparation }>
-    try {
-      frozenEntries = await Promise.all(entries.map(async (entry) => ({
-        ...entry,
-        genRefs: await toGenRefs(entry.plan.refsToSend, effKind),
-      })))
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to prepare references for generation")
-      return []
-    }
-
-    // Local fal jobs have no server quote.  Reuse the dock's threshold and
-    // one aggregate dialog so ten individually cheap prompts cannot bypass a
-    // confirmation required for their combined amount.
-    const estimatedTotal = assistantAggregateEstimatedCost(launches)
-    if (estimatedTotal !== null && shouldAskLocalCostConfirmation(
-      projectSource,
-      Boolean(serverStatus?.falConfigured),
-      estimatedTotal,
-      confirmCostAboveUsd,
-    )) {
-      const firstPlan = entries[0]?.plan
-      const ok = await askConfirm({
-        title: `Run for $${estimatedTotal.toFixed(2)}?`,
-        rows: [
-          ["Model", firstPlan?.model?.name ?? "default"],
-          ["Tasks", `${entries.length}`],
-        ],
-        confirmLabel: `Run for $${estimatedTotal.toFixed(2)}`,
-      })
-      if (!ok) {
-        setLocalError("Run cancelled.")
-        return []
-      }
-      if (modeRef.current !== 'discuss') return []
-    }
-
-    // Cloud quotes are all fetched before any placeholder or paid submit is
-    // created.  A single approval covers the exact batch; a missing quote or
-    // one rejected preflight aborts the whole response, never a partial set.
-    if (projectSource === 'cloud') {
-      const preflight = await Promise.allSettled(frozenEntries.map((entry) => (
-        prepare(
-          effKind,
-          entry.plan.text,
-          entry.genRefs,
-          entry.plan.model?.id,
-          Object.keys(entry.plan.params).length ? entry.plan.params : undefined,
-          entry.preflightSlotId,
-        )
-      )))
-      const failed = preflight.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-      if (failed) {
-        setLocalError(failed.reason instanceof Error ? failed.reason.message : "Failed to get generation quote")
-        return []
-      }
-      const prepared = preflight.map((result) => (result as PromiseFulfilledResult<GenerationPreparation>).value)
-      if (prepared.some((value) => !value.quote)) {
-        setLocalError("Could not get full quote for all options - nothing running.")
-        return []
-      }
-      frozenEntries = frozenEntries.map((entry, index) => ({ ...entry, prepared: prepared[index] }))
-      const approved = await approvePreparedGenerationQuotes(frozenEntries.map((entry) => ({
-        variant: { ...entry.launch, variantIndex: 1 },
-        slotId: entry.preflightSlotId,
-        value: entry.prepared!,
-      })))
-      if (!approved) {
-        setLocalError("Run cancelled.")
-        return []
-      }
-      if (modeRef.current !== 'discuss') return []
-    }
-
-    // 3. Создание карточек ожидающих генераций на канвасе.  Keep the
-    // already-created ids if a later UI operation fails: AssistantShelf uses
-    // a non-empty result to keep its one-dispatch claim.  Releasing that claim
-    // after a partial placement would let a second click pay for duplicates.
-    const placedSlotIds: string[] = []
-    try {
-      for (const entry of frozenEntries) {
-        const { plan, launch } = entry
-        const slots = store.addPendingRow(1, {
-          kind: effKind,
-          label: plan.model?.name ?? "Generation",
-          anchorIds: plan.anchorIds.length ? plan.anchorIds : undefined,
-          aspect: plan.aspect,
-          prompt: plan.text,
-          modelId: plan.model?.id,
-          launch,
-        })
-
-        const slotId = slots[0]
-        if (slotId) {
-          placedSlotIds.push(slotId)
-
-          // Запуск задачи в фоне
-          void (async () => {
-            try {
-              const jobId = await start(
-                effKind,
-                plan.text,
-                entry.genRefs,
-                plan.model?.id,
-                Object.keys(plan.params).length ? plan.params : undefined,
-                { ...launch, variantIndex: 1 },
-                slotId,
-                entry.prepared,
-              )
-              store.setPendingJob(slotId, jobId)
-            } catch (err) {
-              store.failPendingById(slotId, err instanceof Error ? err.message : "Generation error")
-            }
-          })()
-        }
-      }
-
-      // 4. Плавный перенос камеры к месту, где начались генерации
-      if (placedSlotIds.length > 0) {
-        focusOnPendingSlots(placedSlotIds)
-      }
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to place generation on canvas")
-    }
-
-    return placedSlotIds
-  }, [ready, generationAvailable, generationReady, projectSource, models, defaults, modelId, params, projectId, store, start, prepare, approvePreparedGenerationQuotes, serverStatus, confirmCostAboveUsd, focusOnPendingSlots, promptChatSnapshot.boardMemoryEnabled])
+        projectSource,
+        models,
+        defaults,
+        modelId,
+        params,
+        store,
+        serverStatus,
+        confirmCostAboveUsd,
+        boardMemoryEnabled: promptChatSnapshot.boardMemoryEnabled,
+        prepare,
+        approvePreparedGenerationQuotes,
+        start,
+        focusOnPendingSlots,
+        setLocalError,
+        t,
+      },
+      {
+        promptsToRun,
+        requestedKind,
+        sourceRefs,
+        requestBoardMemoryEnabled,
+        requestedTarget,
+        onSlotsPlaced,
+      },
+    )
+  }, [ready, generationAvailable, generationReady, projectSource, models, defaults, modelId, params, projectId, store, start, prepare, approvePreparedGenerationQuotes, serverStatus, confirmCostAboveUsd, focusOnPendingSlots, promptChatSnapshot.boardMemoryEnabled, t])
 
   // объект с канваса, брошенный на промпт-бар, становится ручным референсом.
   // Регистрируем обработчик только пока открыто окно помощника — при закрытом
   // бар не должен перехватывать перетаскивание по холсту.
   const askRef = useRef(ask)
   askRef.current = ask
+  applyInvokeRef.current = (request, baseText, baseRefs, conversationIdOverride) => {
+    const merged = baseRefs.slice(0, 8)
+    if (request.refs?.length) {
+      const seen = new Set(merged.map((ref) => ref.shapeId))
+      for (const ref of request.refs) {
+        if (seen.has(ref.shapeId) || merged.length >= 8) continue
+        seen.add(ref.shapeId)
+        merged.push({ ...ref })
+      }
+    }
+    manualRefsRef.current = merged
+    setManualRefs(merged)
+
+    const nextText = request.text !== undefined ? request.text : baseText
+    if (request.autoSend && nextText.trim()) {
+      const textToSend = nextText.trim()
+      // Invocations can arrive while the board/chat and model catalogue are
+      // still loading. Keep the exact request until both are ready instead of
+      // letting the first auto-send disappear behind the initial snapshot.
+      const autoSend = {
+        text: textToSend,
+        refs: merged.map((ref) => ({ ...ref })),
+        assistantMode: request.assistantMode,
+        conversationId: conversationIdOverride ?? promptChatSnapshot.activeId,
+      }
+      if (
+        !generationAvailable
+        || !generationReady
+        || promptChatSnapshot.loadState !== 'ready'
+        || !promptChatSnapshot.activeId
+      ) {
+        pendingAutoSendRef.current = autoSend
+        promptRef.current = nextText
+        setPrompt(nextText)
+        pendingDiscussDraftRef.current = draftFromComposer(nextText, merged, nextText.length, nextText.length)
+        return
+      }
+      pendingAutoSendRef.current = null
+      pendingDiscussDraftRef.current = null
+      window.requestAnimationFrame(() => {
+        if (
+          modeRef.current !== 'discuss'
+          || promptChatStore.getSnapshot(promptChatProjectId).activeId !== autoSend.conversationId
+        ) {
+          pendingAutoSendRef.current = autoSend
+          return
+        }
+        void askRef.current(
+          textToSend,
+          merged.length ? merged : undefined,
+          request.assistantMode,
+          undefined,
+          autoSend.conversationId ?? undefined,
+        )
+      })
+      return
+    }
+
+    promptRef.current = nextText
+    setPrompt(nextText)
+    const draft = draftFromComposer(nextText, merged, nextText.length, nextText.length)
+    if (!promptChatSnapshot.active) {
+      pendingDiscussDraftRef.current = draft
+    } else {
+      pendingDiscussDraftRef.current = null
+      void promptChatStore.patchDraft(promptChatProjectId, draft).catch((error) => {
+        setLocalError(error instanceof Error ? error.message : "Failed to save draft")
+      })
+    }
+    if (request.focusComposer !== false) {
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus({ preventScroll: true })
+        el.setSelectionRange(nextText.length, nextText.length)
+      })
+    }
+  }
+  useEffect(() => {
+    const pending = pendingAutoSendRef.current
+    const activeConversationId = promptChatSnapshot.activeId
+    if (
+      !pending
+      || !discussOpen
+      || !generationAvailable
+      || !generationReady
+      || promptChatSnapshot.loadState !== 'ready'
+      || !activeConversationId
+      || (pending.conversationId !== null && pending.conversationId !== activeConversationId)
+    ) return
+    // If the request arrived before the first conversation became ready, pin
+    // it to that first ready conversation. A later chat switch must not steal
+    // the invocation while Discuss is hidden.
+    const pinned = pending.conversationId === null
+      ? { ...pending, conversationId: activeConversationId }
+      : pending
+    pendingAutoSendRef.current = null
+    pendingDiscussDraftRef.current = null
+    window.requestAnimationFrame(() => {
+      if (
+        modeRef.current !== 'discuss'
+        || promptChatStore.getSnapshot(promptChatProjectId).activeId !== pinned.conversationId
+      ) {
+        pendingAutoSendRef.current = pinned
+        return
+      }
+      void askRef.current(
+        pinned.text,
+        pinned.refs,
+        pinned.assistantMode,
+        undefined,
+        pinned.conversationId ?? undefined,
+      )
+    })
+  }, [discussOpen, generationAvailable, generationReady, promptChatSnapshot.activeId, promptChatSnapshot.loadState])
+  useEffect(() => {
+    return registerAssistantInvokeHandler((request) => {
+      setLocalError(null)
+      if (request.assistantMode) chooseAssistantMode(request.assistantMode)
+      expandPanel()
+      if (modeRef.current !== 'discuss') {
+        pendingInvokeRef.current = request
+        pendingInvokeConversationRef.current = promptChatSnapshot.activeId
+        changeMode('discuss')
+        return
+      }
+      pendingInvokeConversationRef.current = null
+      applyInvokeRef.current(request, promptRef.current, manualRefsRef.current)
+    })
+  }, [promptChatProjectId, promptChatSnapshot.activeId])
   useEffect(() => {
     if (!discussOpen) return
     return registerPromptChatDropHandler({
@@ -1583,7 +1634,7 @@ export function PromptBar({
         const known = new Set(current.map((ref) => ref.shapeId))
         const next = [...current]
         for (const ref of incoming) {
-          if (known.has(ref.shapeId)) continue
+          if (known.has(ref.shapeId) || next.length >= 8) continue
           known.add(ref.shapeId)
           next.push(ref)
         }
@@ -1725,12 +1776,109 @@ export function PromptBar({
     })
   }
 
+  useEffect(() => {
+    if (!queuedFollowUp) return
+    const completed = activeMessages.find((message) => (
+      message.id === queuedFollowUp.assistantMessageId
+      && message.role === 'assistant'
+      && message.status === 'done'
+    ))
+    if (!shouldDispatchQueuedFollowUp({
+      item: queuedFollowUp,
+      discussOpen,
+      activeConversationId: promptChatSnapshot.activeId,
+      activeAssistantId,
+      completedAssistantMessageId: completed?.id ?? null,
+    })) return
+    // The effect can run again while the asynchronous frame capture/upload is
+    // in progress. Claim the object for dispatch, but remove it only after a
+    // successful send so closing Discuss cannot silently lose the queue.
+    if (queuedDispatchRef.current === queuedFollowUp) return
+    queuedDispatchRef.current = queuedFollowUp
+    void askRef.current(
+      queuedFollowUp.text,
+      queuedFollowUp.refs.map((ref) => ({ ...ref })),
+      queuedFollowUp.assistantMode,
+      queuedFollowUp.effort,
+      queuedFollowUp.conversationId,
+      (queuedFollowUp.generationTarget || queuedFollowUp.preserveReferences !== undefined || queuedFollowUp.workspaceAgent !== undefined)
+        ? {
+            generationTarget: queuedFollowUp.generationTarget,
+            preserveReferences: queuedFollowUp.preserveReferences,
+            workspaceAgent: queuedFollowUp.workspaceAgent,
+          }
+        : undefined,
+    ).then((sent) => {
+      if (sent) {
+        setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
+      }
+      if (queuedDispatchRef.current === queuedFollowUp) queuedDispatchRef.current = null
+    }).catch(() => {
+      if (queuedDispatchRef.current === queuedFollowUp) queuedDispatchRef.current = null
+    })
+  }, [activeAssistantId, activeMessages, discussOpen, promptChatSnapshot.activeId, queuedFollowUp])
+
+  function insertFileMention(candidate: MentionCandidate): void {
+    const el = textareaRef.current
+    const caret = el?.selectionStart ?? prompt.length
+    const trigger = detectMentionTrigger(prompt, caret)
+    if (!trigger) return
+    const next = applyMentionInsertion(prompt, trigger, candidate)
+    let nextRefs = manualRefsRef.current
+    if (candidate.itemId && (candidate.kind === 'kit' || candidate.kind === 'board')) {
+      const boardItem = store.getItem(candidate.itemId)
+      const boardRef = boardItem ? itemToRef(boardItem) : null
+      if (boardRef && !nextRefs.some((ref) => ref.shapeId === boardRef.shapeId) && nextRefs.length < 8) {
+        nextRefs = [...nextRefs, boardRef]
+        manualRefsRef.current = nextRefs
+        setManualRefs(nextRefs)
+      }
+    }
+    setPrompt(next.text)
+    promptRef.current = next.text
+    pushPromptHistory(next.text, true)
+    persistChatDraft(next.text, nextRefs, next.cursor, next.cursor)
+    setFileMentionIndex(0)
+    requestAnimationFrame(() => {
+      el?.focus()
+      el?.setSelectionRange(next.cursor, next.cursor)
+    })
+  }
+
   function onPromptKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>): void {
     if (mention && mentionList.length > 0) {
       if (e.key === 'ArrowDown') return e.preventDefault(), setMention({ ...mention, index: (mention.index + 1) % mentionList.length })
       if (e.key === 'ArrowUp') return e.preventDefault(), setMention({ ...mention, index: (mention.index - 1 + mentionList.length) % mentionList.length })
       if (e.key === 'Enter' || e.key === 'Tab') return e.preventDefault(), insertMention(mentionList[mention.index])
       if (e.key === 'Escape') return e.preventDefault(), setMention(null)
+    }
+    if (discussOpen && slashCommands.length > 0 && !mention) {
+      if (e.key === 'ArrowDown') return e.preventDefault(), setSlashIndex((i) => (i + 1) % slashCommands.length)
+      if (e.key === 'ArrowUp') return e.preventDefault(), setSlashIndex((i) => (i - 1 + slashCommands.length) % slashCommands.length)
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const picked = slashCommands[Math.min(slashIndex, slashCommands.length - 1)]
+        if (picked) return e.preventDefault(), void runSlashCommand(picked)
+      }
+      if (e.key === 'Escape') return e.preventDefault(), setPrompt('')
+    }
+    if (discussOpen && recipesOpen && e.key === 'Escape') {
+      e.preventDefault()
+      setRecipesOpen(false)
+      return
+    }
+    if (discussOpen && fileMentions.length > 0 && !mention) {
+      if (e.key === 'ArrowDown') return e.preventDefault(), setFileMentionIndex((i) => (i + 1) % fileMentions.length)
+      if (e.key === 'ArrowUp') return e.preventDefault(), setFileMentionIndex((i) => (i - 1 + fileMentions.length) % fileMentions.length)
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const picked = fileMentions[Math.min(fileMentionIndex, fileMentions.length - 1)]
+        if (picked) return e.preventDefault(), insertFileMention(picked)
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setDismissedMentionKey(fileMentionKey)
+        setFileMentionIndex(0)
+        return
+      }
     }
 
     // Перехватываем Ctrl+Z / Ctrl+Y для текстового поля
@@ -1762,7 +1910,7 @@ export function PromptBar({
 
   return (
     <>
-    <div ref={promptDockRef} className={`prompt-dock${discussOpen ? ' has-assistant' : ''}${panelCollapsed ? ' is-collapsed' : ''}${panelCollapsed && selectedAssistant.id ? ' has-collapsed-helper' : ''}`}>
+    <div ref={promptDockRef} className={`prompt-dock${discussOpen ? ' has-assistant' : ''}${discussOpen && workbenchOpen ? ' is-workbench' : ''}${panelCollapsed ? ' is-collapsed' : ''}`}>
       {panelCollapsed && (
         <button type="button" className="prompt-dock-restore" aria-label={t('Expand prompt panel')} aria-expanded={false} title={t('Expand prompt panel · S')} onClick={togglePanel}>
           <span aria-hidden="true" />
@@ -1778,6 +1926,7 @@ export function PromptBar({
         data-canvas-safe-edge="bottom"
         {...(discussOpen ? { 'data-prompt-chat-dropzone': true } : {})}
       >
+        <PromptBarSeasonalAccent active={Boolean(activeAssistantId) || dropActive} focused={isFocused} />
         {discussOpen && dropActive && (
           <div className="assistant-reference-drop-hint" role="status">
             <span><IconPlus size={20} />{t('Release to attach references')}</span>
@@ -1786,7 +1935,8 @@ export function PromptBar({
         {discussOpen ? (
           <AssistantShelfResizeGrip
             height={shelfHeight}
-            onHeightChange={(next) => setShelfHeight(clampShelfHeight(next, window.innerHeight))}
+            shelfRef={assistantShelfRef}
+            onHeightChange={workbenchOpen ? setWorkbenchHeight : setCompactShelfHeight}
           />
         ) : (
           <div
@@ -1814,7 +1964,61 @@ export function PromptBar({
           store={store}
           models={models}
           height={shelfHeight}
+          shelfRef={assistantShelfRef}
+          fitHistory={!workbenchOpen && compactShelfHeight === null}
           hidden={!discussOpen}
+          workbenchOpen={workbenchOpen}
+          folderConnected={false}
+          onToggleWorkbench={() => setWorkbenchOpen((open) => !open)}
+          onRunPlan={(context) => {
+            if (planRequiresGenerationTarget(context) && !context.generationTarget) {
+              setLocalError(t('The saved plan has no media settings. Ask Assistant to prepare the plan again before running it.'))
+              return
+            }
+            const executionText = approvedPlanExecutionText(context, context.instruction ?? t('Execute the approved plan above.'))
+            if (!executionText) {
+              setLocalError(t('The approved plan is unavailable or too long to send. Ask Assistant to prepare a shorter plan again.'))
+              return
+            }
+            const resolved = resolvePlanVideoSettings(context.generationTarget, models, context.originalText)
+            if ('refusal' in resolved) {
+              setLocalError(planSettingsError(resolved.refusal, t))
+              return
+            }
+            if (resolved.pickerModelId) {
+              setKind('video')
+              chooseModel(resolved.pickerModelId, resolved.target.params, 'video')
+            }
+            chooseAssistantMode('act')
+            void askRef.current(
+              executionText,
+              context.refs,
+              'act',
+              assistantEffort,
+              undefined,
+              {
+                generationTarget: resolved.target,
+                preserveReferences: true,
+                workspaceAgent: false,
+              },
+            )
+          }}
+          onRevisePlan={(context) => {
+            const draft = planRevisionDraft(context, models)
+            chooseAssistantMode('plan')
+            setLocalError(null)
+            if (draft.model) {
+              setKind(draft.model.kind)
+              chooseModel(draft.model.pickerId, draft.model.params, draft.model.kind)
+            }
+            orderedIdsRef.current = draft.refs.map(ref => ref.shapeId)
+            manualRefsRef.current = draft.refs
+            setManualRefs(draft.refs)
+            setPrompt(draft.text)
+            promptRef.current = draft.text
+            persistChatDraft(draft.text, draft.refs)
+            requestAnimationFrame(() => textareaRef.current?.focus())
+          }}
           onGenerateOnCanvas={handleGenerateFromAssistant}
           onFocusSlots={focusOnPendingSlots}
           onCanvasAction={() => closeChatRef.current()}
@@ -1862,43 +2066,24 @@ export function PromptBar({
               </button>
             </div>
           )}
-          {discussOpen && projectSource === 'local' && promptChatSnapshot.workspaceAgentSupported && (
-            <button
-              type="button"
-              role="switch"
-              className="ui-btn quiet assistant-files-toggle"
-              aria-label={t('Project files')}
-              aria-checked={assistantWorkspace.enabled}
-              disabled={!assistantWorkspace.available || Boolean(activeAssistantId)}
-              title={assistantWorkspace.available
-                ? t('Assistant can find, read and save text files in {0}.', { 0: assistantWorkspace.displayName })
-                : t('Choose a project folder in Materials to enable file tasks.')}
-              onClick={assistantWorkspace.toggle}
-            >
-              <IconFolder size={16} weight={assistantWorkspace.enabled ? 'fill' : 'regular'} />
-              {t('Files')}
-            </button>
-          )}
-          {discussOpen && assistantWorkspace.enabled && <button type="button" className="ui-btn quiet" disabled={!selRefs.length || Boolean(activeAssistantId)} onClick={async () => {
+          {discussOpen && <button type="button" className="prompt-collapse-btn assistant-attach-selection" title={t('Attach selection')} aria-label={t('Attach selection')} disabled={!selRefs.length || Boolean(activeAssistantId)} onClick={async () => {
             try {
               await onBeforeWorkspaceTask?.()
               setManualRefs(current => [...new Map([...current, ...selRefs.map(ref => ({ ...ref }))].map(ref => [ref.shapeId, ref])).values()].slice(0, 8))
             } catch (reason) { setLocalError(reason instanceof Error ? reason.message : t('Could not attach selection')) }
-          }}>{t('Use selection')}</button>}
+          }}><IconAttach size={16} aria-hidden="true" /></button>}
           {discussOpen && boardMemoryToggleShown(projectSource, promptChatSnapshot.boardMemoryControlSupported) && (
             <button
               type="button"
               role="switch"
-              className="prompt-collapse-btn assistant-memory-toggle"
-              aria-label={t('Board memory')}
+              className="prompt-collapse-btn assistant-context-toggle assistant-memory-toggle"
+              aria-label={t('Board context')}
               aria-checked={promptChatSnapshot.boardMemoryEnabled}
               aria-busy={promptChatSnapshot.boardMemorySaving}
               disabled={!promptChatSnapshot.boardMemoryControlSupported || promptChatSnapshot.loadState !== 'ready' || promptChatSnapshot.boardMemorySaving}
               title={promptChatSnapshot.boardMemoryControlSupported
-                ? promptChatSnapshot.projectContextSupported
-                  ? t('Board memory {0}. Includes project materials and memory notes. Chat history and attached references stay available.', { 0: promptChatSnapshot.boardMemoryEnabled ? t('on') : t('off') })
-                  : t('Board memory {0}. Uses board context for replies and model selection. Chat history and attached references stay available.', { 0: promptChatSnapshot.boardMemoryEnabled ? t('on') : t('off') })
-                : t('The board memory cannot be changed: the server has not confirmed support for this setting.')}
+                ? t('Board context')
+                : `${t('Board context')}. ${t('The board memory cannot be changed: the server has not confirmed support for this setting.')}`}
               onClick={() => {
                 setLocalError(null)
                 void promptChatStore.setBoardMemoryEnabled(promptChatProjectId, !promptChatSnapshot.boardMemoryEnabled).catch((error) => {
@@ -1916,6 +2101,106 @@ export function PromptBar({
         <div className="assistant-composer" style={discussOpen ? undefined : { display: 'contents' }}>
           {discussOpen && promptChatSnapshot.automaticProjectMemorySupported && promptChatSnapshot.boardMemoryEnabled && (
             <ProjectMemoryNotice shared={projectSource === 'cloud'} />
+          )}
+          {discussOpen && queuedFollowUp && promptChatSnapshot.activeId === queuedFollowUp.conversationId && (
+            <div className="codex-queued-strip" role="status">
+              <span className="codex-queued-label">{t('Queued follow-up')}</span>
+              <span className="codex-queued-text">{queuedFollowUp.text}</span>
+              {activeQueuedFollowUps.length > 1 && (
+                <span className="codex-queued-count">+{activeQueuedFollowUps.length - 1}</span>
+              )}
+              <div className="codex-queued-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrompt(queuedFollowUp.text)
+                    promptRef.current = queuedFollowUp.text
+                    setManualRefs(queuedFollowUp.refs.map((ref) => ({ ...ref })))
+                    chooseAssistantMode(queuedFollowUp.assistantMode)
+                    chooseAssistantEffort(queuedFollowUp.effort)
+                    setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
+                    requestAnimationFrame(() => textareaRef.current?.focus())
+                  }}
+                >
+                  {t('Edit')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
+                  }}
+                >
+                  {t('Remove')}
+                </button>
+              </div>
+            </div>
+          )}
+          {discussOpen && recipesOpen && (
+            <div className="codex-recipe-popover" role="dialog" aria-label={t('Studio recipes')}>
+              <div className="codex-recipe-head">
+                <strong>{t('Studio recipes')}</strong>
+                <button type="button" className="codex-queue-btn" onClick={() => setRecipesOpen(false)}>×</button>
+              </div>
+              <div className="codex-recipe-list">
+                {studioRecipesList.map((recipe: StudioRecipe) => (
+                  <div key={recipe.id} className="codex-recipe-row">
+                    <button
+                      type="button"
+                      className="codex-recipe-apply"
+                      onClick={() => {
+                        chooseAssistantMode(recipe.assistantMode)
+                        chooseAssistantEffort(recipe.effort)
+                        setPrompt(recipe.prompt)
+                        promptRef.current = recipe.prompt
+                        setRecipesOpen(false)
+                        requestAnimationFrame(() => textareaRef.current?.focus())
+                      }}
+                    >
+                      <span className="codex-recipe-title">{t(recipe.name)}</span>
+                      <span className="codex-recipe-desc">{t(recipe.description)}</span>
+                    </button>
+                    {!recipe.builtIn && (
+                      <button
+                        type="button"
+                        className="codex-recipe-del"
+                        aria-label={t('Delete')}
+                        onClick={() => {
+                          deleteCustomStudioRecipe(recipe.id)
+                          setRecipesVersion((v) => v + 1)
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {prompt.trim() && (
+                <div className="codex-recipe-save">
+                  <input
+                    type="text"
+                    className="codex-sidebar-search"
+                    value={recipeName}
+                    onChange={(e) => setRecipeName(e.target.value)}
+                    placeholder={t('Recipe name…')}
+                    aria-label={t('Recipe name…')}
+                  />
+                  <button
+                    type="button"
+                    className="codex-queue-btn"
+                    onClick={() => {
+                      const title = recipeName.trim() || prompt.trim().slice(0, 32)
+                      saveCustomStudioRecipe({ name: title, prompt: prompt.trim(), assistantMode, effort: assistantEffort })
+                      setRecipeName('')
+                      setRecipesVersion((v) => v + 1)
+                      showToast(t('Saved recipe "{0}"', { 0: title }))
+                    }}
+                  >
+                    {t('Save draft')}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         <div ref={referenceChipsRef} className="onboarding-reference-target">
           <ReferenceChips
@@ -1940,8 +2225,17 @@ export function PromptBar({
           mention={mention}
           mentionList={mentionList}
           mediaRefs={mediaRefs}
+          slashCommands={discussOpen ? slashCommands : undefined}
+          slashIndex={slashIndex}
+          onSlashPick={(cmd) => void runSlashCommand(cmd)}
+          fileMentions={discussOpen ? fileMentions : undefined}
+          fileMentionIndex={fileMentionIndex}
+          onFileMentionPick={insertFileMention}
           onChange={(value: string, start: number, end: number) => {
             setPrompt(value)
+            setSlashIndex(0)
+            setFileMentionIndex(0)
+            setDismissedMentionKey(null)
             pushPromptHistory(value)
             persistChatDraft(value, manualRefs, start, end)
             syncMention(value, start)
@@ -1964,7 +2258,7 @@ export function PromptBar({
           onMentionPick={insertMention}
         />
         {/* ряд действий: в окне промпта — тип, макросы и «Сгенерировать»,
-            в окне помощника — только «Спросить»/«Стоп» */}
+            в окне помощника — режим, глубина, контекст и «Отправить»/«Стоп» */}
         <div className="prompt-actions">
           <div className="gen-controls">
             {discussOpen && (prompt.trim() || composerRefs.length > 0) && (
@@ -1978,6 +2272,59 @@ export function PromptBar({
               >
                 <IconTrash size={15} />
               </button>
+            )}
+            {discussOpen && (
+              <div className="codex-composer-controls">
+                <div className="codex-segmented-toggle codex-mode-toggle" role="group" aria-label={t('Collaboration mode')}>
+                  <button
+                    type="button"
+                    className={assistantMode === 'act' ? 'is-active' : ''}
+                    aria-pressed={assistantMode === 'act'}
+                    onClick={() => chooseAssistantMode('act')}
+                  >
+                    {t('Work')}
+                  </button>
+                  <button
+                    type="button"
+                    className={assistantMode === 'plan' ? 'is-active' : ''}
+                    aria-pressed={assistantMode === 'plan'}
+                    onClick={() => chooseAssistantMode('plan')}
+                  >
+                    {t('Plan')}
+                  </button>
+                </div>
+                <div className="codex-segmented-toggle codex-effort-toggle" role="group" aria-label={t('Reasoning depth')}>
+                  <button
+                    type="button"
+                    className={assistantEffort === 'low' ? 'is-active' : ''}
+                    aria-pressed={assistantEffort === 'low'}
+                    onClick={() => chooseAssistantEffort('low')}
+                  >
+                    {t('Fast')}
+                  </button>
+                  <button
+                    type="button"
+                    className={assistantEffort === 'medium' ? 'is-active' : ''}
+                    aria-pressed={assistantEffort === 'medium'}
+                    onClick={() => chooseAssistantEffort('medium')}
+                  >
+                    {t('Balanced')}
+                  </button>
+                  <button
+                    type="button"
+                    className={assistantEffort === 'high' ? 'is-active' : ''}
+                    aria-pressed={assistantEffort === 'high'}
+                    onClick={() => chooseAssistantEffort('high')}
+                  >
+                    {t('Deep')}
+                  </button>
+                </div>
+                <AssistantContextMeter
+                  reading={contextMeterReading}
+                  compacting={compactingMemory}
+                  onCompact={promptChatSnapshot.activeId && !activeAssistantId ? () => void handleCompactMemory() : undefined}
+                />
+              </div>
             )}
             {mode === 'make' && (
               <div className="kind-toggle">
@@ -2031,12 +2378,11 @@ export function PromptBar({
             )}
             {mode === 'discuss' && (
               <AssistantPresets
+                key={profileSyncSeq}
                 models={models}
                 variant="shelf"
                 projectSource={projectSource}
-                onRun={() => ask(assistantPresetRequest(prompt, t(ASSISTANT_PRESET_TASK)))}
-                runScope={`${promptChatProjectId}:${promptChatSnapshot.activeId ?? ''}`}
-                runDisabled={!ready || !generationReady || promptChatSnapshot.boardMemorySaving || Boolean(activeAssistantId)}
+                onSelectionChanged={handleAssistantSelectionChanged}
                 onCloudAssistantChanged={() => {
                   const activeId = promptChatStore.getSnapshot(promptChatProjectId).activeId
                   if (activeId) void promptChatStore.refreshConversation(promptChatProjectId, activeId).catch(() => {})
@@ -2044,14 +2390,26 @@ export function PromptBar({
               />
             )}
             {mode === 'discuss' && activeAssistantId && (
-              <button
-                className="ask stop"
-                type="button"
-                title={t('Stop assistant')}
-                onClick={() => promptChatStore.cancel(promptChatProjectId, activeAssistantId)}
-              >
-                <IconStop size={16} /> {t('Stop')}
-              </button>
+              <>
+                {Boolean(prompt.trim()) && (
+                  <button
+                    type="button"
+                    className="codex-queue-btn"
+                    title={t('Queue follow-up for after this reply')}
+                    onClick={() => void ask()}
+                  >
+                    {t('Queue')}
+                  </button>
+                )}
+                <button
+                  className="ask stop"
+                  type="button"
+                  title={t('Stop assistant')}
+                  onClick={() => promptChatStore.cancel(promptChatProjectId, activeAssistantId)}
+                >
+                  <IconStop size={16} /> {t('Stop')}
+                </button>
+              </>
             )}
             {mode === 'discuss' && !activeAssistantId && (
                 <button

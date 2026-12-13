@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { detectGenerationIntent } from './assistantIntent'
+import { detectGenerationIntent, isScenarioGenerationCommand } from './assistantIntent'
 import type { PromptChatMessage } from './promptChatTypes'
+
+test('a refusal cancels the pending media order in both the canvas and workspace', () => {
+  for (const text of [
+    'Не генерируй картинку по сценарию',
+    'Do not generate an image from this scenario',
+    'Please don’t create a video from this scenario',
+    'Never render this image',
+  ]) {
+    const messages: PromptChatMessage[] = [
+      { id: '1', role: 'user', text: 'Generate a video', createdAt: 1 },
+      { id: '2', role: 'assistant', text: 'Which scenario?', createdAt: 2 },
+      { id: '3', role: 'user', text, createdAt: 3 },
+      { id: '4', role: 'assistant', text: '', prompts: [{ title: 'Example', prompt: 'A lake' }], createdAt: 4 },
+    ]
+    assert.equal(isScenarioGenerationCommand(text), false, text)
+    assert.equal(detectGenerationIntent(messages, 3).isGenerationOrder, false, text)
+    messages.push({ id: '5', role: 'user', text: 'Generate an image from this scenario', createdAt: 5 }, { ...messages[3], id: '6' })
+    assert.equal(detectGenerationIntent(messages, 5).isGenerationOrder, true)
+  }
+})
 
 test('detectGenerationIntent: detects direct image generation order', () => {
   const messages: PromptChatMessage[] = [
@@ -164,6 +184,24 @@ test('detectGenerationIntent: Russian prompt counts stay text-only while media c
   ], 1)
   assert.equal(media.isGenerationOrder, true)
   assert.equal(media.requestedCount, 3)
+})
+
+test('detectGenerationIntent: colloquial scenario command is a media order', () => {
+  const result = detectGenerationIntent([
+    { id: '1', role: 'user', text: 'генери по сценарию из текущего файла', createdAt: 100 },
+    { id: '2', role: 'assistant', text: '', reply: 'Сценарий подготовлен.', prompts: [{ title: 'Сцена 1', prompt: 'A rainy street at dawn.' }], createdAt: 200 },
+  ], 1)
+  assert.equal(result.isGenerationOrder, true)
+})
+
+test('isScenarioGenerationCommand distinguishes explicit scenario handoff', () => {
+  assert.equal(isScenarioGenerationCommand('генери по сценарию из текущего файла'), true)
+  assert.equal(isScenarioGenerationCommand('создай сценарий для короткого ролика'), false)
+  assert.equal(isScenarioGenerationCommand('прочитай сценарий и объясни финал'), false)
+  assert.equal(isScenarioGenerationCommand('не генери по сценарию'), false)
+  assert.equal(isScenarioGenerationCommand('объясни фразу «генери по сценарию»'), false)
+  assert.equal(isScenarioGenerationCommand('сгенерируй промпты по сценарию'), false)
+  assert.equal(isScenarioGenerationCommand('Generate a prompt from this scenario'), false)
 })
 
 test('detectGenerationIntent: English media generation and prompt references stay distinct', () => {

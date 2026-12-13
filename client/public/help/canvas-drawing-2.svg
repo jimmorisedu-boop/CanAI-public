@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Select, style, and hide handwritten notes</title>
+  <desc id="desc">Click a drawn stroke line to select and restyle it, while clicks inside hollow loops fall through to cards underneath.</desc>
+  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+  <rect x="20" y="20" width="600" height="48" rx="12" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="40" y="50" font-family="Arial, sans-serif" font-size="20" font-weight="500" fill="#17181a">CanAI</text>
+  <rect x="448" y="30" width="152" height="28" rx="8" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="524" y="49" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#17181a">Hide / Show notes</text>
+  <rect x="32" y="84" width="576" height="244" rx="14" fill="#ffffff" stroke="#d8dce0"/>
+  <rect x="112" y="114" width="220" height="170" rx="10" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="222" y="204" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" fill="#17181a">Card inside loop</text>
+  <path d="M 92 184 C 90 120, 354 114, 352 198 C 350 278, 94 282, 92 184" fill="none" stroke="#2b6fe0" stroke-width="5" stroke-linecap="round"/>
+  <rect x="380" y="114" width="204" height="40" rx="10" fill="#f6f7f8" stroke="#d8dce0"/>
+  <circle cx="406" cy="134" r="8" fill="#2b6fe0" stroke="#17181a" stroke-width="2"/>
+  <circle cx="430" cy="134" r="8" fill="#e0554e"/>
+  <circle cx="454" cy="134" r="8" fill="#2f8f6f"/>
+  <circle cx="484" cy="134" r="4" fill="#17181a"/>
+  <circle cx="502" cy="134" r="6" fill="#17181a"/>
+  <text x="546" y="139" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#d33f21">Delete</text>
+  <rect x="380" y="174" width="204" height="110" rx="10" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="396" y="204" font-family="Arial, sans-serif" font-size="13" font-weight="500" fill="#17181a">Click on stroke:</text>
+  <text x="396" y="224" font-family="Arial, sans-serif" font-size="12" fill="#6b625b">selects note and style bar</text>
+  <text x="396" y="252" font-family="Arial, sans-serif" font-size="13" font-weight="500" fill="#17181a">Click hollow center:</text>
+  <text x="396" y="272" font-family="Arial, sans-serif" font-size="12" fill="#6b625b">selects card below</text>
+</svg>

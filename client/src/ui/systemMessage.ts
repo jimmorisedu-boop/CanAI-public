@@ -105,6 +105,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   FORBIDDEN: 'You do not have permission to do this.',
   NOT_FOUND: 'The requested item was not found.',
   JOB_NOT_FOUND: 'Task not found.',
+  RUNTIME_BASELINE_REQUIRED: 'Local Python runtime archive is missing in this build.',
   CANCELLED: 'Cancelled',
 }
 
@@ -120,6 +121,9 @@ export function systemMessage(
   const refusal = paramRefusalMessage(code, details) ?? (message ? legacyParamRefusal(message) : null)
   if (refusal) return refusal
   if (!message?.trim()) return t(fallback)
+  if (/^\s*RUNTIME_BASELINE_REQUIRED\b/u.test(message)) {
+    return t('Local Python runtime archive is missing in this build.')
+  }
   if (/\bPROHIBITED_CONTENT\b/iu.test(message)) return t("The model's content filter blocked the request (PROHIBITED_CONTENT). Review the message and reference files, or choose another Assistant model.")
   const progress = folderProgress(message)
   if (progress) return progress

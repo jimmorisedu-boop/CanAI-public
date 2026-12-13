@@ -35,6 +35,7 @@ export function ModelCatalogList({
 }) {
   const t = useT()
   const [filters, setFilters] = useState<CatalogFilters>({ query: '', kind: 'all', lifecycle: 'all' })
+  const [showAllModels, setShowAllModels] = useState(false)
   const [plan, setPlan] = useState<LifecyclePlan | null>(null)
   const [defaultReplacements, setDefaultReplacements] = useState<Partial<CatalogDefaults>>({})
   const [macroReplacements, setMacroReplacements] = useState<Record<string, string>>({})
@@ -42,6 +43,13 @@ export function ModelCatalogList({
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const rows = useMemo(() => catalogRows(library.models, filters, library), [library, filters])
+  const duplicateNames = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const row of rows) counts.set(row.name, (counts.get(row.name) ?? 0) + 1)
+    return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([name]) => name))
+  }, [rows])
+  const filtersActive = Boolean(filters.query.trim()) || filters.kind !== 'all' || filters.lifecycle !== 'all'
+  const visibleRows = filtersActive || showAllModels ? rows : rows.slice(0, 8)
 
   function patchFilters(patch: Partial<CatalogFilters>): void {
     setFilters(current => ({ ...current, ...patch }))
@@ -116,9 +124,13 @@ export function ModelCatalogList({
       </select></label>
     </div>
     <div className="catalog-model-list" aria-live="polite">
-      {rows.map(row => <article key={row.id} className="catalog-model-card" data-selected={selectedId === row.id || undefined}>
+      {visibleRows.map(row => {
+        const variant = duplicateNames.has(row.name)
+          ? (row.endpoint?.split('/').filter(Boolean).pop() ?? row.id)
+          : null
+        return <article key={row.id} className="catalog-model-card" data-selected={selectedId === row.id || undefined}>
         <div className="catalog-model-main">
-          <div className="catalog-model-title"><h4>{row.name}</h4><span className="catalog-badge" data-lifecycle={row.lifecycle}>{t(lifecycleLabels[row.lifecycle])}</span></div>
+          <div className="catalog-model-title"><h4>{variant ? `${row.name} (${variant})` : row.name}</h4><span className="catalog-badge" data-lifecycle={row.lifecycle}>{t(lifecycleLabels[row.lifecycle])}</span></div>
           <code>{row.endpoint ?? row.id}</code>
           <div className="catalog-model-meta">
             <span>{t(kindLabels[row.kind])}</span><span>{row.priceSummary}</span><span>{row.refs ? t('With references') : t('No references')}</span><span>{row.origin === 'local' ? t('Added locally') : t('Built-in')}</span>
@@ -131,7 +143,12 @@ export function ModelCatalogList({
             <button type="button" className="editor-close danger-text" disabled={disabled || busy} onClick={() => { onSelect?.(row.id); void requestLifecycle(row.id, 'disabled') }}>{t('Disable')}</button>
           </> : <button type="button" className="editor-close" disabled={disabled || busy} onClick={() => { onSelect?.(row.id); void requestLifecycle(row.id, 'active') }}>{t('Restore')}</button>}
         </div>
-      </article>)}
+      </article>})}
+      {!filtersActive && rows.length > 8 && (
+        <button type="button" className="ui-btn quiet" onClick={() => setShowAllModels((open) => !open)}>
+          {showAllModels ? t('Show fewer models') : t('Show all {0} models', { 0: rows.length })}
+        </button>
+      )}
       {!rows.length && <p className="settings-note">{t('No models match these filters.')}</p>}
     </div>
     {plan && <div className="catalog-impact" role="region" aria-label={t('Model replacement plan')}>

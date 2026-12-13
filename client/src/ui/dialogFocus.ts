@@ -3,11 +3,37 @@ import { useEffect, useRef, type RefObject } from 'react'
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
 
+function isVisibleFocusable(el: HTMLElement, root: HTMLElement): boolean {
+  if (typeof el.matches === 'function' && el.matches('input[type="hidden"]')) return false
+  if (el.hidden) return false
+  if (typeof el.closest === 'function' && el.closest('[hidden], [inert], [aria-hidden="true"]')) return false
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    let node: HTMLElement | null = el
+    while (node) {
+      const style = window.getComputedStyle(node)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false
+      }
+      if (node === root) break
+      node = node.parentElement
+    }
+  }
+  return true
+}
+
+export function getVisibleFocusable(dialog: HTMLElement): HTMLElement[] {
+  if (typeof dialog.querySelectorAll !== 'function') {
+    const one = dialog.querySelector?.<HTMLElement>(FOCUSABLE)
+    return one && isVisibleFocusable(one, dialog) ? [one] : []
+  }
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => isVisibleFocusable(el, dialog))
+}
+
 export function activateDialog(
   dialog: HTMLElement,
   previous: HTMLElement | null,
 ): () => void {
-  const first = dialog.querySelector<HTMLElement>(FOCUSABLE)
+  const first = getVisibleFocusable(dialog)[0]
   // ⚠️ `preventScroll` обязателен. Обычный focus() ПРОКРУЧИВАЕТ прокручиваемого
   // предка к элементу, а первой кнопкой окна бывает та, что лежит в самом низу
   // длинного текста: в справке по горячим клавишам ею оказалась «Пройти
@@ -16,6 +42,27 @@ export function activateDialog(
   // начала: фокус — про клавиатуру, а не про то, что человек увидит первым.
   ;(first ?? dialog).focus({ preventScroll: true })
   return () => previous?.focus({ preventScroll: true })
+}
+
+export function isTopmostDialog(dialog: HTMLElement): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return true
+  const modals = Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]')).filter(
+    (el) => !el.hidden && (typeof el.closest !== 'function' || !el.closest('[hidden], [inert]')),
+  )
+  return modals.length === 0 || modals[modals.length - 1] === dialog
+}
+
+export function handleDialogEscape(
+  dialog: HTMLElement,
+  event: Pick<KeyboardEvent, 'key' | 'defaultPrevented' | 'isComposing' | 'preventDefault' | 'stopPropagation'>,
+  onClose: () => void,
+): boolean {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return false
+  if (!isTopmostDialog(dialog)) return false
+  event.preventDefault()
+  event.stopPropagation()
+  onClose()
+  return true
 }
 
 export function useDialogFocus<T extends HTMLElement>(
@@ -38,15 +85,14 @@ export function useDialogFocus<T extends HTMLElement>(
       : null
     const restore = activateDialog(dialog, previous)
 
+    const onDocumentKeyDown = (event: KeyboardEvent) => {
+      handleDialogEscape(dialog, event, () => onCloseRef.current())
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onCloseRef.current()
-        return
-      }
       if (event.key !== 'Tab') return
 
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
+      const focusable = getVisibleFocusable(dialog)
       if (focusable.length === 0) {
         event.preventDefault()
         dialog.focus()
@@ -54,18 +100,21 @@ export function useDialogFocus<T extends HTMLElement>(
       }
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || active === dialog || !focusable.includes(active as HTMLElement))) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (active === last || !focusable.includes(active as HTMLElement))) {
         event.preventDefault()
         first.focus()
       }
     }
 
     dialog.addEventListener('keydown', onKeyDown)
+    document.addEventListener('keydown', onDocumentKeyDown)
     return () => {
       dialog.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onDocumentKeyDown)
       restore()
     }
   }, [dialogRef])

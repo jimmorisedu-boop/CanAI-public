@@ -20,7 +20,7 @@
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar > .pane-tabs,
   .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs {
-    max-width: calc(100% - 136px);
+    max-width: calc(100% - 192px);
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-header-actions {
@@ -104,12 +104,15 @@
     min-height: var(--control-h-emphasis);
   }
 
+  .assistant-file-activity > summary,
+  .prompt-chat-latest { min-height: 44px; }
+
 }
 
 /* Keep a readable history when the fixed rows exceed the available height.
    The whole panel scrolls in a short window; the conversation no longer has
    to surrender its last line to the composer. */
-@media (max-width: 600px) and (max-height: 600px), (max-height: 420px) {
+@media (max-height: 600px) {
   .prompt-dock.has-assistant:not(.is-collapsed) .prompt-bar.is-assistant {
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -117,6 +120,9 @@
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf:not(.is-collapsed) {
     flex: none;
+  }
+
+  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf.fits-history:not(.is-collapsed) {
     min-height: 280px;
   }
 }
@@ -129,7 +135,7 @@
 
 @media (max-width: 420px) {
   .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs > button {
-    padding-inline: var(--space-2);
+    padding-inline: var(--space-1);
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs > button > svg {
@@ -137,32 +143,22 @@
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas:
-      'chats title new'
-      'model model model';
+    display: flex;
+    flex-wrap: nowrap;
     align-items: center;
   }
 
-  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head > .icon-btn:first-child {
-    grid-area: chats;
-  }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head strong {
-    grid-area: title;
     min-width: 0;
+    flex: 1 1 0;
   }
 
   .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head select {
-    grid-area: model;
-    width: 100%;
-    max-width: none;
+    width: 96px;
+    max-width: 96px;
   }
 
-  .prompt-dock.has-assistant:not(.is-collapsed) .assistant-shelf-head > .icon-btn:last-child {
-    grid-area: new;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

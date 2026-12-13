@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFile } from 'node:fs/promises'
 import type { CatalogModel } from '../../types'
 import { loadSavedModelParams, saveModelParams } from './modelParamsStorage'
+import { buildSessionDraft, restoredDraftModel, draftModelCatalog } from './continuity/sessionDraftModel'
 import { panelParams } from './genOptions'
 import {
   applyPromptAspectSession,
@@ -10,7 +11,7 @@ import {
   defaultModelId,
   rememberPromptAspectSession,
   resetPromptAspectSessionForTests,
-  withoutPromptAspectPersistence,
+  restorePromptAspectSession,
 } from './modelAspect'
 
 const withAuto: CatalogModel = {
@@ -119,11 +120,53 @@ test('если модель не знает запомненную пропор�
   assert.equal(applyPromptAspectSession(withAuto, {}).aspect_ratio, '9:16')
 })
 
-test('сессионная пропорция не уезжает в постоянный черновик', () => {
-  assert.deepEqual(
-    withoutPromptAspectPersistence({ aspect_ratio: '9:16', aspect: '16:9', quality: 'high' }),
-    { quality: 'high' },
-  )
+test('выбранная в сессии пропорция 9:16 переносится и на видеомодель без опции Auto', () => {
+  resetPromptAspectSessionForTests()
+  const grokVideo = {
+    ...withoutAuto,
+    id: 'grok',
+    kind: 'video' as const,
+    params: [{ name: 'aspect_ratio', label: 'Aspect', widget: 'select' as const, default: '16:9', options: ['16:9', '9:16', '1:1'].map(value => ({ value, label: value })) }],
+  }
+  const veoOmni = {
+    ...withoutAuto,
+    id: 'veo-omni-i2v',
+    kind: 'video' as const,
+    params: [{ name: 'aspect_ratio', label: 'Aspect', widget: 'select' as const, default: '16:9', options: ['16:9', '9:16'].map(value => ({ value, label: value })) }],
+  }
+  rememberPromptAspectSession(grokVideo, { aspect_ratio: '9:16' })
+  assert.equal(applyPromptAspectSession(veoOmni, { aspect_ratio: '16:9' }).aspect_ratio, '9:16')
+  resetPromptAspectSessionForTests()
+})
+
+test('сохранённый формат доски возвращается в новой вкладке для локальной и сетевой модели', () => {
+  for (const name of ['aspect_ratio', 'aspect']) {
+    const model = { ...withAuto, kind: 'video' as const, params: [{ ...withAuto.params[0]!, name,
+      options: ['auto', '9:16', '16:9'].map(value => ({ value, label: value })) }] }
+    const draft = buildSessionDraft({ kind: 'video', prompt: 'Бег → магазин',
+      params: { [name]: '16:9', duration: '5', generate_audio: false } })
+    resetPromptAspectSessionForTests()
+    assert.equal(applyPromptAspectSession(model, {})[name], 'auto')
+    const restored = restoredDraftModel(JSON.parse(JSON.stringify(draft)), draftModelCatalog([model]))
+    restorePromptAspectSession([model], restored?.params)
+    assert.equal(applyPromptAspectSession(model, {})[name], '16:9')
+
+    // Старый черновик без формата и повреждённое поле не навязывают значения.
+    restorePromptAspectSession([model], { duration: '5' })
+    restorePromptAspectSession([model], { [name]: 'invalid' })
+    assert.equal(applyPromptAspectSession(model, {})[name], '16:9')
+  }
+  resetPromptAspectSessionForTests()
+})
+
+test('явное «Авто» в черновике побеждает формат вкладки, даже если опция появится только после загрузки кадров', () => {
+  resetPromptAspectSessionForTests()
+  rememberPromptAspectSession(cloudWithoutAuto, { aspect: '3:4' }, true)
+  restorePromptAspectSession([cloudWithoutAuto], { aspect: 'auto' })
+  assert.equal(applyPromptAspectSession(cloudWithoutAuto, {}, true).aspect, 'auto')
+  restorePromptAspectSession([cloudWithoutAuto], { aspect: '16:9' })
+  assert.equal(applyPromptAspectSession(cloudWithoutAuto, {}, true).aspect, 'auto')
+  resetPromptAspectSessionForTests()
 })
 
 test('сессионная пропорция удаляется из постоянной памяти параметров модели', () => {
@@ -147,7 +190,7 @@ test('десктопный PromptBar подключает сессионное �
   const selectionSource = await readFile(new URL('./useModelSelection.ts', import.meta.url), 'utf8')
   assert.match(promptBarSource, /promptAspectSession:\s*true/)
   assert.match(selectionSource, /allowAutoWithoutRefs:\s*promptAspectSession/)
-  assert.match(promptBarSource, /params:\s*withoutPromptAspectPersistence\(params\)/)
+  assert.match(promptBarSource, /usePromptDraft\(\{[\s\S]*?state:\s*\{[^}]*\bmodelId,\s*params,/u)
 })
 
 test('модель по умолчанию: картинки — GPT Image 2, видео — первая базовая', () => {

@@ -5,11 +5,29 @@ import { boardMediaUploader } from './konva/boardUploader'
 import type { SelectionRef } from './konva/selection'
 import type { CheckedFolderReference } from '../../../../packages/prompt-chat/actions.js'
 
+const MAX_PREVIEW_CACHE = 64
+const previewBlobCache = new Map<string, Blob>()
+
 const post = (references: CheckedFolderReference[]): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ references }) })
 export async function previewFolderReference(projectId: string, reference: CheckedFolderReference, signal: AbortSignal): Promise<Blob> {
+  const cacheKey = `${projectId}\0${reference.path}\0${reference.checksum ?? ''}`
+  const cached = previewBlobCache.get(cacheKey)
+  if (cached) {
+    previewBlobCache.delete(cacheKey)
+    previewBlobCache.set(cacheKey, cached)
+    return cached
+  }
   const response = await fetch(`${workspacePath(projectId)}/folder/references/preview`, { ...post([reference]), signal })
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? 'Could not preview project reference')
-  return response.blob()
+  const blob = await response.blob()
+  if (!signal.aborted) {
+    previewBlobCache.set(cacheKey, blob)
+    if (previewBlobCache.size > MAX_PREVIEW_CACHE) {
+      const oldest = previewBlobCache.keys().next().value
+      if (oldest !== undefined) previewBlobCache.delete(oldest)
+    }
+  }
+  return blob
 }
 export async function prepareFolderReferences(projectId: string, references: CheckedFolderReference[], signal: AbortSignal, deps?: {
   prepare(projectId: string, references: CheckedFolderReference[], signal: AbortSignal): Promise<{ refs: SelectionRef[] }>
@@ -23,6 +41,30 @@ export async function prepareFolderReferences(projectId: string, references: Che
     || typeof ref.src !== 'string' || !/^\/media\/[A-Za-z0-9_.-]+$/u.test(ref.src))) throw new Error('The server returned incomplete project references')
   return publishPreparedReferences(projectId, value.refs, signal, deps)
 }
+export interface FolderExternalLinkDownloadResult {
+  id: string
+  label: string
+  host: string
+  status: 'downloaded' | 'partial' | 'skipped' | 'error'
+  savedFiles: string[]
+  skippedFiles?: string[]
+  error?: string
+}
+
+export interface FolderExternalLinksDownloadResponse {
+  ok: boolean
+  savedDir: string
+  results: FolderExternalLinkDownloadResult[]
+}
+
+export async function downloadFolderExternalLinks(projectId: string, linkIds: string[], signal?: AbortSignal): Promise<FolderExternalLinksDownloadResponse> {
+  return apiRequest<FolderExternalLinksDownloadResponse>(
+    `${workspacePath(projectId)}/folder/external-links/download`,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkIds }), signal },
+    5 * 60_000,
+  )
+}
+
 export async function publishPreparedReferences(projectId: string, refs: SelectionRef[], signal: AbortSignal, deps?: {
   fetch: typeof fetch; upload: ReturnType<typeof boardMediaUploader>
 }): Promise<SelectionRef[]> {

@@ -1,11 +1,52 @@
 import dotenv from 'dotenv'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { randomUUID } from 'node:crypto'
 
 const serverRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const productionDataRoot = path.join(serverRoot, 'data')
+const testProcess = Boolean(process.env.NODE_TEST_CONTEXT)
+const requestedDataDir = process.env.CANAI_DATA_DIR?.trim()
+const canonicalPath = (value: string): string => {
+  const resolved = path.resolve(value)
+  try { return fs.realpathSync.native(resolved) } catch { return resolved }
+}
+const pathKey = (value: string): string => process.platform === 'win32' ? value.toLocaleLowerCase() : value
+const within = (parent: string, target: string): boolean => {
+  const base = pathKey(canonicalPath(parent)), candidate = pathKey(canonicalPath(target))
+  if (base === candidate) return true
+  const relative = path.relative(base, candidate)
+  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+// node:test gives every worker NODE_TEST_CONTEXT.  A module that imports
+// config before a fixture has a chance to set CANAI_DATA_DIR must never fall
+// back to the user's live server/data tree.  Keep an explicit test directory
+// (the normal fixture path) intact, but reject the one unsafe explicit target
+// and allocate an owned per-process sandbox when no target was supplied.
+let ownedTestRoot: string | undefined
+if (testProcess && requestedDataDir && within(productionDataRoot, requestedDataDir)) {
+  throw new Error('CANAI_DATA_DIR may not point at server/data during node:test')
+}
+if (testProcess && !requestedDataDir) {
+  ownedTestRoot = path.join(path.resolve(serverRoot, '..', 'artifacts', '.tmp'), `canai-test-${process.pid}-${randomUUID()}`)
+  process.env.CANAI_DATA_DIR = path.join(ownedTestRoot, 'data')
+  process.env.CANAI_ENV_FILE ??= path.join(ownedTestRoot, 'none.env')
+}
 const dataRoot = process.env.CANAI_DATA_DIR
   ? path.resolve(process.env.CANAI_DATA_DIR)
   : path.join(serverRoot, 'data')
+
+// Even an explicit temporary CANAI_DATA_DIR must not make tests read the
+// developer's server/.env (and therefore a real FAL key).  The application
+// path remains unchanged outside node:test.
+if (testProcess && (!process.env.CANAI_ENV_FILE || within(serverRoot, process.env.CANAI_ENV_FILE) && path.basename(path.resolve(process.env.CANAI_ENV_FILE)) === '.env')) {
+  process.env.CANAI_ENV_FILE = path.join(dataRoot, 'none.env')
+}
+if (ownedTestRoot) process.once('exit', () => {
+  try { fs.rmSync(ownedTestRoot!, { recursive: true, force: true }) } catch { /* test cleanup must not mask the result */ }
+})
 
 // ключ из server/.env приоритетнее системной переменной окружения:
 // файл, который редактирует пользователь (или настройки в UI), должен побеждать

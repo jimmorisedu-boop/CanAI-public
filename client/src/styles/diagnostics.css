@@ -207,7 +207,7 @@ button.top-project-name {
   transition: var(--transition-smooth);
 }
 
-button.top-project-name:hover {
+button.top-project-name:hover:not(:disabled):not([aria-disabled='true']) {
   color: var(--text);
   background: var(--surface-3);
 }

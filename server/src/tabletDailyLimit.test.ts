@@ -81,4 +81,11 @@ test('в полночь по локальной дате счётчик обну
   const day2 = nextDayMidnight(day1)
   assert.equal(await mod.tabletDailyUsed(day2), 0)
   assert.equal(await mod.takeLocalGenerationFromTablet(1, day2), true)
+
+  // Несколько генераций одним списанием (макрос) учитываются целиком.
+  const day3 = nextDayMidnight(day2)
+  assert.equal(await mod.takeLocalGenerationFromTablet(3, day3, 2), true)
+  assert.equal(await mod.takeLocalGenerationFromTablet(3, day3, 2), false)
+  assert.equal(await mod.takeLocalGenerationFromTablet(3, day3, 1), true)
+  assert.equal(await mod.tabletDailyUsed(day3), 3)
 })

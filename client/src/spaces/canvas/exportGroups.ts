@@ -10,7 +10,7 @@ export interface ExportGroup {
 export function groupsFromLegacyItems(items: CanvasItem[]): ExportGroup[] {
   const groups = new Map<number, string[]>()
   for (const item of items) {
-    if (item.mark == null || item.kind === 'link') continue
+    if (item.mark == null || item.kind === 'link' || item.kind === 'ink') continue
     groups.set(item.mark, [...(groups.get(item.mark) ?? []), item.id])
   }
   return [...groups.entries()]

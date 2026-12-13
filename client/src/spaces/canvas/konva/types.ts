@@ -4,7 +4,24 @@ import type { GenerationRetryDescriptor } from '../generationRegistry'
 import type { GenerationLaunchMeta } from '../generationLaunches'
 import type { MediaLinkPreview } from '../mediaImportTypes'
 
-export type ItemKind = 'image' | 'video' | 'text' | 'link' | 'audio'
+export type ItemKind = 'image' | 'video' | 'text' | 'link' | 'audio' | 'ink'
+
+export type InkTool = 'pen' | 'highlighter'
+export type InkColor = 'auto' | string
+
+export interface CanvasInkData {
+  tool: InkTool
+  color: InkColor
+  /** Base stroke width in world units (scales on resize). */
+  size: number
+  /** 1 for pen, ~0.35 for highlighter. */
+  opacity: number
+  /**
+   * Normalized stroke samples relative to item bbox [0..w, 0..h]:
+   * flat triples [nx0, ny0, p0, nx1, ny1, p1, ...] with nx,ny in [0..1], p in [0..1].
+   */
+  points: number[]
+}
 
 export interface CanvasLinkData extends MediaLinkPreview {
   url: string
@@ -30,6 +47,26 @@ export interface CanvasCrop {
   sourceNaturalWidth: number
   sourceNaturalHeight: number
   rect: { x: number; y: number; w: number; h: number }
+}
+
+/** Durable assistant decision attached to the exact generated portrait item. */
+export interface CanvasPortraitApproval {
+  version: 1
+  projectId: string
+  conversationId: string
+  messageId: string
+  actionIndex: number
+  slotId: string
+  launchId: string
+  variantIndex: number
+  itemId: string
+  sourceJobId: string
+  src: string
+  assetId?: string
+  assetRevision?: number
+  assetChecksum?: string
+  createdAt: number
+  approvedAt: number
 }
 
 export interface CanvasItem {
@@ -71,6 +108,8 @@ export interface CanvasItem {
   workspaceImageFile?: { version: 1; projectId: string; bindingId: string; path: string }
   // link
   link?: CanvasLinkData
+  // ink
+  ink?: CanvasInkData
   // подпись (имя ассета)
   name?: string
   // метаданные генерации
@@ -79,6 +118,8 @@ export interface CanvasItem {
   referenceIds?: string[]
   sourceJobId?: string
   sourceLaunch?: GenerationLaunchMeta
+  /** User explicitly approved this exact full-resolution portrait result. */
+  portraitApproval?: CanvasPortraitApproval
   // Durable identity of a result produced by one external-editor session.
   externalEditSessionId?: string
   // метка группового экспорта (1..999) — см. setMarks/zipExport
@@ -170,7 +211,7 @@ export interface Placeholder {
   y: number
   w: number
   h: number
-  kind: 'image' | 'video' | 'audio'
+  kind: 'image' | 'video' | 'audio' | 'text'
   label: string // имя модели — показываем, пока крутится
   status: 'loading' | 'error'
   error?: string

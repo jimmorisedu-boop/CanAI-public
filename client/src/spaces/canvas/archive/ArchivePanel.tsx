@@ -12,7 +12,8 @@ import { downloadArchiveEntry, downloadArchiveZip } from './archiveDownload'
 import { ARCHIVE_SORTS, filterArchive, sortArchive, type ArchiveSort } from './archiveSort'
 import { useArchiveSizes } from './archiveSizes'
 import { ARCHIVE_PAGE_SIZE, archiveDisplayPage } from './archiveDisplay'
-import { useT } from '../../../i18n/context.js'
+import { useLocale, useT } from '../../../i18n/context.js'
+import { PLURAL_UNITS, formatCount } from '../../../i18n/plural.js'
 
 
 // Панель архива доски: поиск + сортировка + сетка превью. Открывается кликом
@@ -20,6 +21,7 @@ import { useT } from '../../../i18n/context.js'
 // хоткеи холста сами замолкают, пока панель открыта (см. useCanvasHotkeys).
 export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose(): void }) {
   const t = useT()
+  const locale = useLocale()
   const dialogRef = useRef<HTMLElement>(null)
   useDialogFocus(dialogRef, onClose)
   useContentVersion(store)
@@ -101,7 +103,7 @@ export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose()
       kind: 'success',
       message: count === 1
         ? t('Object returned to canvas')
-        : t('Returned to canvas: {0}', { 0: `${count} ${t(count === 1 ? 'object' : 'objects')}` }),
+        : t('Returned to canvas: {0}', { 0: formatCount(locale, count, PLURAL_UNITS.object) }),
       action: { label: t('Cancel'), run: () => store.undo() },
     })
   }
@@ -117,7 +119,7 @@ export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose()
       kind: 'info',
       message: count === 1
         ? t('Removed from Archive')
-        : t('Removed from Archive: {0}', { 0: `${count} ${t(count === 1 ? 'object' : 'objects')}` }),
+        : t('Removed from Archive: {0}', { 0: formatCount(locale, count, PLURAL_UNITS.object) }),
       action: { label: t('Cancel'), run: () => store.undo() },
     })
   }
@@ -158,7 +160,7 @@ export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose()
           <small>
             {archive.length === 0
               ? t('empty')
-              : `${archive.length} ${t(archive.length === 1 ? 'object' : 'objects')}${
+              : `${formatCount(locale, archive.length, PLURAL_UNITS.object)}${
                   ordered.length !== archive.length ? `, ${t('found {0}', { 0: ordered.length })}` : ''
                 }`}
           </small>

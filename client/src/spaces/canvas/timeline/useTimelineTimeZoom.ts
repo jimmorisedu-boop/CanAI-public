@@ -15,6 +15,8 @@ export interface TimelineTimeZoomController {
   zoomFactor: number
   zoomed: boolean
   resetZoom(): void
+  zoomIn(): void
+  zoomOut(): void
   setWindowRange(next: TimeWindow): void
 }
 
@@ -56,6 +58,14 @@ export function useTimelineTimeZoom(
   const resetZoom = useCallback(() => {
     applyWindow(fullTimeWindow(latestRef.current.duration))
   }, [applyWindow])
+
+  const stepZoom = useCallback((factor: number) => {
+    const { duration: dur, head: anchor } = latestRef.current
+    applyWindow(zoomTimeWindow(windowRef.current, dur, factor, anchor))
+  }, [applyWindow])
+
+  const zoomIn = useCallback(() => stepZoom(1.6), [stepZoom])
+  const zoomOut = useCallback(() => stepZoom(1 / 1.6), [stepZoom])
 
   useEffect(() => {
     const overlay = overlayRef.current
@@ -111,6 +121,8 @@ export function useTimelineTimeZoom(
     zoomFactor: timeZoomFactor(window, safeDuration),
     zoomed: isWindowZoomed(window, safeDuration),
     resetZoom,
+    zoomIn,
+    zoomOut,
     setWindowRange: applyWindow,
   }
 }

@@ -65,6 +65,7 @@ export const GifItem = memo(function GifItem({
   store,
   draggable,
   selected,
+  visible = true,
   persistNaturalSize = true,
   viewScale = 1,
 }: ItemProps & { persistNaturalSize?: boolean; viewScale?: number }) {
@@ -77,10 +78,12 @@ export const GifItem = memo(function GifItem({
   // Одно скругление на кадр, подложку, рамку и полосы — постоянное на экране.
   const radius = mediaCornerRadius(viewScale, item.w, item.h)
   const img = useImageEl(shownSrc, item.src, { x: item.x + item.w / 2, y: item.y + item.h / 2 })
+  const [playing, setPlaying] = useState(false)
   const [wantPlayer, setWantPlayer] = useState(false)
   useEffect(() => {
     if (selected) setWantPlayer(true)
-  }, [selected])
+    else if (!playing) setWantPlayer(false)
+  }, [selected, playing])
   const { player, still } = useGifPlayer(item.src, wantPlayer)
   // Играть попросили раньше, чем кадры разобраны, — запустим, как только будут.
   const playWhenReady = useRef(false)
@@ -88,7 +91,6 @@ export const GifItem = memo(function GifItem({
   const groupRef = useRef<Konva.Group>(null)
   const tc = useThemeColors()
   const [hovered, setHovered] = useState(false)
-  const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [capturing, setCapturing] = useState(false)
   const fileSize = useMediaSize(item.src, hovered)
@@ -171,7 +173,7 @@ export const GifItem = memo(function GifItem({
   })
 
   useMediaPlayerHotkeys({
-    enabled: Boolean(selected && playable),
+    enabled: Boolean(selected && visible && playable),
     onToggle: togglePlayback,
     onStep: (direction, big) => {
       if (!player) return

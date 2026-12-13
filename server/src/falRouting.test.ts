@@ -4,6 +4,7 @@ import { fal } from '@fal-ai/client'
 import * as falModule from './fal.js'
 import { CATALOG, resolveModel } from './catalog.js'
 import { createFalBillingHistoryUrl, normalizeFalBillingHistoryPage } from './falBillingRoutes.js'
+import { applyRefTags, parseRefs } from './refs.js'
 
 const { buildTextRequest, textEndpoint } = falModule
 
@@ -171,6 +172,26 @@ test('Gemini 3.8 Flash всегда включает обязательный re
   assert.equal(request.input.reasoning, true)
 })
 
+test('Claude Opus 5.5 включает обязательный reasoning в чате и файловом помощнике', () => {
+  const model = resolveModel('claude', 'text', false)
+  const chatRequest = buildTextRequest(
+    model.endpoint,
+    'Изучи папку проекта',
+    [],
+    model.defaults,
+  )
+  const agentRequest = falModule.buildAgentTextInput(
+    model,
+    [{ role: 'user', text: 'Изучи папку проекта' }],
+    2048,
+  )
+
+  assert.equal(chatRequest.input.model, 'anthropic/claude-opus-5.5')
+  assert.equal(chatRequest.input.reasoning, true)
+  assert.equal(agentRequest.input.model, 'anthropic/claude-opus-5.5')
+  assert.equal(agentRequest.input.reasoning, true)
+})
+
 test('Seedance image-to-video передаёт первый и последний кадр разными полями', () => {
   const buildVideoInput = (
     falModule as typeof falModule & {
@@ -226,6 +247,79 @@ test('Seedance reference-to-video передаёт изображения, ви�
   )
 })
 
+test('Seedance 2.5 routes image/video/audio references to its official fields', () => {
+  const i2v = resolveModel('seedance-2-5', 'video', true, false, false, 1)
+  assert.equal(i2v.endpoint, 'bytedance/seedance-2.5/image-to-video')
+  assert.deepEqual(falModule.buildVideoInput(
+    i2v,
+    'Плавный переход',
+    ['https://fal.media/start.png', 'https://fal.media/end.png'],
+    [], [],
+    { duration: '30', resolution: '1080p', codec: 'H264' },
+  ), {
+    prompt: 'Плавный переход',
+    duration: '30',
+    resolution: '1080p',
+    codec: 'H264',
+    image_url: 'https://fal.media/start.png',
+    end_image_url: 'https://fal.media/end.png',
+  })
+
+  const refs = resolveModel('seedance-2-5', 'video', true, true, true)
+  assert.equal(refs.endpoint, 'bytedance/seedance-2.5/reference-to-video')
+  assert.deepEqual(falModule.buildVideoInput(
+    refs,
+    'Собери сцену @1 @2 @3',
+    ['https://fal.media/image.png'],
+    ['https://fal.media/video.mp4'],
+    ['https://fal.media/audio.mp3'],
+    { duration: '24', resolution: '720p', task: 'reference' },
+  ), {
+    prompt: 'Собери сцену @1 @2 @3',
+    duration: '24',
+    resolution: '720p',
+    task: 'reference',
+    image_urls: ['https://fal.media/image.png'],
+    video_urls: ['https://fal.media/video.mp4'],
+    audio_urls: ['https://fal.media/audio.mp3'],
+  })
+
+  // Three images exceed first/last-frame capacity and select the 50-input
+  // reference endpoint automatically, while the 2.0 family remains unchanged.
+  assert.equal(resolveModel('seedance-2-5', 'video', true, false, false, 3).endpoint, 'bytedance/seedance-2.5/reference-to-video')
+  assert.equal(resolveModel('seedance-2', 'video', true, false, false, 1).endpoint, 'bytedance/seedance-2.0/image-to-video')
+})
+
+test('Seedance 2.5 inline reference tags address image, video, and audio arrays separately', () => {
+  const refsModel = resolveModel('seedance-2-5-refs', 'video', true, true, true)
+  assert.equal(
+    applyRefTags(
+      'Keep @1, animate @2, and sync @3',
+      [
+        { kind: 'image', src: '/media/image.png' },
+        { kind: 'video', src: '/media/video.mp4' },
+        { kind: 'audio', src: '/media/audio.mp3' },
+      ],
+      refsModel.refTagStyle,
+    ),
+    'Keep @Image1, animate @Video1, and sync @Audio1',
+  )
+})
+
+test('local reference transport preserves the 50-item Seedance 2.5 ceiling', () => {
+  const refs = Array.from({ length: 50 }, (_, index) => ({
+    kind: index < 30 ? 'image' : index < 40 ? 'video' : 'audio',
+    src: `/media/ref-${index}.${index < 30 ? 'png' : index < 40 ? 'mp4' : 'mp3'}`,
+  }))
+  assert.equal(parseRefs(refs)?.length, 50)
+  assert.equal(parseRefs([...refs, { kind: 'image', src: '/media/ref-50.png' }]), null)
+})
+
+test('local reference transport accepts Host-issued private media capabilities', () => {
+  const src = `private-folder-media:${'a'.repeat(64)}`
+  assert.deepEqual(parseRefs([{ kind: 'image', src }]), [{ kind: 'image', src, width: undefined, height: undefined, role: undefined }])
+})
+
 test('image model accepts explicit video input and singular image_url', async t => {
   let submittedInput: Record<string, unknown> | undefined
   t.mock.method(fal.queue, 'submit', async (
@@ -269,6 +363,48 @@ test('image model accepts explicit video input and singular image_url', async t 
     video_url: 'https://fal.media/context.mp4',
     audio_url: 'https://fal.media/voice.mp3',
   })
+})
+
+test('GPT Image 2.6 sends image_urls only on the paired edit endpoint', async t => {
+  const submissions: Array<{ endpoint: string; input: Record<string, unknown> }> = []
+  t.mock.method(fal.queue, 'submit', async (
+    endpoint: Parameters<typeof fal.queue.submit>[0],
+    options: Parameters<typeof fal.queue.submit>[1],
+  ) => {
+    submissions.push({ endpoint, input: options.input as Record<string, unknown> })
+    return {
+      status: 'IN_QUEUE', request_id: `gpt26-route-${submissions.length}`, response_url: '',
+      status_url: '', cancel_url: '', queue_position: 0,
+    }
+  })
+  t.mock.method(fal.queue, 'subscribeToStatus', async (
+    _endpoint: Parameters<typeof fal.queue.subscribeToStatus>[0],
+    options: Parameters<typeof fal.queue.subscribeToStatus>[1],
+  ) => ({
+    status: 'COMPLETED', request_id: options.requestId, response_url: '', status_url: '',
+    cancel_url: '', logs: [],
+  }))
+  t.mock.method(fal.queue, 'result', async (
+    _endpoint: Parameters<typeof fal.queue.result>[0],
+    options: Parameters<typeof fal.queue.result>[1],
+  ) => ({
+    requestId: options.requestId,
+    data: { images: [{ url: 'https://fal.media/generated.png' }] },
+  }))
+
+  await falModule.generateByModel(
+    resolveModel('gpt-image-2.6-flare', 'image', false),
+    'Нарисуй рассвет', [], [], [], { quality: 'high' }, () => {},
+  )
+  await falModule.generateByModel(
+    resolveModel('gpt-image-2.6-flare', 'image', true, false, false, 1),
+    'Измени референс', ['https://fal.media/reference.png'], [], [], { quality: 'high' }, () => {},
+  )
+
+  assert.equal(submissions[0]?.endpoint, 'openai/gpt-image-2.6/flare/text-to-image')
+  assert.equal(submissions[0]?.input.image_urls, undefined)
+  assert.equal(submissions[1]?.endpoint, 'openai/gpt-image-2.6/flare/edit')
+  assert.deepEqual(submissions[1]?.input.image_urls, ['https://fal.media/reference.png'])
 })
 
 test('SAM 3 передаёт описание объекта в text_prompt, а не в неизвестное поле prompt', () => {
@@ -393,5 +529,148 @@ test('MiniMax H3 отдаёт короткие понятные подписи �
 
   assert.deepEqual(expansion?.options?.map((option) => option.label), ['Off', 'Medium', 'Max'])
   assert.equal(seed?.label, 'Seed')
+})
+
+test('H3 Max Reference to Video routes reference_image_urls, reference_video_urls, and reference_audio_urls', () => {
+  const model = resolveModel('minimax-h3-refs', 'video', true, true, true)
+  assert.equal(model.endpoint, 'minimax/h3-max/reference-to-video')
+  assert.equal(model.defaults.prompt_expansion_mode, 'balanced')
+  assert.deepEqual(
+    falModule.buildVideoInput(
+      model,
+      'Animate reference scene',
+      ['https://fal.media/ref.png'],
+      ['https://fal.media/ref.mp4'],
+      ['https://fal.media/ref.mp3'],
+      { ...model.defaults, resolution: '768P', duration: 5 },
+    ),
+    {
+      prompt: 'Animate reference scene',
+      resolution: '768P',
+      duration: 5,
+      prompt_expansion_mode: 'balanced',
+      aspect_ratio: 'adaptive',
+      enable_safety_checker: true,
+      reference_image_urls: ['https://fal.media/ref.png'],
+      reference_video_urls: ['https://fal.media/ref.mp4'],
+      reference_audio_urls: ['https://fal.media/ref.mp3'],
+    },
+  )
+})
+
+test('Nano Banana 2.1 auto-switches to edit endpoint on ref and Krea V3 Edit emits image_urls', () => {
+  assert.equal(resolveModel('nano-banana-2.1', 'image', false).endpoint, 'google/nano-banana-2.1')
+  const nanoEdit = resolveModel('nano-banana-2.1', 'image', true)
+  assert.equal(nanoEdit.endpoint, 'google/nano-banana-2.1/edit')
+  assert.deepEqual(
+    falModule.buildImageInput(nanoEdit, 'Update backdrop', ['https://fal.media/a.png'], [], [], {}),
+    { output_format: 'png', prompt: 'Update backdrop', image_urls: ['https://fal.media/a.png'] },
+  )
+
+  const krea = resolveModel('krea-v3-edit', 'image', true)
+  assert.equal(krea.endpoint, 'krea/v3/edit')
+  assert.deepEqual(
+    falModule.buildImageInput(krea, 'Restyle portrait', ['https://fal.media/b.png'], [], [], { reasoning_level: 'high' }),
+    { output_format: 'png', prompt: 'Restyle portrait', reasoning_level: 'high', image_urls: ['https://fal.media/b.png'] },
+  )
+})
+
+test('Seedream 5.5 and Nano Banana 3 auto-switch to edit endpoint and pass image_urls', () => {
+  assert.equal(resolveModel('seedream-5-5', 'image', false).endpoint, 'bytedance/seedream/v5.5/text-to-image')
+  const seedreamEdit = resolveModel('seedream-5-5', 'image', true)
+  assert.equal(seedreamEdit.endpoint, 'bytedance/seedream/v5.5/edit')
+  assert.deepEqual(
+    falModule.buildImageInput(seedreamEdit, 'Studio backdrop', ['https://fal.media/s.png'], [], [], { background: 'transparent' }),
+    { output_format: 'png', prompt: 'Studio backdrop', background: 'transparent', image_urls: ['https://fal.media/s.png'] },
+  )
+
+  assert.equal(resolveModel('nano-banana-3', 'image', false).endpoint, 'google/nano-banana-3')
+  const nano3Edit = resolveModel('nano-banana-3', 'image', true)
+  assert.equal(nano3Edit.endpoint, 'google/nano-banana-3/edit')
+  assert.deepEqual(
+    falModule.buildImageInput(nano3Edit, 'Upscale detail', ['https://fal.media/n.png'], [], [], { resolution: '8K', thinking_level: 'high' }),
+    { output_format: 'png', prompt: 'Upscale detail', resolution: '8K', thinking_level: 'high', image_urls: ['https://fal.media/n.png'] },
+  )
+})
+
+test('Happy Wan, Happy Wan Reference, and FLUX 3 Max route text/frame/reference inputs cleanly', () => {
+  assert.equal(resolveModel('happy-wan', 'video', false).endpoint, 'alibaba/happy-wan/text-to-video')
+  const happyWanI2v = resolveModel('happy-wan', 'video', true)
+  assert.equal(happyWanI2v.endpoint, 'alibaba/happy-wan/image-to-video')
+  const happyWanInput = falModule.buildVideoInput(
+    happyWanI2v,
+    'Animate frames',
+    ['https://fal.media/start.png', 'https://fal.media/end.png'],
+    [],
+    [],
+    { resolution: '1080p', duration: 5 },
+  )
+  assert.equal(happyWanInput.start_image_url, 'https://fal.media/start.png')
+  assert.equal(happyWanInput.end_image_url, 'https://fal.media/end.png')
+  assert.equal(happyWanInput.image_url, undefined)
+
+  assert.equal(resolveModel('happy-wan-reference', 'video', false).endpoint, 'alibaba/happy-wan/text-to-video')
+  const happyWanRef = resolveModel('happy-wan-reference', 'video', true, true, true)
+  assert.equal(happyWanRef.endpoint, 'alibaba/happy-wan/reference-to-video')
+  assert.deepEqual(
+    falModule.buildVideoInput(
+      happyWanRef,
+      'Reference scene',
+      ['https://fal.media/ref.png'],
+      ['https://fal.media/ref.mp4'],
+      ['https://fal.media/ref.mp3'],
+      { resolution: '720p', duration: 8 },
+    ),
+    {
+      prompt: 'Reference scene',
+      resolution: '720p',
+      duration: 8,
+      reference_image_urls: ['https://fal.media/ref.png'],
+      reference_video_urls: ['https://fal.media/ref.mp4'],
+      reference_audio_urls: ['https://fal.media/ref.mp3'],
+    },
+  )
+
+  assert.equal(resolveModel('flux-3-max', 'video', false).endpoint, 'blackforestlabs/flux-3-max/text-to-video')
+  const fluxI2v = resolveModel('flux-3-max', 'video', true)
+  assert.equal(fluxI2v.endpoint, 'blackforestlabs/flux-3-max/image-to-video')
+  const fluxInput = falModule.buildVideoInput(
+    fluxI2v,
+    'Flux motion',
+    ['https://fal.media/start.png', 'https://fal.media/end.png'],
+    [],
+    [],
+    { resolution: '2K', duration: 10, reasoning_level: 'high' },
+  )
+  assert.equal(fluxInput.image_url, 'https://fal.media/start.png')
+  assert.equal(fluxInput.end_image_url, 'https://fal.media/end.png')
+})
+
+test('mergeFalParams omits aspect_ratio and resolution defaults when image_size is set', () => {
+  const seedream = resolveModel('seedream-5-5', 'image', false)
+  assert.deepEqual(
+    falModule.mergeFalParams(seedream.defaults, {
+      output_format: 'png',
+      background: 'auto',
+      image_size: 'auto_1K',
+    }),
+    {
+      output_format: 'png',
+      background: 'auto',
+      image_size: 'auto_1K',
+    },
+  )
+
+  const nano = resolveModel('nano-banana-3', 'image', false)
+  assert.deepEqual(
+    falModule.mergeFalParams(nano.defaults, { resolution: '2K' }),
+    {
+      aspect_ratio: 'auto',
+      resolution: '2K',
+      thinking_level: 'medium',
+      background: 'auto',
+      output_format: 'png',
+    },
+  )
 })
 

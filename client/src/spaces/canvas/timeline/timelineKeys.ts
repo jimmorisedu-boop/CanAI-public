@@ -30,6 +30,32 @@ export type TimelineCommand =
   | { kind: 'downloadFrame' }
   | { kind: 'close' }
 
+export interface TimelineKeyTargetLike {
+  tagName?: string
+  isContentEditable?: boolean
+  getAttribute?(name: string): string | null
+  closest?(selector: string): unknown
+}
+
+export function classifyTimelineKeyTarget(
+  target: TimelineKeyTargetLike | null | undefined,
+): { inInput: boolean; onNativeButton: boolean } {
+  if (!target) return { inInput: false, onNativeButton: false }
+  const tag = (target.tagName ?? '').toUpperCase()
+  const role = target.getAttribute?.('role') ?? null
+  const inInput = tag === 'INPUT'
+    || tag === 'TEXTAREA'
+    || tag === 'SELECT'
+    || Boolean(target.isContentEditable)
+    || role === 'textbox'
+    || Boolean(target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"]'))
+  const onNativeButton = tag === 'BUTTON'
+    || (tag === 'A' && Boolean(target.getAttribute?.('href')))
+    || role === 'button'
+    || Boolean(target.closest?.('button, a[href], [role="button"]'))
+  return { inInput, onNativeButton }
+}
+
 export interface TimelineKeyContext {
   defaultPrevented?: boolean
   repeat?: boolean

@@ -53,6 +53,8 @@ export interface FrameCaptureRecord {
   error?: string
   /** id созданного CanvasItem после commit. */
   resultItemId?: string
+  /** asset id результата после upload, если известен. */
+  resultAssetId?: string
   resultUrl?: string
   createdAt: number
   /** ключ дедупликации. */
@@ -74,7 +76,7 @@ export interface CaptureRunContext {
   signal: AbortSignal
 }
 
-export type FrameCaptureWork = (ctx: CaptureRunContext) => Promise<{ itemId?: string; url?: string }>
+export type FrameCaptureWork = (ctx: CaptureRunContext) => Promise<{ itemId?: string; url?: string; assetId?: string; decodedPts?: number }>
 
 let recordCursor = 0
 
@@ -88,6 +90,20 @@ export class FrameCaptureQueue {
   private records: FrameCaptureRecord[] = []
   private consumers = new Set<CaptureConsumer>()
   private runs = new Map<string, PendingRun>()
+  private pendingQueue: Array<{ record: FrameCaptureRecord; controller: AbortController }> = []
+  private activeCount = 0
+
+  constructor(private readonly maxConcurrent = 2) {}
+
+  private pump(): void {
+    while (this.activeCount < this.maxConcurrent && this.pendingQueue.length > 0) {
+      const next = this.pendingQueue.shift()!
+      const run = this.runs.get(next.record.id)
+      if (!run || run.signal !== next.controller || run.started || next.controller.signal.aborted) continue
+      this.activeCount += 1
+      void this.execute(next.record, next.controller)
+    }
+  }
 
   private emit(): void {
     const snapshot = [...this.records]
@@ -143,14 +159,19 @@ export class FrameCaptureQueue {
     this.records = [...this.records, record]
     const controller = new AbortController()
     this.runs.set(record.id, { signal: controller, work, started: false })
+    this.pendingQueue.push({ record, controller })
     this.emit()
-    void this.execute(record, controller)
+    this.pump()
     return { record, duplicate: false }
   }
 
   private async execute(record: FrameCaptureRecord, controller: AbortController): Promise<void> {
     const run = this.runs.get(record.id)
-    if (!run || run.signal !== controller || run.started) return
+    if (!run || run.signal !== controller || run.started) {
+      this.activeCount = Math.max(0, this.activeCount - 1)
+      this.pump()
+      return
+    }
     run.started = true
     // ⚠️ Отмена не останавливает декодер на лету: он доживает свой await и ещё
     // может сообщить фазу или результат. Если за это время кадр повторили
@@ -176,6 +197,8 @@ export class FrameCaptureQueue {
         phase: 'saved',
         resultItemId: result.itemId,
         resultUrl: result.url,
+        ...(result.assetId !== undefined ? { resultAssetId: result.assetId } : {}),
+        ...(result.decodedPts !== undefined && Number.isFinite(result.decodedPts) ? { decodedPts: result.decodedPts } : {}),
         error: undefined,
       })
     } catch (error) {
@@ -191,10 +214,12 @@ export class FrameCaptureQueue {
     } finally {
       // Запуск снимает ТОЛЬКО его хозяин: после повтора в `runs` лежит уже
       // чужая попытка, и стереть её значило бы лишить её отмены.
+      this.activeCount = Math.max(0, this.activeCount - 1)
       if (current()) {
         this.runs.delete(record.id)
         this.emit()
       }
+      this.pump()
     }
   }
 
@@ -207,10 +232,12 @@ export class FrameCaptureQueue {
     if (!rec || rec.phase === 'saved' || rec.phase === 'cancelled') return
     const run = this.runs.get(id)
     run?.signal.abort()
+    this.pendingQueue = this.pendingQueue.filter((entry) => entry.record.id !== id)
     // execute переведёт в cancelled после выброса; но чтобы статус обновился
     // мгновенно даже до выхода из await, помечаем сразу.
     this.patch(id, { phase: 'cancelled' })
     this.emit()
+    this.pump()
   }
 
   /**
@@ -224,13 +251,16 @@ export class FrameCaptureQueue {
     if (!rec || (rec.phase !== 'error' && rec.phase !== 'cancelled')) return
     const controller = new AbortController()
     this.runs.set(rec.id, { signal: controller, work, started: false })
+    this.pendingQueue = this.pendingQueue.filter((entry) => entry.record.id !== rec.id)
+    this.pendingQueue.push({ record: rec, controller })
     this.patch(rec.id, { phase: 'queued', error: undefined })
     this.emit()
-    void this.execute(rec, controller)
+    this.pump()
   }
 
   clear(): void {
     for (const run of this.runs.values()) run.signal.abort()
+    this.pendingQueue = []
     this.runs.clear()
     this.records = []
     this.emit()
@@ -241,8 +271,10 @@ export class FrameCaptureQueue {
   drop(id: string): void {
     const run = this.runs.get(id)
     run?.signal.abort()
+    this.pendingQueue = this.pendingQueue.filter((entry) => entry.record.id !== id)
     this.runs.delete(id)
     this.records = this.records.filter((r) => r.id !== id)
     this.emit()
+    this.pump()
   }
 }

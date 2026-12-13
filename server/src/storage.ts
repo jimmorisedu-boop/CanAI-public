@@ -2,13 +2,14 @@ import { createWriteStream } from 'node:fs'
 import { extForMime } from './mediaTypes'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
+import { workspaceMediaRoot } from './workspaceMediaPort.js'
 import path from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { config } from './config.js'
 import { downloadCandidates, isNetworkError } from './falCdn.js'
 import { downloadRemoteMedia, openSafeRemote, UploadTooLargeError } from './safeRemote.js'
-import { mediaFileName, mediaWritePath, resolveMediaIn, resolveMediaInAsync } from './mediaLayout.js'
+import { mediaFileName, mediaWritePathIn, resolveMediaIn, resolveMediaInAsync } from './mediaLayout.js'
 
 export { UploadTooLargeError } from './safeRemote.js'
 
@@ -64,14 +65,14 @@ export function mediaFilePath(src: string): string {
   // остаются файлы, записанные до раскладки, и те, чей перенос не удался
   // (занятое имя, файл открыт другой программой). Старые ссылки от раскладки
   // не портятся — в них по-прежнему только имя.
-  return resolveMediaIn(config.mediaDir, name)
+  return resolveMediaIn(workspaceMediaRoot(), name)
 }
 
 /** Асинхронная версия для запросных обработчиков: не блокирует event loop
  *  пересборкой индекса media на промахе. */
 export async function mediaFilePathAsync(src: string): Promise<string> {
   const name = mediaFileName(src)
-  return resolveMediaInAsync(config.mediaDir, name)
+  return resolveMediaInAsync(workspaceMediaRoot(), name)
 }
 
 export function dataUrlToBuffer(dataUrl: string): { buffer: Buffer; mime: string } {
@@ -87,7 +88,7 @@ export async function saveBuffer(
 ): Promise<{ url: string; mime: string }> {
   const ext = extForMime(mime)
   const fileName = `${baseName}.${ext}`
-  const finalPath = await mediaWritePath(fileName)
+  const finalPath = await mediaWritePathIn(workspaceMediaRoot(), fileName)
   // tmp+rename: обрыв записи не оставляет в media битого файла
   await fs.writeFile(`${finalPath}.tmp`, buffer)
   await fs.rename(`${finalPath}.tmp`, finalPath)
@@ -131,7 +132,7 @@ export async function saveStream(
 ): Promise<{ url: string; mime: string }> {
   const ext = extForMime(mime)
   const fileName = `${baseName}.${ext}`
-  const finalPath = await mediaWritePath(fileName)
+  const finalPath = await mediaWritePathIn(workspaceMediaRoot(), fileName)
   const tmpPath = `${finalPath}.tmp`
 
   let received = 0
@@ -156,7 +157,7 @@ export async function saveStream(
 async function downloadOnce(url: string, baseName: string): Promise<{ url: string; mime: string }> {
   const result = await downloadRemoteMedia({
     url,
-    mediaDir: config.mediaDir,
+    mediaDir: workspaceMediaRoot(),
     baseName,
     maxBytes: MAX_REMOTE_BYTES,
   })

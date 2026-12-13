@@ -24,7 +24,8 @@ export function useWorkspaceCanvasDelivery(store: CanvasStore, projectKey: strin
     }
     void refresh()
     const unsubscribe = client.subscribeProject?.(projectRef, 0, () => { void refresh() })
-    const timer = setInterval(() => { void refresh() }, 2000)
+    const intervalMs = unsubscribe ? 15_000 : 4_000
+    const timer = setInterval(() => { void refresh() }, intervalMs)
     return () => { active = false; controller.abort(); unsubscribe?.(); clearInterval(timer) }
   }, [store, projectKey])
 }

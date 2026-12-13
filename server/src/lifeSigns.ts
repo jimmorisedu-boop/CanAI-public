@@ -83,21 +83,50 @@ export function startLifeSigns(deps: LifeSignsDeps = {}): () => void {
  * аварии. Выходим сами, иначе сигнал перестанет завершать процесс.
  */
 export function installExitNotes(
-  deps: { note?: (scope: string, message: string) => void; platform?: string } = {},
+  deps: {
+    note?: (scope: string, message: string) => void
+    platform?: string
+    onShutdown?: (signal: NodeJS.Signals) => void | Promise<void>
+    exit?: (code: number) => void
+    onProcess?: (event: string, listener: (...args: any[]) => void) => void
+  } = {},
 ): void {
   const note = deps.note ?? logNote
-  process.on('exit', (code) => {
+  const exit = deps.exit ?? ((code: number) => process.exit(code))
+  const register = deps.onProcess ?? ((event, listener) => {
+    process.on(event as NodeJS.Signals, listener)
+  })
+  register('exit', (code: number) => {
     note('life', code === 0 ? 'stopped' : `stopped, code ${code}`)
   })
   const platform = deps.platform ?? process.platform
+  let shuttingDown = false
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
-    process.on(signal, () => {
+    register(signal, () => {
       if (keepsRunning(signal, platform)) {
         note('life', `Received ${signal}, but the app window remains; continuing`)
         return
       }
+      const exitCode = signalExitCode(signal)
+      if (shuttingDown) {
+        exit(exitCode)
+        return
+      }
+      shuttingDown = true
       note('life', `stopped: ${signalReason(signal)} (${signal})`)
-      process.exit(signalExitCode(signal))
+      if (!deps.onShutdown) {
+        exit(exitCode)
+        return
+      }
+      const force = setTimeout(() => exit(exitCode), 10_000)
+      force.unref?.()
+      Promise.resolve()
+        .then(() => deps.onShutdown!(signal))
+        .catch(() => undefined)
+        .finally(() => {
+          clearTimeout(force)
+          exit(exitCode)
+        })
     })
   }
 }

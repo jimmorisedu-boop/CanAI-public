@@ -4,6 +4,7 @@ import { IconClose, IconNext, IconPrev } from '../../../ui/icons'
 import { isActiveModal, useModalFocus } from '../../../tablet/modalFocus'
 import type { CatalogModel } from '../../../types'
 import type { CanvasStore } from '../konva/canvasStore'
+import { runWithBoardLease } from '../konva/boardLeaseActions'
 import { isMarkDigit, markStep, MARK_COMMIT_MS } from '../konva/markInput'
 import type { CanvasItem } from '../konva/types'
 import { useContentVersion } from '../konva/useStore'
@@ -31,6 +32,7 @@ import { useT } from '../../../i18n/context.js'
  *  свой материал, а не про конкретное сравнение, и обязан переживать выход. */
 function useFaceThreshold(): [number, (value: number) => void] {
   const [threshold, setThreshold] = useState(DEFAULT_FACE_THRESHOLD)
+  const saveTimerRef = useRef<number | null>(null)
   useEffect(() => {
     let active = true
     api.getSettings()
@@ -42,25 +44,33 @@ function useFaceThreshold(): [number, (value: number) => void] {
       })
     return () => {
       active = false
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
     }
   }, [])
   const save = (value: number) => {
     setThreshold(value)
-    // Сохраняем молча: это ручка настройки, а не действие с последствиями.
-    api.getSettings()
-      .then((settings) => api.saveSettings(
-        settings.externalEditorPath,
-        undefined,
-        settings.optimiseLargeImages,
-        settings.confirmCostAboveUsd,
-        settings.assistantModelId,
-        undefined,
-        settings.shareLanAccess,
-        value,
-      ))
-      .catch(() => {
-        /* порог не сохранился — на текущем сравнении это не сказывается */
-      })
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null
+      // Сохраняем молча: это ручка настройки, а не действие с последствиями.
+      api.getSettings()
+        .then((settings) => api.saveSettings(
+          settings.externalEditorPath,
+          undefined,
+          settings.optimiseLargeImages,
+          settings.confirmCostAboveUsd,
+          settings.assistantModelId,
+          undefined,
+          settings.shareLanAccess,
+          value,
+        ))
+        .catch(() => {
+          /* порог не сохранился — на текущем сравнении это не сказывается */
+        })
+    }, 300)
   }
   return [threshold, save]
 }
@@ -163,6 +173,8 @@ export function CompareViewer({
    * три способа остаются — там наложение и есть главный приём.
    */
   const [layoutOverride, setLayoutOverride] = useState<CompareLayout | null>(null)
+  const playbackTimeRef = useRef(0)
+  const [muted, setMuted] = useState(false)
   const hasVideo = kinds.includes('video')
   // ⚠️ У ФОТО раскладка одна — наложение (решение пользователя 11.09.2026:
   // «при сравнении фото рядом не нужно»). Выбор, сделанный на видео, при
@@ -172,20 +184,39 @@ export function CompareViewer({
   // нём режим не выбирают, а он просто такой.
   const overlayMode: OverlayMode = hasVideo ? 'wipe' : mode
   useEffect(() => { setLayoutOverride(null) }, [session.baselineId, session.candidateIds.join(',')])
+  useEffect(() => { playbackTimeRef.current = 0 }, [session.baselineId, session.candidateIds.join(','), cursor])
+
+  const latestRef = useRef({
+    candidateCount: candidates.length,
+    layout,
+    overlayMode,
+    pushMarkDigit: (_digit: string) => {},
+    archiveCurrent: () => {},
+  })
+  latestRef.current = {
+    candidateCount: candidates.length,
+    layout,
+    overlayMode,
+    pushMarkDigit,
+    archiveCurrent,
+  }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
       // Tab/Esc и вложенный выбор лица принадлежат общему стеку диалогов.
       if (!dialogRef.current || !isActiveModal(dialogRef.current)) return
       if (event.defaultPrevented || event.isComposing) return
+      const target = event.target as HTMLElement | null
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) return
+      const latest = latestRef.current
       if (event.key === 'ArrowLeft') {
         event.preventDefault()
-        setCursor((prev) => wrapCursor(prev - 1, candidates.length))
+        setCursor((prev) => wrapCursor(prev - 1, latest.candidateCount))
         return
       }
       if (event.key === 'ArrowRight') {
         event.preventDefault()
-        setCursor((prev) => wrapCursor(prev + 1, candidates.length))
+        setCursor((prev) => wrapCursor(prev + 1, latest.candidateCount))
         return
       }
       // Пробел принадлежит РЕЖИМУ, а не просмотрщику вообще: в «Переключении»
@@ -198,14 +229,14 @@ export function CompareViewer({
         const onButton =
           event.target instanceof HTMLElement && event.target.closest('.compare-overlay button')
         if (onButton) event.preventDefault()
-        if (layout !== 'overlay' || overlayMode !== 'toggle') return
+        if (latest.layout !== 'overlay' || latest.overlayMode !== 'toggle') return
         event.preventDefault()
         setPeek(true)
         return
       }
       if (isMarkDigit(event.key)) {
         event.preventDefault()
-        pushMarkDigit(event.key)
+        latest.pushMarkDigit(event.key)
         return
       }
       if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -216,7 +247,7 @@ export function CompareViewer({
         // тот же Delete срабатывал у них как removeSelected и удалял с холста
         // ИСХОДНИК — молча, мимо архива (найдено прогоном 17.09.2026).
         event.stopImmediatePropagation()
-        archiveCurrent()
+        latest.archiveCurrent()
       }
     }
     // отпустили пробел — подглядка гаснет; blur страхует от «залипания»,
@@ -236,8 +267,7 @@ export function CompareViewer({
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', dropPeek)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidates.length, layout, cursor, mode])
+  }, [])
 
   const current = candidates[wrapCursor(cursor, candidates.length)]
 
@@ -282,15 +312,20 @@ export function CompareViewer({
   // Пока идёт, плашка честно говорит «считаю»: кнопки «включить» уже нет, а
   // делать вид, что ничего не происходит, нельзя.
   const [preparing, setPreparing] = useState(false)
+  const effectiveFaceState = preparing ? { kind: 'busy' as const } : faceState
+  const showFaceSimilarity =
+    effectiveFaceState.kind !== 'off'
+    && !(effectiveFaceState.kind === 'result' && effectiveFaceState.value.kind === 'no-face' && effectiveFaceState.value.where === 'both')
   async function enableFaceModels(): Promise<void> {
     if (preparing) return
     setPreparing(true)
     try {
       let state = await api.prepareFaceModels()
-      while (state.state === 'downloading') {
+      for (let attempt = 0; state.state === 'downloading' && attempt < 45; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 700))
         state = await api.faceModelsState()
       }
+      if (state.state === 'downloading') throw new Error(t('Face model download timed out'))
       if (state.state !== 'ready') throw new Error(state.message || t('Models did not download'))
       resetFaceSessions()
       setFaceAttempt((value) => value + 1)
@@ -314,7 +349,9 @@ export function CompareViewer({
     const step = markStep(markBufferRef.current, digit)
     markBufferRef.current = step.buffer
     markTargetRef.current = targetId
-    store.setMarks([targetId], step.mark, step.isFirstDigit)
+    runWithBoardLease(store, [targetId], () => {
+      store.setMarks([targetId], step.mark, step.isFirstDigit)
+    })
 
     if (markTimerRef.current !== null) window.clearTimeout(markTimerRef.current)
     if (step.commit) {
@@ -332,15 +369,19 @@ export function CompareViewer({
 
   function archiveCurrent(): void {
     if (!current) return
-    const moved = store.archiveItems([current.id])
-    if (moved === 0) return
-    notify({
-      kind: 'info',
-      message: t('Sent to Archive'),
-      action: { label: t('Cancel'), run: () => store.undo() },
+    const targetId = current.id
+    const total = candidates.length
+    runWithBoardLease(store, [targetId], () => {
+      const moved = store.archiveItems([targetId])
+      if (moved === 0) return
+      notify({
+        kind: 'info',
+        message: t('Sent to Archive'),
+        action: { label: t('Cancel'), run: () => store.undo() },
+      })
+      if (total <= 1) closeCompare()
+      else setCursor((prev) => wrapCursor(prev, total - 1))
     })
-    if (candidates.length <= 1) closeCompare()
-    else setCursor((prev) => wrapCursor(prev, candidates.length - 1))
   }
 
   if (!baseline || candidates.length === 0) {
@@ -469,11 +510,11 @@ export function CompareViewer({
               рядом с «Исходник» и «Кандидат» она обязана читаться как их
               продолжение — та же колонка подписи, тот же кегль. Своей рамки и
               фона у неё нет, тон несёт точка. */}
-          {faceState.kind !== 'off' && (
+          {showFaceSimilarity && (
             <div className="compare-role-row">
               <span className="compare-role">{t('Similarity')}</span>
               <FaceSimilarityChip
-                state={preparing ? { kind: 'busy' } : faceState}
+                state={effectiveFaceState}
                 threshold={threshold}
                 onThreshold={setThreshold}
                 onEnable={() => void enableFaceModels()}
@@ -541,11 +582,21 @@ export function CompareViewer({
             candidate={current}
             mode={overlayMode}
             showOptions={detailsOpen}
+            playbackTimeRef={playbackTimeRef}
+            muted={muted}
+            onMutedChange={setMuted}
             // подглядка на удержании пробела показывает противоположный кадр
             showBaseline={peek ? !showBaseline : showBaseline}
           />
         ) : (
-          <ComparePanelsView items={shown} labels={labels} showOptions={detailsOpen} />
+          <ComparePanelsView
+            items={shown}
+            labels={labels}
+            showOptions={detailsOpen}
+            playbackTimeRef={playbackTimeRef}
+            muted={muted}
+            onMutedChange={setMuted}
+          />
         )}
       </div>
         {picking && (

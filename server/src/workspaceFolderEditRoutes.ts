@@ -14,7 +14,7 @@ export function attachFolderEditRoutes(router: Router, options: {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new WorkspaceError('Invalid folder change', 400)
       if (action === 'settings') {
         if (Object.keys(body).some(key => key !== 'syncEdits') || typeof body.syncEdits !== 'boolean') throw new WorkspaceError('Invalid folder setting', 400)
-        return service.syncSetting(id, body.syncEdits)
+        return service.syncSetting(id, body.syncEdits, { background: true })
       }
       if (Object.keys(body).some(key => !['materialId', 'localChecksum', 'remoteRevision', 'choice'].includes(key))
         || typeof body.materialId !== 'string' || typeof body.localChecksum !== 'string' || !/^[a-f0-9]{64}$/u.test(body.localChecksum)

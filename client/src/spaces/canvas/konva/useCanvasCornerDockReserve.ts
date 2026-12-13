@@ -86,20 +86,38 @@ export function useCanvasCornerDockReserve(
       setReserve((current) => current === next ? current : next)
     }
 
+    let frame = 0
+    const scheduleUpdate = () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        update()
+      })
+    }
+
     if (typeof ResizeObserver === 'function') {
-      resizeObserver = new ResizeObserver(update)
+      resizeObserver = new ResizeObserver(scheduleUpdate)
       resizeObserver.observe(canvas)
       if (dock) resizeObserver.observe(dock)
     }
     if (typeof MutationObserver === 'function') {
-      mutationObserver = new MutationObserver(update)
-      mutationObserver.observe(canvasMain, { childList: true, subtree: true })
+      mutationObserver = new MutationObserver(scheduleUpdate)
+      mutationObserver.observe(canvasMain, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style'],
+      })
     }
+    window.addEventListener('resize', scheduleUpdate)
     update()
+    scheduleUpdate()
 
     return () => {
+      window.removeEventListener('resize', scheduleUpdate)
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
+      if (frame) window.cancelAnimationFrame(frame)
     }
   }, [canvasRef, narrow, columnSelector])
 

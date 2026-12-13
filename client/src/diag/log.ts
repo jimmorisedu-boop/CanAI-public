@@ -92,8 +92,11 @@ export function logEvent(
     if (!wantsConsole(area, level)) return
     const method = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log
     const head = `[CanAI ${area}] ${event}`
-    if (entry.data) method(head, entry.data)
-    else method(head)
+    if (entry.data) {
+      let detail = ''
+      try { detail = JSON.stringify(entry.data) } catch { detail = String(entry.data) }
+      method(head, detail)
+    } else method(head)
   } catch {
     // консоли может не быть (headless-проверки)
   }
@@ -198,7 +201,13 @@ export function dumpLogText(header: Record<string, unknown> = {}): string {
 
 function safeLocation(): string {
   try {
-    return window.location.href
+    const href = window.location.href
+    try {
+      const parsed = new URL(href)
+      return `${parsed.origin}${parsed.pathname}`
+    } catch {
+      return href.split(/[?#]/)[0] ?? ''
+    }
   } catch {
     return ''
   }

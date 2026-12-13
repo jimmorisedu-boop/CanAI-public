@@ -58,6 +58,19 @@ test('ordinary file quotes do not silently admit execution of project scripts',(
   assert.deepEqual(request.rows,[['Maximum model calls','4']])
 })
 
+test('folder image quote names selected paths and discloses visual transfer',()=>{
+  const request=assistantCostConfirmation({costUsd:.2,workspaceAgent:{supported:true,maxCalls:4,estimatedCostUsd:.2,quoteId:'folder-image',folderImageSelection:'sole',folderImages:[{path:'refs/logo.jpg',name:'logo.jpg',bytes:82000,mime:'image/jpeg'}]}} as PromptChatEstimate)
+  assert.ok(request.rows?.some(row=>row[0]==='Folder image references'&&row[1]==='1: refs/logo.jpg'))
+  assert.match(request.detail??'',/listed folder image files are sent/u)
+  assert.match(request.detail??'',/separate approved media action/u)
+})
+
+test('ambiguous folder image quote keeps transfer pending',()=>{
+  const request=assistantCostConfirmation({costUsd:.2,workspaceAgent:{supported:true,maxCalls:4,estimatedCostUsd:.2,quoteId:'folder-image-ambiguous',folderImageSelection:'ambiguous',folderImageCandidates:[{path:'refs/a.jpg',name:'a.jpg',bytes:82000,mime:'image/jpeg'},{path:'refs/b.png',name:'b.png',bytes:90000,mime:'image/png'}]}} as PromptChatEstimate)
+  assert.ok(request.rows?.some(row=>row[0]==='Folder image candidates'&&row[1]==='2'))
+  assert.match(request.detail??'',/No folder image is sent yet/u)
+})
+
 test('path-task quote explains private move/delete proposals and review before Apply', () => {
   const request = assistantCostConfirmation({ costUsd: .2, workspaceAgent: { supported: true, maxCalls: 24, estimatedCostUsd: .2, quoteId: 'paths', pathOperations: true, draftEnabled: true } } as PromptChatEstimate)
   assert.match(request.detail ?? '', /renaming, moving and deleting/u)

@@ -1,6 +1,56 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { workspaceAgentAvailable } from './useAssistantWorkspace'
+import {
+  loadDisabledWorkspaceProjects,
+  saveDisabledWorkspaceProjects,
+  usesFileAgentForMessage,
+  workspaceAgentAvailable,
+} from './useAssistantWorkspace'
+import type { PromptChatMessage } from './promptChatTypes'
+
+test('connected boards prepare visual briefs and their original choices in the same canvas conversation', () => {
+  const brief = 'Сделай ролик «Актибио» по ТЗ из презентаций в папке проекта.'
+  const last: PromptChatMessage = { id: 'answer', role: 'assistant', text: '', status: 'done', createdAt: 1,
+    originalSelection: { version: 1, status: 'ambiguous', query: brief, candidates: [] } }
+  assert.equal(usesFileAgentForMessage(true, 'local', true, brief, []), false)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'делаем', [last]), false)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'Возьми Пэкшоты.pptx/slides-2/image12.png', [last]), false)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, brief + ' Сохрани шот-лист в файл.', [last]), true)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'Create shots.md in the folder and run checks.', []), true)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'Напиши сценарий ролика по брифу и раскадровку.', []), false)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'Сделай полный разбор презентаций и видео.', [last]), false)
+  assert.equal(usesFileAgentForMessage(true, 'local', false, brief, []), true)
+  assert.equal(usesFileAgentForMessage(true, 'cloud', true, brief, []), false)
+  assert.equal(usesFileAgentForMessage(true, 'cloud', true, 'изучи папку и пойми что от нас просят', []), false)
+  assert.equal(usesFileAgentForMessage(true, 'cloud', true, brief + ' Сохрани шот-лист в файл.', [last]), true)
+  assert.equal(usesFileAgentForMessage(true, 'cloud', false, brief, []), true)
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'делаем', []), false)
+  const agentTurn: PromptChatMessage = { id: 'ws-1', role: 'assistant', text: '', status: 'done', createdAt: 2, workspaceAgent: true }
+  assert.equal(usesFileAgentForMessage(true, 'local', true, 'давай', [agentTurn]), true)
+  assert.equal(usesFileAgentForMessage(true, 'cloud', true, 'давай', [agentTurn]), true)
+})
+
+test('folder toggle disabled state persists in localStorage across reloads', t => {
+  const storage = new Map<string, string>()
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) },
+    },
+  })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous)
+    else delete (globalThis as { localStorage?: unknown }).localStorage
+  })
+
+  assert.equal(loadDisabledWorkspaceProjects().size, 0)
+  saveDisabledWorkspaceProjects(new Set(['project-a']))
+  const loaded = loadDisabledWorkspaceProjects()
+  assert.equal(loaded.has('project-a'), true)
+  assert.equal(loaded.has('project-b'), false)
+})
 import { askAssistant, attachmentFromSelection } from './assistantAsk'
 import { promptChatStore } from './promptChatStore'
 

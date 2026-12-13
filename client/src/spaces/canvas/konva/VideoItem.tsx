@@ -54,6 +54,7 @@ export const VideoItem = memo(function VideoItem({
   store,
   draggable,
   selected,
+  visible = true,
   viewScale = 1,
 }: ItemProps & { viewScale?: number }) {
   const t = useT()
@@ -222,7 +223,7 @@ export const VideoItem = memo(function VideoItem({
 
   // Клавиши выделенного клипа — общие с GIF (useMediaPlayerInput).
   useMediaPlayerHotkeys({
-    enabled: Boolean(selected && video),
+    enabled: Boolean(selected && visible && video),
     onToggle: () => {
       if (playing) playback?.pause()
       else playback?.start()

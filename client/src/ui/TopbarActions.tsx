@@ -76,6 +76,7 @@ export function TopbarActions({
       : t('fal.ai key, external editor, and other app settings.')}>
       <button type="button" className="tab settings-button icon-btn" aria-label={t('Settings')} onClick={onSettings}>
         <IconSettings />
+        {compact && <span>{t('Settings')}</span>}
         {missingComponents.length > 0 && <span className="settings-dot" aria-hidden="true" />}
       </button>
     </Tooltip>

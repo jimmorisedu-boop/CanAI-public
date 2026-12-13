@@ -7,11 +7,11 @@
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) {
-  --assistant-text-size: var(--text-panel-title);
+  --assistant-text-size: 16px;
   --assistant-line-height: 1.6;
   --assistant-reading-width: min(68ch, 640px);
   box-sizing: border-box;
-  width: min(880px, calc(100% - 32px));
+  width: min(var(--assistant-dock-width, 800px), calc(100% - 32px));
   max-width: calc(100% - 32px);
   min-width: 0;
 }
@@ -69,7 +69,7 @@
 .prompt-dock.has-assistant:not(.is-collapsed) .action-dock-mode-tabs {
   flex: none;
   min-width: 0;
-  max-width: calc(100% - 80px);
+  max-width: calc(100% - 152px);
   margin-right: 0;
 }
 
@@ -97,10 +97,10 @@
 
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-collapse-btn,
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-clear-btn {
-  width: var(--control-h-compact);
-  min-width: var(--control-h-compact);
-  height: var(--control-h-compact);
-  min-height: var(--control-h-compact);
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
   border-radius: var(--radius-control);
 }
 
@@ -167,11 +167,14 @@
   font-weight: 400;
   line-height: var(--assistant-line-height);
   scrollbar-gutter: stable;
+  scroll-padding-block: var(--space-4);
+  overflow-x: hidden;
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-assistant-turn {
   width: 100%;
   max-width: var(--assistant-reading-width);
+  margin-inline: auto;
   margin-bottom: var(--space-4);
 }
 
@@ -220,6 +223,7 @@
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .chat-paragraph {
+  margin-bottom: var(--space-4);
   line-height: inherit;
   text-wrap: pretty;
 }
@@ -270,6 +274,15 @@
   font-size: var(--assistant-text-size);
   font-weight: 400;
   line-height: var(--assistant-line-height);
+  white-space: pre-wrap;
+}
+
+.prompt-chat-reply > .prompt-chat-result {
+  margin-block: var(--space-4);
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .prompt-chat-result-actions button {
+  min-height: 44px;
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources {
@@ -317,7 +330,7 @@
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-composer .prompt-input-wrap textarea {
   box-sizing: border-box;
   min-height: var(--control-h-emphasis);
-  max-height: clamp(96px, 26dvh, 240px);
+  max-height: clamp(80px, 20dvh, 180px);
   overflow-x: hidden;
   overflow-y: auto;
   padding: var(--space-3) var(--space-4);
@@ -417,8 +430,6 @@
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources details[open] {
   width: 100%;
-  max-height: 168px;
-  overflow-y: auto;
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-compact);
@@ -432,7 +443,17 @@
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources details > button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  justify-content: flex-start;
   margin: 0 var(--space-1) var(--space-1) 0;
+}
+
+.prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources .assistant-folder-reference-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(108px, 100%), 1fr));
 }
 
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources section {
@@ -444,12 +465,16 @@
 .prompt-dock.has-assistant:not(.is-collapsed) .assistant-project-sources summary {
   display: inline-flex;
   align-items: center;
+  gap: var(--space-1);
   min-height: var(--control-h-mini);
   margin-bottom: 0;
   padding: 0 var(--space-2);
+  border: 1px solid var(--border);
   border-radius: var(--radius-compact);
-  color: var(--text-3);
+  background: var(--surface-solid);
+  color: var(--text-2);
   font-size: var(--text-micro);
+  font-weight: 500;
   line-height: 1;
 }
 

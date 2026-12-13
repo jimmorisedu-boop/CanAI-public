@@ -95,6 +95,19 @@ else
 fi
 
 # ── 2. Зависимости — по хешу lock-файла ───────────────────────────
+deps_need_sync() {
+  local pkg="$1"
+  local lock="$ROOT/$pkg/package-lock.json"
+  local modules_dir="$ROOT/$pkg/node_modules"
+  local marker="$modules_dir/.canai-lock.sha256"
+  [ -f "$lock" ] || return 1
+  local lock_hash
+  lock_hash="$(shasum -a 256 "$lock" | awk '{print $1}')"
+  local marker_hash=""
+  [ -f "$marker" ] && marker_hash="$(cat "$marker")"
+  [ ! -d "$modules_dir" ] || [ "$marker_hash" != "$lock_hash" ]
+}
+
 sync_deps() {
   local pkg="$1"
   local lock="$ROOT/$pkg/package-lock.json"
@@ -111,7 +124,11 @@ sync_deps() {
     print -r -- "$lock_hash" > "$marker"
   fi
 }
-sync_deps server
+
+server_deps_need_sync=0
+if deps_need_sync server; then
+  server_deps_need_sync=1
+fi
 
 # ── 3. Сборка интерфейса, если исходники новее ────────────────────
 DIST="$ROOT/client/dist/index.html"
@@ -199,9 +216,34 @@ find_free_port() {  # начальный порт → основной и пла
 # Отпечаток серверного кода: по нему приложение понимает, что установлено
 # обновление и работающий сервер устарел.
 server_fingerprint() {
-  { find "$ROOT/server/src" -type f -print0 | sort -z | xargs -0 shasum -a 256
-    shasum -a 256 "$ROOT/server/package.json" "$ROOT/server/package-lock.json"
-  } 2>/dev/null | shasum -a 256 | awk '{print $1}'
+  node - "$ROOT/server" <<'NODE' 2>/dev/null
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const serverRoot = process.argv[2];
+const entries = [];
+function collect(dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) collect(full);
+    else if (ent.isFile()) {
+      const rel = path.relative(serverRoot, full).split(path.sep).join('/');
+      const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+      entries.push(`${rel}=${hash}`);
+    }
+  }
+}
+collect(path.join(serverRoot, 'src'));
+for (const meta of ['package.json', 'package-lock.json']) {
+  const full = path.join(serverRoot, meta);
+  if (fs.existsSync(full)) {
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
+    entries.push(`${meta}=${hash}`);
+  }
+}
+entries.sort();
+process.stdout.write(crypto.createHash('sha256').update(entries.join('\n')).digest('hex'));
+NODE
 }
 export CANAI_SERVER_FINGERPRINT="$(server_fingerprint || true)"
 
@@ -241,12 +283,53 @@ NODE
   return 1
 }
 
+known_info="$(node - "$CONTROL" "$REQUESTED_PORT" <<'NODE' 2>/dev/null || true
+const fs = require('fs');
+try {
+  const control = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  const port = Number(control.port);
+  if (
+    control.version === 1 &&
+    Number.isInteger(port) && port >= 1 && port <= 65535 &&
+    port !== Number(process.argv[3]) &&
+    typeof control.instanceId === 'string' && control.instanceId.trim()
+  ) {
+    process.stdout.write(`${port}:${control.instanceId}`);
+  }
+} catch {}
+NODE
+)"
+if [ -n "$known_info" ]; then
+  known_port="${known_info%%:*}"
+  known_instance_id="${known_info#*:}"
+  if port_busy "$known_port"; then
+    known_status="$(status_json "$known_port")"
+    if [ -n "$known_status" ]; then
+      known_meta="$(print -r -- "$known_status" | node -e 'try{const b=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write([b.instanceId||"",b.serverFingerprint||"",b.mockMode?"1":""].join("|"));}catch{}' 2>/dev/null || true)"
+      known_status_id="${known_meta%%|*}"
+      known_rest="${known_meta#*|}"
+      known_fingerprint="${known_rest%%|*}"
+      known_mock="${known_rest#*|}"
+      if [ "$known_status_id" = "$known_instance_id" ]; then
+        if [ "$server_deps_need_sync" -eq 0 ] && [ -z "$known_mock" ] && [ -n "$known_fingerprint" ] && [ "$known_fingerprint" = "$CANAI_SERVER_FINGERPRINT" ]; then
+          say "CanAI is already running on its fallback port; opening it in the browser."
+          say "Address: http://127.0.0.1:$known_port. A second instance is not needed."
+          [ "$NO_BROWSER" -eq 0 ] && open "http://127.0.0.1:$known_port"
+          exit 0
+        fi
+        say "Found an older CanAI instance on the fallback port; shutting it down safely."
+        request_shutdown "$known_port" || die "The old server did not release its port. Close it manually and try again."
+      fi
+    fi
+  fi
+fi
+
 if port_busy "$REQUESTED_PORT"; then
   status_body="$(status_json "$REQUESTED_PORT")"
   if [ -n "$status_body" ]; then
     fingerprint="$(print -r -- "$status_body" | node -e 'try{const b=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(b.serverFingerprint||"");}catch{}' 2>/dev/null || true)"
     mock="$(print -r -- "$status_body" | node -e 'try{const b=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(b.mockMode?"1":"");}catch{}' 2>/dev/null || true)"
-    if [ -z "$mock" ] && [ "$fingerprint" = "$CANAI_SERVER_FINGERPRINT" ]; then
+    if [ "$server_deps_need_sync" -eq 0 ] && [ -z "$mock" ] && [ -n "$fingerprint" ] && [ "$fingerprint" = "$CANAI_SERVER_FINGERPRINT" ]; then
       say "CanAI is already running; opening it in the browser."
       say "Address: http://127.0.0.1:$REQUESTED_PORT. A second instance is not needed."
       [ "$NO_BROWSER" -eq 0 ] && open "http://127.0.0.1:$REQUESTED_PORT"
@@ -259,6 +342,8 @@ if port_busy "$REQUESTED_PORT"; then
   fi
 fi
 
+sync_deps server
+
 SELECTED_PORTS="$(find_free_port "$REQUESTED_PORT")" \
   || die "No free app port pair was found starting at $REQUESTED_PORT."
 PORT_SELECTED="${SELECTED_PORTS%%:*}"
@@ -270,6 +355,7 @@ URL="http://127.0.0.1:$PORT"
 # Лаунчер всегда запускает production: переменная могла остаться от ручного
 # npm run dev и не должна воскресить демонстрационный режим.
 unset CANAI_MOCK
+[ -n "${NODE_ENV:-}" ] || export NODE_ENV=production
 
 print -r -- ""
 say "Starting… The browser will open at $URL, when the app is ready."
@@ -334,9 +420,10 @@ log_server_line() {
 # всё хорошо, и оставляет файл с причиной, стеками и памятью, когда плохо.
 node_report_dir="$DATA_ROOT/logs"
 mkdir -p "$node_report_dir" 2>/dev/null || true
+safe_report_dir=${node_report_dir//\"/\\\"}
 case "$NODE_OPTIONS" in
   (*--report-on-fatalerror*) ;;
-  (*) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--report-on-fatalerror --report-directory=$node_report_dir" ;;
+  (*) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--report-on-fatalerror --report-directory=\"$safe_report_dir\"" ;;
 esac
 
 # ── 5. Прокси ─────────────────────────────────────────────────────
@@ -364,6 +451,7 @@ quick_failures=0
 # копию — одно падение оборачивалось задвоенной доской. На НОВЫЙ адрес (порт
 # успели занять) смотреть некому, там браузер открываем.
 opened_url=""
+watcher=""
 while true; do
   if [ "$opened_url" != "$URL" ]; then
     if [ "$NO_BROWSER" -eq 0 ]; then
@@ -377,7 +465,7 @@ while true; do
   npm --prefix server run start
   exit_code=$?
   set -e
-  if [ -n "$watcher" ]; then kill "$watcher" 2>/dev/null || true; fi
+  if [ -n "$watcher" ]; then kill "$watcher" 2>/dev/null || true; watcher=""; fi
   # ⚠️ Записываем ЛЮБОЙ конец сервера, включая обычный. В этом весь смысл:
   # если строки нет, а сервер записал сигнал — значит закрыли само окно и оно
   # унесло лаунчер с собой. Если строка есть — сервер ушёл сам, а лаунчер его

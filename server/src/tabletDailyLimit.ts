@@ -71,13 +71,14 @@ function rollover(state: DailyCount, today: string): DailyCount {
  * за сегодня исчерпан. Собственный замок модуля не даёт двум одновременным
  * запросам проскочить лимит.
  */
-export async function takeLocalGenerationFromTablet(limit: number, now = new Date()): Promise<boolean> {
+export async function takeLocalGenerationFromTablet(limit: number, now = new Date(), count = 1): Promise<boolean> {
   if (!(limit > 0)) return true // лимит выключен — всегда можно
+  const units = Math.max(1, Math.floor(count))
   const today = localDateKey(now)
   return withCounterLock(async () => {
     const state = rollover(await readCounter(), today)
-    if (state.count >= limit) return false
-    state.count += 1
+    if (state.count + units > limit) return false
+    state.count += units
     await writeState(state)
     return true
   })

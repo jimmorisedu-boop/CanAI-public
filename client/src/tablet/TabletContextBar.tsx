@@ -8,6 +8,7 @@ import {
   IconExpand,
   IconResize,
   IconGrid,
+  IconLink,
   IconPin,
   IconSketch,
   IconSound,
@@ -29,6 +30,14 @@ import { TabletArrangeControls } from './TabletArrangeControls'
 import { tabletSystemMessage } from './tabletSystemMessage'
 import { useBoardHistory } from './boardHistory'
 import { hits } from '../ui/hotkeys'
+import { runWithBoardLease } from '../spaces/canvas/konva/boardLeaseActions'
+import { useCanvasTheme } from '../spaces/canvas/konva/canvasTheme'
+import {
+  INK_SWATCHES,
+  inkSizesForTool,
+  resolveInkColor,
+  worldStrokeSize,
+} from '../spaces/canvas/konva/inkPalette'
 import { useT } from '../i18n/context.js'
 
 
@@ -47,6 +56,7 @@ const ICONS: Record<ContextAction, React.ReactNode> = {
   front: <IconToFront size={19} />,
   back: <IconToBack size={19} />,
   download: <IconDownload size={19} />,
+  'copy-link': <IconLink size={19} />,
   archive: <IconArchive size={19} />,
   delete: <IconTrash size={19} />,
 }
@@ -58,6 +68,7 @@ export function TabletContextBar({
   items,
   selectionRect,
   busyNote,
+  canCopyLink = false,
   onAction,
   onDetails,
 }: {
@@ -65,15 +76,21 @@ export function TabletContextBar({
   items: CanvasItem[]
   selectionRect: DOMRect | null
   busyNote?: string | null
+  canCopyLink?: boolean
   onAction(action: InspectorAction, items: CanvasItem[]): void
   onDetails?(id: string): void
 }) {
   const t = useT()
+  const theme = useCanvasTheme()
   const history = useBoardHistory()
   const ref = useRef<HTMLDivElement>(null)
   const more = useAnchor()
   const arrange = useAnchor()
+  const inkStyle = useAnchor()
   const [box, setBox] = useState<{ left: number; top: number; side: 'above' | 'below' | 'sheet' } | null>(null)
+  const inkOnly = items.length > 0 && items.every((item) => item.kind === 'ink')
+  const firstInk = inkOnly ? items[0]?.ink : undefined
+  const inkIds = items.map((item) => item.id)
   const { primary, overflow } = contextActionsFor(items)
   const mutationBlockReason = ''
 
@@ -174,6 +191,27 @@ export function TabletContextBar({
         {items.length === 1 && (items[0].prompt || items[0].modelId) && onDetails && <button
           type="button" className="tablet-context-action" aria-label={t('Generation settings')} title={t('Generation settings')}
           onClick={() => onDetails(items[0].id)}><IconMagic size={19} /></button>}
+        {items.length === 1 && canCopyLink && <button
+          type="button" className="tablet-context-action" aria-label={t('Copy link')} title={t('Copy link')}
+          onClick={() => onAction('copy-link', items)}><IconLink size={19} /></button>}
+        {inkOnly && firstInk && (
+          <button
+            type="button"
+            className="tablet-context-action tablet-context-ink-btn"
+            aria-label={t('Style')}
+            title={t('Style')}
+            aria-haspopup="dialog"
+            aria-expanded={Boolean(inkStyle.anchor)}
+            disabled={false}
+            onClick={inkStyle.open}
+          >
+            <span
+              className={`ink-swatch-dot${firstInk.color === 'auto' ? ' is-auto' : ''}`}
+              style={firstInk.color === 'auto' ? undefined : { backgroundColor: resolveInkColor(firstInk.color, theme) }}
+            />
+            <span>{t('Style')}</span>
+          </button>
+        )}
         {primary.slice(0, 3).map((action) => {
           const disabled = false
           const actionLabel = t(labelOf(action))
@@ -204,6 +242,60 @@ export function TabletContextBar({
         )}
         {busyNote && <span className="tablet-context-progress" role="status">{tabletSystemMessage(busyNote, t('Working…'))}</span>}
       </div>
+
+      {inkStyle.anchor && inkOnly && firstInk && (
+        <TabletPopover
+          anchor={inkStyle.anchor}
+          align="center"
+          label={t('Style')}
+          fallbackSheet
+          avoidRect={selectionRect}
+          onClose={inkStyle.close}
+        >
+          <div className="tablet-context-ink-popover">
+            <div className="tablet-ink-colors" role="group" aria-label={t('Stroke color')}>
+              {INK_SWATCHES.map((swatch) => {
+                const isAuto = swatch.id === 'auto'
+                const resolved = resolveInkColor(swatch.id, theme)
+                const selected = items.every((item) => item.ink?.color === swatch.id)
+                return (
+                  <button
+                    key={swatch.id}
+                    type="button"
+                    className={`tablet-ink-swatch${isAuto ? ' is-auto' : ''}${selected ? ' on' : ''}`}
+                    aria-label={t(swatch.label)}
+                    aria-pressed={selected}
+                    onClick={() => runWithBoardLease(store, inkIds, () => store.updateInkStyle(inkIds, { color: swatch.id }))}
+                  >
+                    <span
+                      className={isAuto ? 'ink-swatch-dot is-auto' : 'ink-swatch-dot'}
+                      style={isAuto ? undefined : { backgroundColor: resolved }}
+                    />
+                  </button>
+                )
+              })}
+            </div>
+            <div className="tablet-ink-sizes" role="group" aria-label={t('Stroke size')}>
+              {inkSizesForTool(firstInk.tool).map((screenSize, idx) => {
+                const targetWorld = worldStrokeSize(screenSize, store.getCamera().scale)
+                const selected = Math.abs(firstInk.size - targetWorld) < targetWorld * 0.22
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    className={`tablet-ink-size${selected ? ' on' : ''}`}
+                    aria-label={t(['Thin', 'Medium', 'Thick', 'Extra thick'][idx] ?? 'Medium')}
+                    aria-pressed={selected}
+                    onClick={() => runWithBoardLease(store, inkIds, () => store.updateInkStyle(inkIds, { size: targetWorld }))}
+                  >
+                    <span className="ink-size-dot" style={{ width: [6, 9, 13, 17][idx] ?? 9, height: [6, 9, 13, 17][idx] ?? 9 }} />
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </TabletPopover>
+      )}
 
       {arrange.anchor && (
         <TabletPopover

@@ -158,8 +158,6 @@
   color: var(--accent-text);
 }
 
-.ask:not(:disabled):active { transform: translateY(1px); }
-
 .ask:disabled {
   opacity: 0.4;
   cursor: default;
@@ -187,10 +185,6 @@
 .generate:not(:disabled):hover {
   background: var(--accent-hover);
   box-shadow: none;
-}
-
-.generate:not(:disabled):active {
-  transform: translateY(1px);
 }
 
 .price-badge {

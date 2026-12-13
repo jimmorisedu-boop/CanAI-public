@@ -200,6 +200,11 @@ export function restoreSessionDraft(input: {
   const { draft, current, target, catalog } = input
   const model = restoredDraftModel(draft, catalog)
   if (!canApplyDraft(current)) {
+    if (current.pane === 'assistant') {
+      if (draft.kind) target.applyKind(draft.kind)
+      if (model) target.chooseModel(model.modelId, model.params, draft.kind)
+      return
+    }
     // Набранный здесь текст не трогаем, но модель и её ручки относятся к
     // общей полке и продолжают сеанс — если тип генерации тот же.
     if (model && canApplyDraftSettings(current, draft)) {

@@ -10,6 +10,7 @@ import {
   IconDuplicate,
   IconExpand,
   IconResize,
+  IconLink,
   IconPin,
   IconSound,
   IconText,
@@ -55,6 +56,7 @@ const ICONS: Record<InspectorAction, React.ReactNode> = {
   front: <IconToFront size={20} />,
   back: <IconToBack size={20} />,
   download: <IconDownload size={20} />,
+  'copy-link': <IconLink size={20} />,
   archive: <IconArchive size={20} />,
   delete: <IconTrash size={20} />,
 }

@@ -23,6 +23,8 @@ function describeWriter(writer: LastWriter): string {
       return `it was written by another tab ${shortKey(writer.key)} (revision ${writer.base})`
     case 'server':
       return 'The server placed the result on the board'
+    case 'mcp':
+      return 'An external MCP client updated the board'
     case 'external':
       return 'Board file was changed outside the app'
     default:

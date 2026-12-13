@@ -18,7 +18,7 @@ import { generationGate, type GenerationGate } from '../generationGate.js'
 import { jobs, type Job } from '../jobs.js'
 import { mediaFileName, resolveMediaIn } from '../mediaLayout.js'
 import { mimeForExt } from '../mediaTypes.js'
-import { cancelJobById, persistAndEnqueueJob } from '../runner.js'
+import { cancelJobById, persistAndEnqueueJob, type CancelJobOutcome } from '../runner.js'
 import {
   artifactForRef,
   digest,
@@ -66,6 +66,7 @@ export interface AgentGenerationJob {
 export interface AgentGenerationJobRunner {
   create(input: {
     taskId: string
+    projectId?: string
     operationId: string
     kind: 'image' | 'video' | 'audio'
     prompt: string
@@ -74,13 +75,14 @@ export interface AgentGenerationJobRunner {
     params: Record<string, unknown>
   }): Promise<{ jobId: string }>
   get(jobId: string): Promise<AgentGenerationJob | undefined> | AgentGenerationJob | undefined
-  cancel(jobId: string): Promise<void>
+  cancel(jobId: string): Promise<CancelJobOutcome | void>
 }
 
 export interface AgentGenerationBrokerOptions {
   journal: AgentTaskJournal
   catalog: AgentGenerationCatalogSource
   mediaDir?: string
+  storageScope?: string
   provider?: AgentGenerationJobRunner
   generationGate?: GenerationGate
   connectionReady?: () => boolean
@@ -198,12 +200,13 @@ function actualCostMicros(job: AgentGenerationJob, fallback: number): number | n
   return Math.ceil(job.chargedAmountUsd * 1_000_000)
 }
 
-const defaultRunner: AgentGenerationJobRunner = {
+function defaultGenerationRunner(storageScope?: string): AgentGenerationJobRunner { return {
   async create(input): Promise<{ jobId: string }> {
     // Job IDs are persisted in the jobs store and also become native media
     // basenames in the existing mock runner.  Keep this ID deterministic for
     // replay, but filesystem-safe on Windows (stableScopedId's `:` is not).
-    const job = jobs.create(input.kind, input.prompt, input.refs, input.model.id, input.params, undefined, false, stableJobId(input.taskId, input.operationId))
+    const job = jobs.create(input.kind, input.prompt, input.refs, input.model.id, input.params, undefined, Boolean(storageScope), stableJobId(input.taskId, input.operationId))
+    if (storageScope) {job.workspaceMediaScope = storageScope;job.workspaceProjectId=input.projectId;job.workspaceTaskId=input.taskId}
     // The normal desktop route remains local-fal.  An explicit CANAI_MOCK
     // process uses the existing runner's deterministic mock lane so focused
     // broker tests can exercise durable jobs without a provider or key.
@@ -216,10 +219,10 @@ const defaultRunner: AgentGenerationJobRunner = {
     const job = jobs.get(jobId)
     return job ? structuredClone(job) : undefined
   },
-  async cancel(jobId): Promise<void> {
-    await cancelJobById(jobId)
+  async cancel(jobId): Promise<CancelJobOutcome> {
+    return await cancelJobById(jobId, { allowInternal: true })
   },
-}
+} }
 
 function operationOf(task: AgentTaskRecord, operationId: string): AgentGenerationOperation | undefined {
   return task.generationOperations?.find((operation) => operation.operationId === operationId)
@@ -243,7 +246,7 @@ export class AgentGenerationBroker {
   private readonly taskOperationLocks = new Map<string, Promise<void>>()
 
   constructor(private readonly options: AgentGenerationBrokerOptions) {
-    this.runner = options.provider ?? defaultRunner
+    this.runner = options.provider ?? defaultGenerationRunner(options.storageScope)
     this.gate = options.generationGate ?? generationGate
     this.now = options.now ?? Date.now
     this.connectionReady = options.connectionReady ?? (() => false)
@@ -410,20 +413,40 @@ export class AgentGenerationBroker {
         continue
       }
       try {
-        await this.runner.cancel(operation.jobId)
+        const outcome = await this.runner.cancel(operation.jobId)
+        if (outcome === 'not-found') throw new Error('Generation job not found for cancellation')
+        const latestJob = outcome === 'cancelled' || outcome === 'already-final'
+          ? await this.runner.get(operation.jobId)
+          : undefined
+        const unsubmittedCancelled = Boolean(
+          latestJob
+          && !(operation.providerRequestId && operation.providerRequestId !== operation.jobId)
+          && !latestJob.falRequestId
+          && !latestJob.paidResult
+          && latestJob.status === 'error'
+          && latestJob.error === 'Cancelled',
+        )
         await this.options.journal.mutate(task.taskId, (entry) => {
           const currentOperation = entry.generationOperations?.find((item) => item.operationId === operation.operationId)
           const budget = entry.generationBudget
           const spend = entry.spendBudget
-          if (!currentOperation || !budget || !['submitted', 'uncertain'].includes(currentOperation.status)) return
+          if (!currentOperation || !budget || !['reserved', 'submitted', 'uncertain'].includes(currentOperation.status)) return
           currentOperation.status = 'cancelled'
           currentOperation.error = { code: 'GENERATION_CANCELLED', message: 'Runner confirmed cancellation; a late paid result may still be reconciled', retryable: true }
           currentOperation.updatedAt = this.now()
+          if (unsubmittedCancelled && (!currentOperation.providerRequestId || currentOperation.providerRequestId === currentOperation.jobId)) {
+            const ledger = spend ?? budget
+            ledger.reservedMicros = Math.max(0, ledger.reservedMicros - currentOperation.reservedMicros)
+            currentOperation.reservedMicros = 0
+          }
           if (spend) {
-            spend.status = 'blocked'
+            spend.status = sharedSpendStatusFor(spend, [
+              ...(entry.llmOperations ?? []),
+              ...(entry.generationOperations ?? []),
+            ])
             syncSpendBudget(entry)
           } else {
-            budget.status = 'blocked'
+            budget.status = statusFor(budget, entry.generationOperations ?? [])
           }
         }, { type: 'generation.cancelled', payload: { operationId: operation.operationId, jobId: operation.jobId } })
       } catch {
@@ -627,7 +650,7 @@ export class AgentGenerationBroker {
         await this.markFailure(task.taskId, operationId, { code: 'GENERATION_OUTCOME_UNCERTAIN', message: 'Generation operation already stopped; resubmission is forbidden', retryable: true }, true)
         throw new AgentToolError('GENERATION_OUTCOME_UNCERTAIN', 'Generation operation already stopped; resubmission is forbidden', true)
       }
-      const submitted = await this.runner.create({ taskId: task.taskId, operationId, kind, prompt: spec.prompt!, refs: mediaRefs, model, params })
+      const submitted = await this.runner.create({ taskId: task.taskId, projectId:task.projectRef.id, operationId, kind, prompt: spec.prompt!, refs: mediaRefs, model, params })
       if (!submitted || typeof submitted.jobId !== 'string' || !submitted.jobId.trim()) throw new AgentToolError('GENERATION_OUTCOME_UNCERTAIN', 'Runner did not return a durable job ID', true)
       const updated = await this.options.journal.mutate(task.taskId, (entry) => {
         const operation = operationOf(entry, operationId)
@@ -819,7 +842,7 @@ export class AgentGenerationBroker {
     await this.options.journal.mutate(taskId, (entry) => {
       const operation = operationOf(entry, operationId)
       const budget = entry.generationBudget
-      if (!operation || !budget || operation.status === 'succeeded') return { changed: false }
+      if (!operation || !budget || operation.status === 'succeeded' || operation.status === 'failed' || (operation.status === 'cancelled' && operation.reservedMicros === 0)) return { changed: false }
       const canRefundCall = refundUnsubmittedCall && operation.status === 'reserved' && !operation.providerRequestId
       if (holdReservation && operation.status === 'uncertain') return { changed: false }
       operation.status = holdReservation ? 'uncertain' : 'failed'

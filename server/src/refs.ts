@@ -133,7 +133,11 @@ export function applyRefTags(
 // разбором пользуется запуск макроса, а правила тут не косметические —
 // видео и звук принимаются ТОЛЬКО ссылкой на файл (инлайн раздул бы запрос),
 // путь с «..» не проходит вовсе.
-const MAX_REFS = 16
+// Seedance 2.5 reference-to-video accepts up to 50 multimodal inputs
+// (30 images + 10 videos + 10 audio).  Model-specific validation still
+// enforces each catalog entry's own limits; this transport ceiling must not
+// truncate a valid 2.5 request before that check runs.
+const MAX_REFS = 50
 const MAX_IMAGE_SRC = 30_000_000 // ~22 МБ картинки в base64
 const MAX_REF_TEXT = 8000
 const MAX_ASSET_DATAURL = 45_000_000 // ~33 МБ файла в base64
@@ -151,6 +155,7 @@ export function parseRefs(raw: unknown): IncomingRef[] | null {
         !item.src.startsWith('/media/')
         && !item.src.startsWith('data:image/')
         && !false
+        && !/^private-folder-media:[a-f0-9]{64}$/u.test(item.src)
       ) return null
       if (item.src.includes('..')) return null
       const width = typeof item.width === 'number' ? item.width : undefined

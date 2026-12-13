@@ -66,9 +66,30 @@ function causeText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+const FS_LOCK_BACKOFF_MS = [15, 30, 50, 80, 120, 160, 200] as const
+
+function isTransientFsLockError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES'
+}
+
+/** Retry transient Windows file-lock errors (EBUSY/EPERM/EACCES) with bounded backoff. */
+export async function retryFsLock<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn()
+    } catch (error) {
+      if (!isTransientFsLockError(error) || attempt >= FS_LOCK_BACKOFF_MS.length) {
+        throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, FS_LOCK_BACKOFF_MS[attempt]!))
+    }
+  }
+}
+
 async function readOptional(file: string): Promise<string | null> {
   try {
-    return await fs.readFile(file, 'utf8')
+    return await retryFsLock(() => fs.readFile(file, 'utf8'))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
@@ -80,7 +101,7 @@ async function restoreText(file: string, contents: string): Promise<void> {
   const temporary = `${file}.${randomUUID()}.recovery.tmp`
   try {
     await fs.writeFile(temporary, contents, 'utf8')
-    await fs.rename(temporary, file)
+    await retryFsLock(() => fs.rename(temporary, file))
   } finally {
     await fs.rm(temporary, { force: true }).catch(() => {})
   }

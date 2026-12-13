@@ -18,6 +18,8 @@ export interface BoardHolder {
   device: string
   since: number
   lastSeen: number
+  /** True when the holder connected from this computer rather than LAN tablet. */
+  local?: boolean
 }
 
 export interface BoardPresenceAnswer {
@@ -124,6 +126,7 @@ export function claimBoard(
   clientId: string,
   device: string,
   now: number = Date.now(),
+  local?: boolean,
 ): BoardPresenceAnswer {
   noteAttached(projectId, clientId, now)
   const previous = boardHolder(projectId, now)
@@ -132,6 +135,7 @@ export function claimBoard(
     device,
     since: previous?.clientId === clientId ? previous.since : now,
     lastSeen: now,
+    ...(local !== undefined ? { local } : {}),
   }
   holders.set(projectId, holder)
   return { holder, mine: true }
@@ -141,6 +145,12 @@ export function claimBoard(
  * Отметиться. Свободную доску heartbeat занимает сам — это и есть обычный
  * случай «открыл доску, никого нет». Занятую чужим не трогает: клиент увидит
  * чужого держателя и уйдёт в просмотр.
+ *
+ * `claimFree: false` — только отмечаться. Так отмечается видимая вкладка
+ * браузера, не получившая замок доски среди своих вкладок (замок на клиенте,
+ * см. boardTabLease): в одном браузере доску занимает только вкладка с замком,
+ * иначе при одновременном открытии двух окон обе услышали бы «твоя», и каждая
+ * вторая запись уехала бы в конфликтную копию.
  */
 export function heartbeatBoard(
   projectId: string,
@@ -148,6 +158,8 @@ export function heartbeatBoard(
   device: string,
   now: number = Date.now(),
   visible = true,
+  local?: boolean,
+  claimFree = true,
 ): BoardPresenceAnswer {
   // Отмечаем ОТКРЫТОСТЬ всегда — и у спрятанной вкладки тоже.
   noteAttached(projectId, clientId, now)
@@ -159,10 +171,13 @@ export function heartbeatBoard(
     return { holder: boardHolder(projectId, now), mine: false }
   }
   const holder = boardHolder(projectId, now)
-  if (!holder) return claimBoard(projectId, clientId, device, now)
+  if (!holder) {
+    return claimFree ? claimBoard(projectId, clientId, device, now, local) : { holder: null, mine: false }
+  }
   if (holder.clientId !== clientId) return { holder, mine: false }
   holder.lastSeen = now
   holder.device = device
+  if (local !== undefined) holder.local = local
   return { holder, mine: true }
 }
 
@@ -183,6 +198,15 @@ export function releaseBoard(
     return { holder: null, mine: false }
   }
   return { holder, mine: false }
+}
+
+/** Все доски, открытые хоть где-нибудь (включая свёрнутые вкладки). */
+export function listAttachedBoardIds(now: number = Date.now()): string[] {
+  const out: string[] = []
+  for (const projectId of [...attached.keys()]) {
+    if (boardAttached(projectId, now)) out.push(projectId)
+  }
+  return out
 }
 
 /** Для галереи: на карточке видно, что доска открыта на другом устройстве. */
@@ -212,7 +236,12 @@ export function boardPresenceSummary(
   }
 }
 
-/** Только для тестов: между проверками память не должна протекать. */
+/** Remove all presence tracking for a board (e.g. when moved to Trash). */
+export function clearBoardPresence(projectId: string): void {
+  holders.delete(projectId)
+  attached.delete(projectId)
+}
+
 /** Только для тестов: между проверками память не должна протекать. */
 export function resetBoardPresence(): void {
   holders.clear()

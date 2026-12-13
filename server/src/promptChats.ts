@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { config } from './config.js'
 import { SHAPE_ID_RE } from './promptChatTypes.js'
+import { containsInlineData } from './promptChatValidation.js'
 
 const promptChatsDir = path.join(path.dirname(config.projectFile), 'prompt-chats')
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/
@@ -80,14 +81,6 @@ function isFiniteOptionalNumber(value: unknown): value is number | undefined {
   return value === undefined || (typeof value === 'number' && Number.isFinite(value) && value >= 0)
 }
 
-function containsInlineData(value: unknown): boolean {
-  try {
-    return JSON.stringify(value).toLowerCase().includes('data:')
-  } catch {
-    return true
-  }
-}
-
 function isAttachment(value: unknown): value is PromptChatAttachment {
   if (!value || typeof value !== 'object') return false
   const raw = value as Partial<PromptChatAttachment>
@@ -97,6 +90,7 @@ function isAttachment(value: unknown): value is PromptChatAttachment {
     (raw.kind !== 'image' && raw.kind !== 'video' && raw.kind !== 'text' && raw.kind !== 'audio') ||
     !isShortString(raw.label, 500)
   ) return false
+  if (raw.kind === 'audio' && typeof raw.src !== 'string') return false
   if (raw.src !== undefined) {
     if (
       typeof raw.src !== 'string' ||

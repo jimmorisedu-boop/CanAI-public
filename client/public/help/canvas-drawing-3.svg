@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Draw with Apple Pencil or touch on tablet</title>
+  <desc id="desc">Tap Draw in the tablet top bar. Pencil draws automatically while one finger pans, or toggle Draw with finger.</desc>
+  <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+  <rect x="44" y="24" width="552" height="312" rx="22" fill="#ffffff" stroke="#d8dce0"/>
+  <rect x="64" y="42" width="512" height="42" rx="10" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="84" y="68" font-family="Arial, sans-serif" font-size="14" font-weight="500" fill="#17181a">Board</text>
+  <rect x="336" y="49" width="70" height="28" rx="8" fill="#17181a"/>
+  <text x="371" y="67" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#ffffff">Draw</text>
+  <rect x="414" y="49" width="70" height="28" rx="8" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="449" y="67" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#17181a">Hide</text>
+  <rect x="492" y="49" width="70" height="28" rx="8" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="527" y="67" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#17181a">Export</text>
+  <path d="M 136 164 C 218 124, 342 132, 424 176" fill="none" stroke="#d33f21" stroke-width="5" stroke-linecap="round"/>
+  <path d="M 152 204 L 382 204" fill="none" stroke="#2f8f6f" stroke-opacity="0.38" stroke-width="20" stroke-linecap="round"/>
+  <rect x="108" y="256" width="424" height="52" rx="14" fill="#f6f7f8" stroke="#d8dce0"/>
+  <text x="150" y="287" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#17181a">Pen</text>
+  <text x="206" y="287" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#17181a">Marker</text>
+  <text x="262" y="287" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" fill="#17181a">Eraser</text>
+  <circle cx="312" cy="282" r="8" fill="#d33f21"/>
+  <circle cx="336" cy="282" r="8" fill="#2b6fe0"/>
+  <rect x="360" y="268" width="96" height="28" rx="8" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="408" y="286" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#17181a">Pencil only</text>
+  <rect x="466" y="268" width="54" height="28" rx="8" fill="#17181a"/>
+  <text x="493" y="286" text-anchor="middle" font-family="Arial, sans-serif" font-size="11" fill="#ffffff">Done</text>
+</svg>

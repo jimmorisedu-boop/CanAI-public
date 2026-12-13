@@ -72,6 +72,6 @@ test('модель, не принимающая столько референс�
 test('компьютер и планшет передают доску в отправку вопроса', () => {
   for (const file of ['PromptBar.tsx', '../../tablet/TabletPrompt.tsx']) {
     const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8')
-    assert.match(source, /boardMemoryEnabled[^\n]*\n\s*\}\), \(\) => store\.getItems\(\)(?:, assistantWorkspace\.enabled)?\)/, file)
+    assert.match(source, /boardMemoryEnabled:[^\n]*\n\s*\}[^\n)]*\),\s*\(\) => store\.getItems\(\),/, file)
   }
 })

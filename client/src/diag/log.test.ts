@@ -52,3 +52,29 @@ test('выгрузка читается глазами и содержит со�
   assert.match(text, /правка отклонена/)
   assert.match(text, /Недопустимый jobId pending/)
 })
+
+test('url query/hash и секреты внутри строк и ошибок редактируются в журнале', () => {
+  assert.equal(sanitizeLogValue('ws://host:8787/socket?token=secret-jwt#frag'), 'ws://host:8787/socket?…')
+  assert.equal(sanitizeLogValue('https://site.test/board#secret=123'), 'https://site.test/board#…')
+  const sanitizedMsg = sanitizeLogValue(new Error('GET wss://relay.test/ws?token=abc failed with Authorization: Bearer topsecret_123 and Cookie: sid=xyz; pin=9999')) as { error: string; message: string }
+  assert.ok(!sanitizedMsg.message.includes('topsecret_123'), sanitizedMsg.message)
+  assert.ok(!sanitizedMsg.message.includes('sid=xyz'), sanitizedMsg.message)
+  assert.ok(!sanitizedMsg.message.includes('token=abc'), sanitizedMsg.message)
+  assert.ok(!sanitizedMsg.message.includes('9999'), sanitizedMsg.message)
+
+  clearLog()
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { location: { href: 'https://canai.local/board?token=secret&pin=1234#frag' } },
+  })
+  try {
+    const dumped = dumpLogText()
+    assert.match(dumped, /URL: https:\/\/canai\.local\/board/)
+    assert.ok(!dumped.includes('token=secret'), dumped)
+    assert.ok(!dumped.includes('#frag'), dumped)
+  } finally {
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})

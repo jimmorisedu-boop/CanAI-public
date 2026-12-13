@@ -58,9 +58,9 @@
   line-height: 1;
   cursor: pointer;
 }
-.help-tabs button:hover,
-.help-categories button:hover,
-.help-related-links button:hover { color: var(--text); background: var(--surface-2); }
+.help-tabs button:hover:not(:disabled):not([aria-disabled='true']),
+.help-categories button:hover:not(:disabled):not([aria-disabled='true']),
+.help-related-links button:hover:not(:disabled):not([aria-disabled='true']) { color: var(--text); background: var(--surface-2); }
 .help-tabs button.active,
 .help-categories button.active { color: var(--accent-text); border-color: var(--accent-soft-border); background: var(--accent-soft); }
 .help-tabs button:focus-visible,
@@ -94,7 +94,7 @@
   font-size: var(--text-body);
 }
 .help-search input:focus { border-color: var(--accent-soft-border); outline: 3px solid var(--accent-soft); outline-offset: 1px; }
-.help-categories { display: flex; gap: var(--space-1); overflow-x: auto; padding-bottom: 2px; }
+.help-categories { display: flex; flex-wrap: wrap; gap: var(--space-1); padding-bottom: 2px; }
 .help-categories button { white-space: nowrap; }
 
 .help-layout {

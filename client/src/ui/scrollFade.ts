@@ -59,11 +59,24 @@ export function useScrollFade(ref: RefObject<HTMLElement | null>, enabled: boole
     element.addEventListener('scroll', update, { passive: true })
     // React вешает wheel пассивно — отменить прокрутку страницы оттуда нельзя.
     element.addEventListener('wheel', onWheel, { passive: false })
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    let rafId = 0
+    const scheduleUpdate = () => {
+      if (typeof requestAnimationFrame !== 'function') {
+        update()
+        return
+      }
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        update()
+      })
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleUpdate)
     observer?.observe(element)
     // Шрифт догружается после первой отрисовки, и ширина подписей меняется.
     void document.fonts?.ready.then(update).catch(() => {})
     return () => {
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       element.removeEventListener('scroll', update)
       element.removeEventListener('wheel', onWheel)
       observer?.disconnect()

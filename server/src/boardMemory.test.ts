@@ -79,3 +79,24 @@ test('extractBoardMemory: accurately detects preferred GPT Image model and recen
   assert.match(formatted, /Девушка в белой футболке/u)
   assert.match(formatted, /Серия кадров для осеннего лукбука/u)
 })
+
+test('extractBoardMemory ignores freehand ink items in totals and context', () => {
+  const memory = extractBoardMemory([
+    {
+      id: 'ink-1',
+      kind: 'ink',
+      w: 100,
+      h: 40,
+    },
+    {
+      id: 'ink-2',
+      kind: 'ink',
+      w: 150,
+      h: 80,
+    },
+  ])
+  assert.equal(memory.totalItems, 0)
+  assert.equal(memory.imageCount, 0)
+  assert.equal(memory.textCount, 0)
+  assert.match(formatBoardMemoryForContext(memory), /The canvas is empty/u)
+})

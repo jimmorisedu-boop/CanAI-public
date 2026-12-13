@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import type { CanvasStore } from '../konva/canvasStore'
 import type { CanvasItem } from '../konva/types'
 import type { CanvasMediaUploader } from '../konva/cropApply'
+import type { VideoFrame } from '../konva/videoFrameReader'
 import { FrameCaptureQueue, type FrameCaptureRecord } from './frameCaptureQueue'
-import { makeFrameCaptureWork } from './captureWorker'
+import { makeFrameCaptureWork, type FrameCacheEntry } from './captureWorker'
+import { canonicalCaptureKey } from './timelineCanvasMath'
 import { boardMediaUploader, getBoardUploadTarget } from '../konva/boardUploader'
 import {
   NO_SELECTION,
@@ -55,6 +57,13 @@ export function useFrameCapture(
   // Очередь живёт, пока есть цель (клип). Новый клип — новая очередь: снимки
   // прошлой правки не должны ни липнуть к этой полке, ни тратиться повторно.
   const queue = useMemo(() => new FrameCaptureQueue(), [item?.id])
+  const decodedFrames = useMemo(() => new Map<string, VideoFrame>(), [item?.id])
+
+  const frameCacheFor = (key: string): FrameCacheEntry => ({
+    get: () => decodedFrames.get(key),
+    set: (frame: VideoFrame) => { decodedFrames.set(key, frame) },
+    clear: () => { decodedFrames.delete(key) },
+  })
 
   useEffect(() => {
     const unsubscribe = queue.subscribe((next) => setRecords(next))
@@ -62,7 +71,10 @@ export function useFrameCapture(
   }, [queue])
 
   // снятие с доски / закрытие режима — отменяем всё, что ещё едет
-  useEffect(() => () => queue.clear(), [queue])
+  useEffect(() => () => {
+    decodedFrames.clear()
+    queue.clear()
+  }, [decodedFrames, queue])
 
   const uploader = opts?.upload ?? boardMediaUploader()
 
@@ -73,6 +85,11 @@ export function useFrameCapture(
     capture: (time) => {
       if (!item) return null
       const board = getBoardUploadTarget()?.id
+      const key = canonicalCaptureKey(
+        { source: item.id, assetId: item.assetId, checksum: item.assetChecksum, revision: item.assetRevision },
+        undefined,
+        time,
+      )
       const outcome = captureOutcome(queue.enqueue(
         {
           itemId: item.id,
@@ -87,6 +104,7 @@ export function useFrameCapture(
           video: undefined,
           upload: uploader,
           board,
+          frameCache: frameCacheFor(key),
         }),
       ))
       setSelection(selectionAfterCapture(queue, outcome))
@@ -96,14 +114,27 @@ export function useFrameCapture(
     select: (id) => setSelection(selectionOf(queue, id)),
     retry: (id) => {
       if (!item) return
+      const rec = queue.getRecords().find((r) => r.id === id)
       queue.retry(id, makeFrameCaptureWork(store, item, {
         video: undefined,
         upload: uploader,
         board: getBoardUploadTarget()?.id,
+        ...(rec ? { frameCache: frameCacheFor(rec.dedupKey) } : {}),
       }))
     },
-    cancel: (id) => queue.cancel(id),
-    drop: (id) => queue.drop(id),
-    clearSaved: () => queue.clear(),
+    cancel: (id) => {
+      const rec = queue.getRecords().find((r) => r.id === id)
+      if (rec) decodedFrames.delete(rec.dedupKey)
+      queue.cancel(id)
+    },
+    drop: (id) => {
+      const rec = queue.getRecords().find((r) => r.id === id)
+      if (rec) decodedFrames.delete(rec.dedupKey)
+      queue.drop(id)
+    },
+    clearSaved: () => {
+      decodedFrames.clear()
+      queue.clear()
+    },
   }
 }

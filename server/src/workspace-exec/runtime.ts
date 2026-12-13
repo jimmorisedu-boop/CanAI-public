@@ -14,7 +14,13 @@ export class WorkspaceExecRuntime {
   private prepared?: Promise<string>
   constructor(private readonly root = path.join(config.runtimeDir, 'workspace-exec')) {}
   async helper(): Promise<string> {
-    this.prepared ??= this.compile()
+    if (!this.prepared) {
+      const pending = this.compile().catch((error) => {
+        if (this.prepared === pending) this.prepared = undefined
+        throw error
+      })
+      this.prepared = pending
+    }
     return this.prepared
   }
   private async compile(): Promise<string> {
@@ -81,6 +87,11 @@ export class WorkspaceExecRuntime {
     }
     const target = path.join(targetDir, path.basename(source))
     await safePath(work, path.relative(work, target).split(path.sep).join('/'), true, true)
+    if(program==='node'){
+      const preload=path.join(targetDir,'sandbox-node-preload.cjs'),bytes=await fs.readFile(new URL('./sandbox-node-preload.cjs',import.meta.url))
+      await safePath(work,'.canai-runtime/node/sandbox-node-preload.cjs',true,true)
+      if(!await fs.readFile(preload).then(current=>hash(current)===hash(bytes)).catch(()=>false))await fs.writeFile(preload,bytes)
+    }
     const sourceHash = hash(await fs.readFile(source))
     if (await fs.readFile(target).then(bytes => hash(bytes) === sourceHash).catch(() => false)) return target
     await fs.rm(target, { force: true })
@@ -95,7 +106,8 @@ export class WorkspaceExecRuntime {
       ComSpec: path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
       npm_config_cache: path.join(work, '.canai-home', 'npm-cache'),
       npm_config_update_notifier: 'false',
-      NODE_OPTIONS: '--preserve-symlinks --preserve-symlinks-main',
+      NODE_OPTIONS: '--preserve-symlinks --preserve-symlinks-main'+(path.basename(executable).toLowerCase()==='node.exe'?' --require='+JSON.stringify(path.join(path.dirname(executable),'sandbox-node-preload.cjs').replace(/\\/gu,'/')):''),
+      CANAI_WORKSPACE_SANDBOX: 'windows-appcontainer',
       NODE_DISABLE_COMPILE_CACHE: '1',
       NODE_ENV: 'production', NO_COLOR: '1', PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1',
     }

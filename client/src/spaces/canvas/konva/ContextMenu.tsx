@@ -7,6 +7,7 @@ import {
   IconDownload,
   IconFit,
   IconImage,
+  IconLink,
   IconOpenExternal,
   IconPaste,
   IconClose,
@@ -22,7 +23,7 @@ import {
   IconVideo,
 } from '../../../ui/icons'
 import { requestImageEdit } from '../editorBus'
-import { startComparePicking } from '../compare/compareBus'
+import { openCompareViewer, startComparePicking } from '../compare/compareBus'
 import { setCropTarget } from '../cropBus'
 import { setSketchTarget } from '../sketchBus'
 import { showErrorToast, showToast } from '../toastBus'
@@ -58,12 +59,14 @@ export function ContextMenu({
   menu,
   viewport,
   onAdd,
+  onCopyItemLink,
   onClose,
 }: {
   store: CanvasStore
   menu: MenuState
   viewport: { w: number; h: number }
   onAdd: (kind: 'image' | 'video' | 'text', world: { x: number; y: number }) => void
+  onCopyItemLink?: (itemId: string) => void
   onClose: () => void
 }) {
   const t = useT()
@@ -196,7 +199,9 @@ export function ContextMenu({
 
   const selectedItems = store.getSelectedItems()
   const hasMultiSelection = selectedItems.length > 1
-  const hasMarkedSelection = selectedItems.some((i) => i.mark != null)
+  const hasExportableSelection = selectedItems.some((i) => i.kind !== 'link' && i.kind !== 'ink')
+  const hasArchivableSelection = (selectedItems.length > 1 ? selectedItems : item ? [item] : []).some((i) => i.kind !== 'ink')
+  const hasMarkedSelection = selectedItems.some((i) => i.mark != null && i.kind !== 'ink')
   // Гасим только то, что и правда держит ЖИВОЙ коллега: у него объект помечен
   // «Занято: имя». Своя аренда тут ни при чём — её берёт само действие.
   const canMutateTarget = !menu.itemId || store.looksEditable([menu.itemId])
@@ -228,6 +233,12 @@ export function ContextMenu({
                 <span className="mi-label">{t('Copy')}</span>
                 <kbd>Ctrl+C</kbd>
               </button>
+              {!hasMultiSelection && onCopyItemLink && (
+                <button className="add-menu-item" onClick={() => run(() => onCopyItemLink(item.id))}>
+                  <IconLink size={16} />
+                  <span className="mi-label">{t('Copy link')}</span>
+                </button>
+              )}
               {item.kind === 'text' && (
                 <button className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => store.autoFitText(item.id))}>
                   <IconFit size={16} />
@@ -272,8 +283,24 @@ export function ContextMenu({
               )}
               {(item.kind === 'image' || item.kind === 'video') && (
                 /* исходник назначается тем, что с него начинают: щёлкнул
-                   правой по той картинке, от которой пляшешь */
-                <button className="add-menu-item" onClick={() => run(() => startComparePicking(item.id))}>
+                   правой по той картинке, от которой пляшешь; если выделено 2+
+                   медиа — открываем сравнение сразу */
+                <button
+                  className="add-menu-item"
+                  onClick={() => run(() => {
+                    const visuals = store.getSelectedItems().filter(
+                      (entry) => (entry.kind === 'image' || entry.kind === 'video') && Boolean(entry.src),
+                    )
+                    if (visuals.length >= 2 && visuals.some((entry) => entry.id === item.id) && item.src) {
+                      openCompareViewer(
+                        item.id,
+                        visuals.filter((entry) => entry.id !== item.id).map((entry) => entry.id),
+                      )
+                    } else {
+                      startComparePicking(item.id)
+                    }
+                  })}
+                >
                   <IconCompare size={16} />
                   <span className="mi-label">{t('Compare with…')}</span>
                   <kbd>Q</kbd>
@@ -298,7 +325,7 @@ export function ContextMenu({
               )}
             </>
           )}
-          {hasMultiSelection && (
+          {hasMultiSelection && hasExportableSelection && (
             <button className="add-menu-item" onClick={() => run(() => void downloadSelectionZip())}>
               <IconDownload size={16} />
               <span className="mi-label">{t('Download selection (ZIP)')}</span>
@@ -322,11 +349,13 @@ export function ContextMenu({
               <div className="add-menu-divider" />
               {/* до этого в архив можно было попасть ТОЛЬКО перетаскиванием на
                   плитку — жест, о котором нельзя догадаться (F-16) */}
-               <button className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned(archiveTargets(store, item.id), () => { archiveSelection(store, archiveTargets(store, item.id)) })}>
-                <IconArchive size={16} />
-                <span className="mi-label">{t('To Archive')}</span>
-                <kbd>Shift+Del</kbd>
-              </button>
+              {hasArchivableSelection && (
+                <button className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned(archiveTargets(store, item.id), () => { archiveSelection(store, archiveTargets(store, item.id)) })}>
+                  <IconArchive size={16} />
+                  <span className="mi-label">{t('To Archive')}</span>
+                  <kbd>Shift+Del</kbd>
+                </button>
+              )}
                <button className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.bringToFront([...store.getSelectedIds()]))}>
                 <IconToFront size={16} />
                 <span className="mi-label">{t('Bring to front')}</span>

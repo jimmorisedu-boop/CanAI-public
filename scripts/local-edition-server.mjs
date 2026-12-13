@@ -41,12 +41,10 @@ const MIXED_SERVER_FILES = new Set([
   'server/src/canvasActionRouteErrors.ts',
   'server/src/canvasActionPreparationService.ts',
   'server/src/generationGate.ts',
-  'server/src/index.ts',
   'server/src/jobWait.ts',
   'server/src/jobs.ts',
   'server/src/projectRoutes.ts',
   'server/src/refs.ts',
-  'server/src/routes.ts',
   'server/src/runner.ts',
   'server/src/jobRefsGuard.ts',
   'server/src/jobRefsGuard.test.ts',
@@ -58,10 +56,12 @@ const MIXED_SERVER_FILES = new Set([
   'server/src/canvasActionRoutes.test.ts',
   'server/src/canvasDelivery.test.ts',
   'server/src/idempotency.test.ts',
+  'server/src/remoteAccess.test.ts',
   'server/src/diagnosticReport.test.ts',
   'server/src/loginBrowser.ts',
   'server/src/idempotency.ts',
   'server/src/generationQueue.test.ts',
+  'server/src/promptChatStorage.test.ts',
   'server/src/promptChatDelivery.ts',
   'server/src/agents/runtime.ts',
   'server/src/agents/tool-results.ts',
@@ -226,37 +226,6 @@ function removeIfBlock(text, condition) {
 function removeElseIfBlock(text, condition) {
   const escaped = condition.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   return removeBalancedBlock(text, new RegExp(`else[ \\t]+if[ \\t]*\\(${escaped}[^)]*\\)[ \\t]*\\{`, 'u'))
-}
-
-function transformIndex(text) {
-  let output = text
-  for (const specifier of [
-    'cloudRoute',
-    'cloudWarmup',
-    'cloudBoardGateway',
-    'cloudAccountRuntime',
-    'cloudWorkspaceFolders',
-    'cloudBoardCache',
-    'personalDraftRuntime',
-  ]) output = removeImport(output, specifier)
-  output = output.replace(/^[ \t]*import \{ startRemoteServer, stopRemoteServer \} from '\.\/remoteRuntime\.js'\r?\n/mu, "import { startRemoteServer, stopRemoteServer } from './remoteRuntime.js'\n")
-  output = output.replace(/^[ \t]*await initGenerationTransport\(\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*await personalDraftRuntime\.start\(\)\r?\n/mu, '')
-  output = output.replace(/  \/\/ Запомненная[\s\S]*?  await ensureMediaDir\(\)\r?\n/u, '  await ensureMediaDir()\n')
-  output = output.replace(/  \/\/ Туннель до сервера команды:[\s\S]*?  await ensureMediaDir\(\)\r?\n/u, '  await ensureMediaDir()\n')
-  output = output.replace(/  \/\/ Дорога пересматривается:[\s\S]*?  await ensureMediaDir\(\)\r?\n/u, '  await ensureMediaDir()\n')
-  output = output.replace(/  const cloudBoardGateway = attachCloudBoardGateway\([\s\S]*?\r?\n  \}\)\r?\n  const shutdown/u, '  const shutdown')
-  output = output.replace(/^[ \t]*cloudMirror\.stop\(\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*cloudWorkspaceFolders\.dispose\(\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*void cloudWorkspaceFolders\.start\(\)\.catch\([^\r\n]+\r?\n/mu, '')
-  output = output.replace(/^[ \t]*await cloudBoardGateway\.close\(\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*logError\('shutdown-cloud-board', error\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*await cloudTabletPairing\.stop\(\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*logError\('shutdown-cloud-tablet-pairing', error\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*await personalDraftRuntime\.stop\(\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*logError\('shutdown-personal-drafts', error\)\r?\n/mu, '')
-  output = output.replace(/^[ \t]*cloudMirror\.start\(\)\r?\n/mu, '')
-  return output
 }
 
 function transformRefs(text) {
@@ -460,7 +429,7 @@ function transformCanvasActionPreparationService(text) {
 }
 
 function transformJobWait() {
-  return `import type { Job } from './jobs.js'\n\nexport const MAX_JOB_WAIT_MS = 20_000\nexport const MAX_WAITED_JOBS = 100\n\nexport function publicLocalJob(job: Job): Record<string, unknown> {\n  const { refs: _refs, internal: _internal, canvasActionPrompt: _canvasActionPrompt, ...rest } = job\n  const publicJob = rest as Record<string, unknown>\n  delete publicJob.falEndpoint\n  delete publicJob.falRequestId\n  delete publicJob.paidResult\n  const target = job.target\n  if (target?.kind === 'canvas-action') {\n    delete publicJob.target\n    delete publicJob.params\n    delete publicJob.model\n    delete publicJob.accountCloudQuote\n    delete publicJob.falEndpoint\n    delete publicJob.falRequestId\n    delete publicJob.paidResult\n    delete publicJob.cloudJobId\n  }\n  return publicJob\n}\n\nexport function jobVersion(job: Record<string, unknown>): string {\n  const result = job.result && typeof job.result === 'object' ? job.result as Record<string, unknown> : null\n  return JSON.stringify([job.status ?? null, job.progressText ?? job.progress ?? null, job.error ?? null, result ? [result.url ?? null, result.text ?? null, result.assetId ?? null] : null])\n}\n\nexport interface JobWaitEntry {\n  id: string\n  version: string\n  job?: Record<string, unknown>\n  missing?: true\n}\n\nexport interface JobWaitDeps {\n  local(id: string): Job | undefined\n  allLocal(): Job[]\n  now(): number\n  sleep(ms: number): Promise<void>\n}\n\nexport async function waitForJobs(ids: readonly string[], seen: Readonly<Record<string, string>>, waitMs: number, deps: JobWaitDeps, signal?: { readonly aborted: boolean }): Promise<JobWaitEntry[]> {\n  const deadline = deps.now() + Math.min(Math.max(0, waitMs), MAX_JOB_WAIT_MS)\n  for (;;) {\n    const entries = ids.map((id) => {\n      const job = deps.local(id)\n      return job && !job.internal\n        ? { id, version: jobVersion(publicLocalJob(job)), job: publicLocalJob(job) }\n        : { id, version: 'missing', missing: true as const }\n    })\n    if (entries.some((entry) => entry.version !== seen[entry.id]) || deps.now() >= deadline || signal?.aborted) return entries\n    await deps.sleep(100)\n  }\n}\n`
+  return `import type { Job } from './jobs.js'\n\nexport const MAX_JOB_WAIT_MS = 20_000\nexport const MAX_WAITED_JOBS = 100\n\nexport function publicLocalJob(job: Job): Record<string, unknown> {\n  const { refs: _refs, internal: _internal, canvasActionPrompt: _canvasActionPrompt, ...rest } = job\n  const publicJob = rest as Record<string, unknown>\n  delete publicJob.mediaReviewJobs\n  delete publicJob.mediaReviewParent\n  delete publicJob.mediaReviewPhase\n  delete publicJob.workspaceMediaScope\n  delete publicJob.workspaceProjectId\n  delete publicJob.workspaceTaskId\n  delete publicJob.falEndpoint\n  delete publicJob.falRequestId\n  delete publicJob.paidResult\n  const target = job.target\n  if (target?.kind === 'canvas-action') {\n    delete publicJob.target\n    delete publicJob.params\n    delete publicJob.model\n    delete publicJob.accountCloudQuote\n    delete publicJob.falEndpoint\n    delete publicJob.falRequestId\n    delete publicJob.paidResult\n    delete publicJob.cloudJobId\n    delete publicJob.partialReply\n    delete publicJob.progressSteps\n  } else if (target?.kind === 'prompt-chat' || target?.kind === 'prompt-chat-compaction') {\n    delete publicJob.target\n    delete publicJob.params\n  } else if (publicJob.params && typeof publicJob.params === 'object' && !Array.isArray(publicJob.params) && 'system_prompt' in publicJob.params) {\n    const { system_prompt: _systemPrompt, ...safeParams } = publicJob.params as Record<string, unknown>\n    publicJob.params = safeParams\n  }\n  return publicJob\n}\n\nexport function jobVersion(job: Record<string, unknown>): string {\n  const result = job.result && typeof job.result === 'object' ? job.result as Record<string, unknown> : null\n  const partialReply = typeof job.partialReply === 'string' ? job.partialReply : null\n  const progressSteps = Array.isArray(job.progressSteps) ? job.progressSteps.length : 0\n  return JSON.stringify([job.status ?? null, job.progressText ?? job.progress ?? null, partialReply ? partialReply.length : 0, partialReply ? partialReply.slice(-64) : null, progressSteps, job.error ?? null, result ? [result.url ?? null, result.text ?? null, result.assetId ?? null] : null])\n}\n\nexport interface JobWaitEntry {\n  id: string\n  version: string\n  job?: Record<string, unknown>\n  missing?: true\n}\n\nexport interface JobWaitDeps {\n  local(id: string): Job | undefined\n  allLocal(): Job[]\n  now(): number\n  sleep(ms: number): Promise<void>\n}\n\nexport async function waitForJobs(ids: readonly string[], seen: Readonly<Record<string, string>>, waitMs: number, deps: JobWaitDeps, signal?: { readonly aborted: boolean }): Promise<JobWaitEntry[]> {\n  const deadline = deps.now() + Math.min(Math.max(0, waitMs), MAX_JOB_WAIT_MS)\n  for (;;) {\n    const entries = ids.map((id) => {\n      const job = deps.local(id)\n      return job && !job.internal\n        ? { id, version: jobVersion(publicLocalJob(job)), job: publicLocalJob(job) }\n        : { id, version: 'missing', missing: true as const }\n    })\n    if (entries.some((entry) => entry.version !== seen[entry.id]) || deps.now() >= deadline || signal?.aborted) return entries\n    await deps.sleep(100)\n  }\n}\n`
 }
 
 function transformConfig(text) {
@@ -496,9 +465,18 @@ test('selected local guidance is included in the frozen text contract', () => {
 function transformCanvasActionRoutesTest(text) {
   let output = text
   output = output.replace(/^[ \t]*import type \{ CloudAccount \} from '\.\/cloudAccount\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*isCloudConfigured: async \(\) => false,\r?\n/mgu, '')
+  output = output.replace(/^[ \t]*isCloudConfigured: async \(\) => (?:true|false),\r?\n/mgu, '')
+  output = output.replace(/chooseRoute: \(\{ projectSource \}\) => projectSource === 'cloud' \? 'account-cloud' : 'local',/gu, "chooseRoute: () => 'local',")
   output = output.replace(/\r?\ntest\('Cloud preparation quotes the LLM and never falls back to local generation',[\s\S]*?(?=\r?\ntest\('local action preparation accepts 0 image refs)/u, '\n')
+  output = output.replace(/\r?\n[ \t]*const cloudDenied = await jsonRequest\([\s\S]*?assert\.equal\(cloudDenied\.body\.code, 'REMOTE_CLOUD_FORBIDDEN'\)\r?\n/u, '\n')
   return output
+}
+
+function transformRemoteAccessTest(text) {
+  return text.replace(
+    /  \/\/ Облачная генерация с LAN-планшета запрещена\.\r?\n  const sessionInfo = await login\(base, 'tablet-cloud-check'\)\r?\n  const cloudGen = await fetch\([\s\S]*?assert\.equal\(cloudGen\.status, 403\)\r?\n/u,
+    "  const sessionInfo = await login(base, 'tablet-cloud-check')\n",
+  )
 }
 
 function transformCanvasDeliveryTest(text) {
@@ -697,15 +675,17 @@ function transformCanvasActionRoutes(text) {
   output = removeImport(output, 'jobs')
   output = removeImport(output, 'canvasActionRouteErrors')
   output = `import { buildLocalCanvasActionSystemPrompt, resolveLocalCanvasActionProfile, type LocalCanvasActionProfile } from './canvasActionPreparation.js'\nimport { JobLimitError, MAX_LIVE_JOBS, type Job } from './jobs.js'\nimport { profileError, routeError } from './canvasActionRouteErrors.js'\n${output}`
+  output = output.replace(/\r?\n[ \t]*if \(res\.locals\.remoteTablet === true && input\.projectRef\.source === 'cloud'\) \{[\s\S]*?\r?\n[ \t]*\}/u, '')
   output = output.replace(/\r?\n[ \t]*if \(input\.projectRef\.source === 'local' && input\.profileVersionId != null\) \{[\s\S]*?\r?\n[ \t]*\}/u, '')
   output = output.replace(/let profile: LocalCanvasActionProfile \| CloudCanvasActionProfile \| null = null/u, 'let profile: LocalCanvasActionProfile | null = null')
   output = output.replace(/        if \(input\.projectRef\.source === 'cloud'\) \{[\s\S]*?        \} else \{/u, '        {')
   output = output.replace(/projectSource: input\.projectRef\.source,\r?\n            localConfigured: deps\.isLocalConfigured\(\),\r?\n            accountCloudConfigured: await deps\.isCloudConfigured\(\),\r?\n            mockMode: deps\.mockMode\(\),/u, "projectSource: 'local',\n            localConfigured: deps.isLocalConfigured(),\n            mockMode: deps.mockMode(),")
   output = output.replace(/error\.code === 'local-provider-required' \|\| error\.code === 'legacy-cloud-required'/u, "error.code === 'local-provider-required'")
-  output = output.replace(/        let cloudBinding: AccountCloudQuoteBinding \| undefined[\s\S]*?\r?\n        \}\r?\n\r?\n        const target/u, '        const target')
+  output = output.replace(/        let cloudBinding: AccountCloudQuoteBinding \| undefined[\s\S]*?\r?\n        \}\r?\n\r?\n(?=        const (?:tabletDailyLimit|target))/u, '')
   output = output.replace(/source: input\.projectRef\.source,/u, "source: 'local' as const,")
   output = output.replace(/assistantVersionId: profile && 'versionId' in profile \? profile\.versionId : null,/u, 'assistantVersionId: null,')
   output = output.replace(/\r?\n[ \t]*if \(cloudBinding\) job\.accountCloudQuote = cloudBinding/gu, '')
+  output = output.replace(/ \|\| \(res\.locals\.remoteTablet === true && job\.target\.source === 'cloud'\)/gu, '')
   return output
 }
 
@@ -758,8 +738,6 @@ export function transformLocalServerSource(value, text) {
   if (!relativePath || typeof text !== 'string') return text
   if (relativePath === 'server/package.json') return transformPackageJson(text)
   if (!MIXED_SERVER_FILES.has(relativePath)) return text
-  if (relativePath === 'server/src/index.ts') return transformIndex(text)
-  if (relativePath === 'server/src/routes.ts') return transformRoutes(text)
   if (relativePath === 'server/src/refs.ts') return transformRefs(text)
   if (relativePath === 'server/src/projectRoutes.ts') return transformProjectRoutes(text)
   if (relativePath === 'server/src/generationGate.ts') return transformGenerationGate(text)
@@ -775,7 +753,6 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/canvasActionRouteDeps.ts') return transformCanvasActionRouteDeps(text)
   if (relativePath === 'server/src/canvasActionRoutes.ts') return transformCanvasActionRoutes(text)
   if (relativePath === 'server/src/jobWait.ts') return transformJobWait(text)
-    .replace('const target = job.target', "const target = job.target\n  if (target?.kind === 'prompt-chat') delete publicJob.target")
   if (relativePath === 'server/src/config.ts') return transformConfig(text)
   if (relativePath === 'server/src/diagnosticRoutes.ts') return transformDiagnosticRoutes(text)
   if (relativePath === 'server/src/apiSmoke.test.ts') return transformApiSmokeTest(text)
@@ -784,11 +761,15 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/canvasDelivery.ts') return transformCanvasDelivery(text)
   if (relativePath === 'server/src/canvasDelivery.test.ts') return transformCanvasDeliveryTest(text)
   if (relativePath === 'server/src/idempotency.test.ts') return transformIdempotencyTest(text)
+  if (relativePath === 'server/src/remoteAccess.test.ts') return transformRemoteAccessTest(text)
   if (relativePath === 'server/src/diagnosticReport.test.ts') return transformDiagnosticReportTest(text)
   if (relativePath === 'server/src/continuityRoutes.ts') return transformContinuityRoutes(text)
   if (relativePath === 'server/src/idempotency.ts') return transformIdempotency(text)
   if (relativePath === 'server/src/generationQueue.test.ts') return removeImport(removeImport(text, 'accountCloudRun'), 'cloudAccount')
     .replace(/\r?\ntest\('a batch submits all team jobs[\s\S]*?(?=\r?\ntest\()/u, '\n')
+  if (relativePath === 'server/src/promptChatStorage.test.ts') {
+    return text.replace(/\r?\ntest\('native import keeps remote active jobs out of the local journal[\s\S]*?\r?\n\}\)\r?\n/u, '\n')
+  }
   if (relativePath === 'server/src/promptChatDelivery.ts') return text.replace(/ \?\? job\.cloudJobId/gu, '')
   if (relativePath === 'server/src/macroRuns.ts') return transformMacroRuns(text)
   if (relativePath === 'server/src/agents/runtime.ts') return transformAgentRuntime(text)
@@ -805,84 +786,4 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/agents/host.test.ts') return transformAgentHostTest(text)
   if (relativePath === 'server/src/agents/llm-broker.test.ts') return transformAgentLlmBrokerTest(text)
   return text
-}
-
-function transformRoutes(text) {
-  // The route file is intentionally handled with anchored removals rather
-  // than a broad "cloud" regex: local generation, fal billing, workflows,
-  // macros, editor and LAN tablet routes must remain intact.
-  let output = text
-  for (const specifier of [
-    'accountCloudRun',
-    'cloudRefUploads',
-    'cloudAccountRoutes',
-    'cloudAccountRuntime',
-    'cloudMirrorRoutes',
-    'cloudTabletPairing',
-    'cloudAccount',
-    'cloudAssets',
-    'cloudPromptChats',
-    'cloudMacros',
-    'cloudJobStatus',
-    'cloudFailureBody',
-    'personalDraftRuntime',
-    'agents/cloud-api',
-  ]) output = removeImport(output, specifier)
-  output = output.replace(/, type AccountCloudQuoteBinding/gu, '')
-  output = output.replace(/^[ \t]*import \{ cloudRefsError, quoteViaAccountCloud \} from '\.\/accountCloudRun\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ cloudRefCapabilitiesFor \} from '\.\/cloudRefUploads\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ createCloudAccountRouter, createCloudPersonalBoardsRouter \} from '\.\/cloudAccountRoutes\.js'\r?\n/mu, '')
-  output = removeImport(output, 'cloudAccountRuntime')
-  // Local job waiting stays available; the transformed jobWait module only
-  // looks at this process' durable queue.
-  output = output.replace(/^[ \t]*import \{ personalDraftRuntime, prepareLocalBoardCopyTransfer, resetLocalBoardAssets \} from '\.\/personalDraftRuntime\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ CloudAccountError \} from '\.\/cloudAccount\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ createCloudAgentApiRouter \} from '\.\/agents\/cloud-api\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ diagnosticRouter \} from '\.\/diagnosticRoutes\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ cloudJobFailureStatus \} from '\.\/cloudJobStatus\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ cancelCloudAssistantJob, cloudAssistantJob, parseCloudAssistantJobId \} from '\.\/cloudPromptChats\.js'\r?\n/mu, '')
-  output = output.replace(/^[ \t]*import \{ cancelCloudMacroJob, cloudMacroJob, parseCloudMacroJobId \} from '\.\/cloudMacros\.js'\r?\n/mu, '')
-  output = output.replace(/\/\/ Desktop Cloud-agent bridge\.[\s\S]*?\/\/ own authenticated Cloud API\.\r?\n/u, '')
-  output = output.replace(/\/\*\*\r?\n \* ⚠️ Ловился только `CloudAccountError`[\s\S]*? \*\/\r?\n/u, '')
-  output = output.replace(/apiRouter\.use\('\/diagnostics',\s*createDiagnosticRouter\(cloudAccount\)\)/u, "apiRouter.use('/diagnostics', createDiagnosticRouter())")
-  for (const route of ['/cloud-account', '/cloud-mirror', '/cloud', '/cloud-assets']) {
-    const routePattern = new RegExp(`apiRouter\\.use\\(['"]${route}['"]`, 'u')
-    while (routePattern.test(output)) output = removeCallStatement(output, routePattern)
-  }
-  output = output.replace(/^[ \t]*accountCloudConfigured: await cloudAccount\.configured\(\),\r?\n/mu, '')
-  output = output.replace(/, quoteId: rawQuoteId, quoteHash: rawQuoteHash,\r?\n[ \t]*quoteConfirmed: rawQuoteConfirmed/gu, '')
-  output = output.replace(/\r?\n[ \t]*quoteId\?: unknown\r?\n[ \t]*quoteHash\?: unknown\r?\n[ \t]*quoteConfirmed\?: unknown/gu, '')
-  output = output.replace(/^[ \t]*let cloudBinding: AccountCloudQuoteBinding \| undefined\r?\n/mu, '')
-  output = output.replace(/^[ \t]*accountCloudConfigured: await cloudAccount\.configured\(\),\r?\n/mu, '')
-  output = output.replace(/function parseCanvasTarget\(value: unknown\): CanvasJobTarget \| undefined \{[\s\S]*?\n\}\r?\n/u, `function parseCanvasTarget(value: unknown): CanvasJobTarget & { source: 'local' } | undefined {\n  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined\n  const raw = value as Record<string, unknown>\n  if (raw.kind !== 'canvas') return undefined\n  const nested = raw.projectRef && typeof raw.projectRef === 'object' && !Array.isArray(raw.projectRef) ? raw.projectRef as Record<string, unknown> : null\n  const projectId = nested?.id ?? raw.projectId\n  if (typeof projectId !== 'string' || !SHORT_ID_RE.test(projectId)) return undefined\n  if (nested?.source !== undefined && nested.source !== 'local') return undefined\n  if (typeof raw.placeholderId !== 'string' || !SHORT_ID_RE.test(raw.placeholderId)) return undefined\n  return { kind: 'canvas', projectId, placeholderId: raw.placeholderId, source: 'local' }\n}\n\n`)
-  output = removeBalancedBlock(output, /interface ParsedCloudGeneration/u)
-  output = output.replace(/function parseParams\(raw: unknown, cloudModel = false\)/u, 'function parseParams(raw: unknown)')
-  output = output.replace(/parseParams\(rawParams, cloudModel\)/gu, 'parseParams(rawParams)')
-  output = output.replace(/entries\.length > \(cloudModel \? 54 : 30\)/u, 'entries.length > 30')
-  output = output.replace(/const field = cloudModel && k\.startsWith\('custom__'\) \? k\.slice\('custom__'\.length\) : k/u, 'const field = k')
-  output = output.replace(/function parseCloudGenerationBody\([\s\S]*?(?=\/\*\*\r?\n \* Отказ сервера команды)/u, '')
-  output = removeBalancedBlock(output, /function quoteResponse\(/u)
-  output = removeBalancedBlock(output, /function quoteMismatch\(/u)
-  output = removeBalancedBlock(output, /function quoteRequiredResponse\(/u)
-  output = removeBalancedBlock(output, /async function cloudQuoteFor\(/u)
-  output = removeBalancedBlock(output, /function cloudFailure\(/u)
-  output = removeCallStatement(output, /apiRouter\.post\('\/generation-quotes'/u)
-  output = output.replace(/const cloudModel = target\?\.source === 'cloud'\r?\n/gu, 'const localModel = false\n')
-  output = output.replace(/target\?\.source === 'cloud'/gu, 'false')
-  output = output.replace(/\bcloudModel\b/gu, 'localModel')
-  output = output.replace(/\r?\n[ \t]*\|\| error\.code === 'legacy-cloud-required'/gu, '')
-  output = output.replace(/\r?\n[ \t]*const capabilities = await cloudRefCapabilitiesFor\([\s\S]*?\r?\n[ \t]*refLimitError = capabilities \? cloudRefsError\(refs, capabilities\) : null/gu, '')
-  output = output.replace(/let refLimitError: string \| null[\s\S]*?\n  \}\r?\n  if \(refLimitError\)/u, "const refLimitError = validateModelRefs(resolvedModel, kind, refs)\n  if (refLimitError)")
-  output = removeBalancedBlock(output, /if \(generationRoute === 'account-cloud'/u)
-  output = removeBalancedBlock(output, /[ \t]*if \(cloudBinding\) \{/u)
-  output = output.replace(/\r?\n[ \t]*if \(cloudBinding\) job\.accountCloudQuote = cloudBinding/gu, '')
-  output = output.replace(/  if \(parseCloudMacroJobId\(req\.params\.id\)\) \{[\s\S]*?\n  \}\r?\n  if \(parseCloudAssistantJobId\(req\.params\.id\)\) \{[\s\S]*?\n  \}\r?\n/u, '')
-  output = output.replace(/const jobWaitDeps: JobWaitDeps = \{[\s\S]*?\r?\n\}\r?\n/u, `const jobWaitDeps: JobWaitDeps = {\n  local: (id) => jobs.get(id),\n  allLocal: () => jobs.all(),\n  now: () => Date.now(),\n  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),\n}\n`)
-  output = output.replace(/  try \{\r?\n    if \(await cancelCloudMacroJob\([\s\S]*?\r?\n  \}\r?\n  try \{/u, '  try {\n')
-  output = output.replace(/boardSource !== undefined && boardSource !== 'cloud' && boardSource !== 'local'/u, "boardSource !== undefined && boardSource !== 'local'")
-  output = output.replace(/\r?\n[ \t]*\(boardSource === 'cloud' \? \{ boardSource: 'cloud' as const \} : \{\}\),/u, '')
-  output = output.replace(/^[ \t]*\.\.\.\(boardSource === 'cloud' \? \{ boardSource: 'cloud' as const \} : \{\}\),\r?\n/mu, '')
-  output = output.replace(/\/\*\* Отказ по задаче сервера команды[\s\S]*?\n\}\r?\n\r?\n(?=apiRouter\.get\('\/jobs\/:id')/u, '')
-  output = output.replace(/\/\/ ⚠️ Серверная идемпотентность \(пункт плана аудита 4\): ЛОКАЛЬНЫЕ и legacy-cloud[\s\S]*?\n  \/\/ account-cloud повтор-ловля уже стоит выше\. Находим созданную задачу и\r?\n/gu, '')
-  return output
 }

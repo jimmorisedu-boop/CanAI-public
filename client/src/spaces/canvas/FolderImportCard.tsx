@@ -14,7 +14,7 @@ import { parseProjectKey } from '../../projects/projectRef'
 import { IconImage, IconSound, IconVideo } from '../../ui/icons'
 import { FolderReferencePreview } from './FolderReferencePreview'
 
-function FolderReferenceThumbnail({ reference, src, loading, onOpen }: { reference: FolderActionReference; src?: string; loading: boolean; onOpen(): void }) {
+function FolderReferenceThumbnail({ reference, src, loading, indexLabel, onOpen }: { reference: FolderActionReference; src?: string; loading: boolean; indexLabel?: string; onOpen(): void }) {
   const t = useT()
   const [failed, setFailed] = useState(false)
   useEffect(() => setFailed(false), [src])
@@ -31,20 +31,21 @@ function FolderReferenceThumbnail({ reference, src, loading, onOpen }: { referen
             : <span role="img" aria-label={src && reference.kind === 'audio' ? t('Audio') : t(loading && !failed ? 'Loading references…' : 'Preview unavailable')}>
               <Icon size={24} aria-hidden="true" />
             </span>}
+        {indexLabel && <span className="assistant-ref-index" aria-hidden="true">{indexLabel}</span>}
       </button>
       <figcaption>{name}</figcaption>
     </figure>
   </li>
 }
 
-export function FolderReferenceGallery({ references, previews, loading = false }: {
-  references: FolderActionReference[]; previews: readonly (string | undefined)[]; loading?: boolean;
+export function FolderReferenceGallery({ references, previews, loading = false, showIndices = false }: {
+  references: FolderActionReference[]; previews: readonly (string | undefined)[]; loading?: boolean; showIndices?: boolean
 }) {
   const t = useT()
   const [selected, setSelected] = useState<number | null>(null)
   return <>
     <ul className="assistant-folder-reference-grid" aria-label={t('Reference previews')}>
-      {references.map((reference, index) => <FolderReferenceThumbnail key={`${reference.path}:${index}`} reference={reference} src={previews[index]} loading={loading} onOpen={() => setSelected(index)} />)}
+      {references.map((reference, index) => <FolderReferenceThumbnail key={`${reference.path}:${index}`} reference={reference} src={previews[index]} loading={loading} indexLabel={showIndices ? `@${index + 1}` : undefined} onOpen={() => setSelected(index)} />)}
     </ul>
     {selected !== null && references[selected] && previews[selected] && <FolderReferencePreview references={references} previews={previews} index={selected} onIndex={setSelected} onClose={() => setSelected(null)} />}
   </>
@@ -64,20 +65,20 @@ export async function placeFolderFiles(store: CanvasStore, refs: SelectionRef[],
   return ids
 }
 
-export function FolderImportCard({ references, sources, projectId, store, onShowBoard, title, previews, previewBusy = false, embedded = false }: {
+export function FolderImportCard({ references, sources, projectId, store, onShowBoard, title, previews, previewBusy = false, embedded = false, hideGallery = false }: {
   references: FolderActionReference[]; sources: ProjectContextSource[]; projectId: string;
   store?: CanvasStore; onShowBoard?: () => void; title?: string;
   previews?: readonly (string | undefined)[]; previewBusy?: boolean;
-  embedded?: boolean;
+  embedded?: boolean; hideGallery?: boolean;
 }) {
   const t = useT(), pending = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false), [done, setDone] = useState(false), [error, setError] = useState<string | null>(null)
   const [ownPreviews, setOwnPreviews] = useState<string[]>([])
-  const [ownPreviewBusy, setOwnPreviewBusy] = useState(previews === undefined)
-  const suppliedPreviews = previews !== undefined
+  const skipOwnPreviews = previews !== undefined || hideGallery
+  const [ownPreviewBusy, setOwnPreviewBusy] = useState(!skipOwnPreviews)
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
-    if (suppliedPreviews) return
+    if (skipOwnPreviews) return
     const controller = new AbortController(), urls: string[] = []
     setOwnPreviews([]); setOwnPreviewBusy(true)
     try {
@@ -93,7 +94,7 @@ export function FolderImportCard({ references, sources, projectId, store, onShow
       })).finally(() => { if (!controller.signal.aborted) setOwnPreviewBusy(false) })
     } catch { setOwnPreviewBusy(false) }
     return () => { controller.abort(); for (const url of urls) URL.revokeObjectURL(url) }
-  }, [suppliedPreviews, projectId, references, sources])
+  }, [skipOwnPreviews, projectId, references, sources])
   async function add() {
     if (pending.current || done) return
     const controller = new AbortController()
@@ -111,7 +112,7 @@ export function FolderImportCard({ references, sources, projectId, store, onShow
   }
   return <section className="assistant-project-action assistant-folder-import" aria-label={title ?? t('Add to canvas')}>
     {title && <h3>{title}</h3>}
-    <FolderReferenceGallery references={references} previews={previews ?? ownPreviews} loading={suppliedPreviews ? previewBusy : ownPreviewBusy} />
+    {!hideGallery && <FolderReferenceGallery references={references} previews={previews ?? ownPreviews} loading={previews !== undefined ? previewBusy : ownPreviewBusy} />}
     {projectId.startsWith('cloud:') && <p className="assistant-project-action-notice">{t('Shared with this board')}</p>}
     {error && <InlineNotice tone="error">{t(error)}</InlineNotice>}
     <button className={`ui-btn ${embedded ? 'quiet' : 'primary'} assistant-folder-import-add`} type="button" disabled={busy || done || !store} onClick={() => void add()}>

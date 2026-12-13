@@ -21,7 +21,12 @@ const allowed = /^(?:image\/(?:png|jpeg|webp|gif)|video\/(?:mp4|webm|quicktime)|
 export async function resolveFolderActionReferences(folder: FolderContext | undefined, refs: CheckedFolderReference[]) {
   if (!folder) throw new WorkspaceError('Connect a project folder on this computer first', 409)
   const files = refs.map(ref => {
-    const file = folder.media?.find(file => file.path === ref.path && file.kind === ref.kind && file.checksum === ref.checksum)
+    const legacyInCanai = /^(?:References|Results|Documents)\//iu.test(ref.path) ? `CanAI/${ref.path}` : null
+    const file = folder.media?.find(file =>
+      (file.path === ref.path || (legacyInCanai !== null && file.path === legacyInCanai))
+      && file.kind === ref.kind
+      && file.checksum === ref.checksum,
+    )
     if (!file) throw new WorkspaceError(`The project reference changed or is no longer available: ${ref.path}. Ask Assistant to prepare it again.`, 409)
     return file
   })

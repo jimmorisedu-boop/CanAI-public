@@ -14,15 +14,15 @@ Choose Auto to let CanAI resolve a model from the media type, references, and li
 
 ### 2. Choose manually
 
-Select a model, then choose Format, Size and Quality. GPT Image 2.6 Flare/Sunburst edits 1–16 references and has a separate Reasoning control. Krea 3 uses Quality / speed and Reasoning.
+Choose a model and set its controls. GPT Image 2.6 Flare and Sunburst generate from text or edit 1–16 images. Add or remove references to switch modes. Reasoning: Low, Medium, High. Seedance 2.5: 4–30 seconds, 480p–1080p, up to 50 references.
 
-![GPT Image 2.6 reference editing with separate Quality and Reasoning controls](../../client/public/help/models-2.svg)
+![GPT Image 2.6 Flare and Sunburst: text-only generation or editing with 1–16 image references](../../client/public/help/models-2.svg)
 
 ### 3. Check support
 
-Confirm the model supports your image, video, audio, or text request before running it.
+Confirm the model supports your request. On desktop, the board saves the format with your prompt. When you reopen the board, the generator restores that format if the model supports it.
 
-![Pick Auto or a model: Check support](../../client/public/help/models-3.svg)
+![The reopened board shows the saved video settings: 16:9, 5 seconds and audio off.](../../client/public/help/models-3.svg)
 
 ## Notes
 
@@ -35,6 +35,8 @@ Confirm the model supports your image, video, audio, or text request before runn
 - Open More for Negative prompt. It starts as one line, grows as you type, and has Expand for longer text. Auto and 1K/2K modes keep their model-specific meaning; exact output dimensions may depend on the reference and model.
 - System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.
 - GPT Image 2.6 shows fal’s historical average per request as an estimate. The actual charge depends on token usage, image size, quality, reasoning, prompt and references.
+- GPT Image 2.6 Flare and Sunburst each appear once in the model menu. Without image references they generate from text; with images they use the matching edit mode. Local and team-server boards use the same model families.
+- Bundled local and team catalogs include Seedream 5.5, Nano Banana 3, Happy Wan (first/last frame), Happy Wan Reference (image, video, and audio references), and FLUX 3 Max.
 
 ## Related topics
 

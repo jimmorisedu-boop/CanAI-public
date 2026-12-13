@@ -30,7 +30,12 @@ export function ortRuntime(): Plugin {
         fs.createReadStream(file).pipe(res)
       })
     },
-    generateBundle() {
+    generateBundle(_options, bundle) {
+      for (const [key, chunk] of Object.entries(bundle)) {
+        if (chunk.type === 'asset' && /(?:^|\/)ort-wasm-.*\.wasm$/u.test(key) && !key.startsWith('ort/')) {
+          delete bundle[key]
+        }
+      }
       for (const name of ORT_FILES) {
         this.emitFile({
           type: 'asset',

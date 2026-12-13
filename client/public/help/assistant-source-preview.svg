@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-labelledby="title desc">
+  <title id="title">Open the cited slide image</title>
+  <desc id="desc">Selecting the image filename in the answer opens the original. The footer identifies the slide and includes a button to mention the image in a follow-up.</desc>
+  <rect width="720" height="360" rx="14" fill="#eef1f3"/>
+  <g font-family="Arial,sans-serif" fill="#1c2730">
+    <text x="32" y="43" font-size="18">The cup is on slide 2.</text>
+    <rect x="32" y="59" width="266" height="31" rx="6" fill="#edf4ee" stroke="#8ca58e"/>
+    <text x="44" y="80" font-size="15">Packshots.pptx/slides-2/image12.png</text>
+    <rect x="72" y="106" width="616" height="230" rx="12" fill="white" stroke="#c1cbd0"/>
+    <text x="96" y="137" font-size="17" font-weight="bold">image12.png</text>
+    <text x="616" y="137" font-size="15">1 / 1　×</text>
+    <rect x="96" y="150" width="568" height="116" rx="5" fill="#e4e9e5"/>
+    <path d="M343 177h76l-10 67h-56z" fill="#51866b"/><rect x="340" y="173" width="82" height="9" rx="4" fill="#315e49"/>
+    <rect x="351" y="196" width="60" height="23" rx="3" fill="#f3f5ec"/>
+    <text x="96" y="301" font-size="15">Packshots.pptx/slides-2/image12.png</text>
+    <rect x="495" y="279" width="169" height="34" rx="5" fill="#f5f7f6" stroke="#cdd4d0"/>
+    <text x="579" y="301" text-anchor="middle" font-size="14">Mention in follow-up</text>
+  </g>
+</svg>

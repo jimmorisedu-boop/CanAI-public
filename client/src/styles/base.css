@@ -64,12 +64,19 @@ select {
 }
 
 :where(
-  select:not([multiple]),
   input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='hidden'])
 ) {
   height: var(--control-height);
   padding-block: 0;
   line-height: 1;
+}
+
+:where(select:not([multiple])) {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height);
+  padding-block: 0;
+  line-height: normal;
 }
 
 .app-shell {

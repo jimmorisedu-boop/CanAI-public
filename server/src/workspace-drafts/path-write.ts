@@ -34,7 +34,22 @@ export async function writePath(engine: WorkspaceDraftEngine, task: AgentTaskRec
             const handle = await fs.open(target, 'wx', 0o600)
             try { await handle.writeFile(body); await handle.sync() } finally { await handle.close() }
           }
-        } else await fs.rename(temporary, target)
+        } else {
+          // Windows readers can briefly deny atomic replacement. Keep both
+          // versions intact while waiting, and recheck manual edits before
+          // every retry rather than overwriting a file changed during the wait.
+          for (let attempt = 0; ; attempt++) {
+            if (attempt > 0) {
+              current = await pathState(root, row.path)
+              if (!matchesVersion(current, source) || current && progress.sourceIdentity && !samePathIdentity(current, progress.sourceIdentity)) throw pathConflict(`A file changed before replacement: ${row.path}`)
+            }
+            try { await fs.rename(temporary, target); break }
+            catch (error) {
+              if (!['EPERM', 'EBUSY'].includes(String((error as NodeJS.ErrnoException).code)) || attempt >= 4) throw error
+              await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)))
+            }
+          }
+        }
       } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
     }
   } catch (error) {

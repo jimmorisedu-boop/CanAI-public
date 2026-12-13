@@ -165,7 +165,7 @@ html.is-offline #root {
   transition: var(--transition-smooth);
 }
 
-.operation-state-actions button:hover {
+.operation-state-actions button:hover:not(:disabled):not([aria-disabled='true']) {
   border-color: var(--border-strong);
   background: var(--surface-2);
 }
@@ -209,7 +209,7 @@ html.is-offline #root {
 /* Нижняя правая кнопка архива вместе с подписью занимает 88px.
    Стопка растёт вверх из свободной области, не перехватывая её нажатия. */
 body:has(.canvas-main) .notice-corner {
-  bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(118px + env(safe-area-inset-bottom, 0px));
 }
 
 .global-notifications,

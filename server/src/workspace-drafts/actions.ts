@@ -51,8 +51,18 @@ export class WorkspaceDraftActions {
     }, { type: 'workspace.draft.apply_requested', payload: { requestId, files: files.length, canvas: rows.length } })
     try {
       const saved = await this.engine.boards.mutate(task.projectRef.id, async (raw, revision) => {
-        if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { items?: unknown }).items)) throw conflict('The original board is unavailable')
-        const snapshot = raw as Record<string, unknown>, items = snapshot.items as Record<string, unknown>[], archive = Array.isArray(snapshot.archive) ? snapshot.archive as Record<string, unknown>[] : []
+        // A newly created local project is a valid empty board even before the
+        // browser has flushed its default document to project.json. The board
+        // port has already established that the project exists; only a missing
+        // snapshot for a file-only task needs the client's empty document.
+        // Canvas proposals must never recreate a potentially lost snapshot.
+        // Keep rejecting malformed persisted snapshots, and let a missing
+        // project continue through mutate() as `not-found` below.
+        const snapshot = raw === null && rows.length === 0
+          ? { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } } as Record<string, unknown>
+          : raw
+        if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || !Array.isArray((snapshot as { items?: unknown }).items)) throw conflict('The original board is unavailable')
+        const board = snapshot as Record<string, unknown>, items = board.items as Record<string, unknown>[], archive = Array.isArray(board.archive) ? board.archive as Record<string, unknown>[] : []
         if (!draft.application && (expectedRevision === undefined || expectedRevision !== revision)) throw conflict('The board changed in another window. Refresh the review before applying.')
         for (const row of rows) {
           const existing = items.filter(item => item.id === row.itemId)
@@ -92,7 +102,7 @@ export class WorkspaceDraftActions {
         const next = [...items]
         for (const row of rows) if (!next.some(item => item.id === row.itemId)) next.push(structuredClone(row.after))
         await this.engine.options.journal.mutate(task.taskId, entry => { entry.workspaceDraft!.application!.canvasOrder ??= next.map(item => String(item.id)) })
-        return canvasVersion(items) === canvasVersion(next) ? null : { ...snapshot, items: next }
+        return canvasVersion(items) === canvasVersion(next) ? null : { ...board, items: next }
       })
       if (saved === 'not-found') throw conflict('The original board was removed')
       const board = await this.engine.boards.load(task.projectRef.id)

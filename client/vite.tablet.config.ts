@@ -34,6 +34,19 @@ export default defineConfig({
   build: {
     outDir: 'dist/tablet',
     emptyOutDir: true,
-    rollupOptions: { input: { tablet: 'tablet.html' } },
+    rollupOptions: {
+      input: { tablet: 'tablet.html' },
+      output: {
+        manualChunks(id) {
+          const norm = id.replaceAll('\\', '/')
+          if (!norm.includes('/node_modules/')) return undefined
+          if (/\/node_modules\/(?:react|react-dom|scheduler)\//u.test(norm)) return 'vendor-react'
+          if (/\/node_modules\/@phosphor-icons\//u.test(norm)) return 'vendor-icons'
+          if (/\/node_modules\/onnxruntime-web\//u.test(norm)) return 'vendor-onnx'
+          if (/\/node_modules\/jszip\//u.test(norm)) return 'vendor-jszip'
+          return undefined
+        },
+      },
+    },
   },
 })

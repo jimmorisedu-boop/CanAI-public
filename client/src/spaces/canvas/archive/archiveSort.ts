@@ -15,7 +15,7 @@ export const ARCHIVE_SORTS: Array<{ value: ArchiveSort; label: string }> = [
   { value: 'size', label: 'By size' },
 ]
 
-const KIND_ORDER: Record<ArchivedItem['kind'], number> = { image: 0, video: 1, audio: 2, text: 3, link: 4 }
+const KIND_ORDER: Record<ArchivedItem['kind'], number> = { image: 0, video: 1, audio: 2, text: 3, link: 4, ink: 5 }
 
 // Поиск идёт по имени, тексту, промпту и модели: так находится и «тот кадр
 // с котом», и «всё, что делал Seedance».

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BoundedImageLoadScheduler, loadImageWithRetry } from './media.js'
+import { BoundedImageLoadScheduler, LruCache, estimateImageBytes, loadImageWithRetry } from './media.js'
 
 test('планировщик облачных картинок не запускает больше N запросов одновременно', () => {
   const scheduler = new BoundedImageLoadScheduler(2)
@@ -54,8 +54,8 @@ test('отмена queued-запроса не занимает слот и не 
 })
 
 test('изображение доски восстанавливается после краткого обрыва сервера без перемонтирования', async () => {
-  const primary = '/api/cloud-assets/preview/ast_recovery?w=512'
-  const fallback = '/api/cloud-assets/assets/ast_recovery'
+  const primary = '/media/preview-ast_recovery?w=512'
+  const fallback = '/media/ast_recovery'
   const requested: string[] = []
   const originalImage = globalThis.Image
   let stop: (() => void) | undefined
@@ -104,18 +104,18 @@ test('после ухода объекта с экрана отложенная 
 
   try {
     globalThis.Image = FakeImage as unknown as typeof Image
-    const stop = loadImageWithRetry('/api/cloud-assets/assets/ast_gone', undefined, () => {}, () => {})
+    const stop = loadImageWithRetry('/media/ast_gone', undefined, () => {}, () => {})
     await new Promise((resolve) => setTimeout(resolve, 20))
     stop()
     await new Promise((resolve) => setTimeout(resolve, 1100))
-    assert.deepEqual(requested, ['/api/cloud-assets/assets/ast_gone'])
+    assert.deepEqual(requested, ['/media/ast_gone'])
   } finally {
     globalThis.Image = originalImage
   }
 })
 
 test('загруженное изображение отдаётся из кэша без второго запроса', async () => {
-  const src = '/api/cloud-assets/preview/ast_cache?w=256'
+  const src = '/media/preview-ast_cache?w=256'
   const requested: string[] = []
   const originalImage = globalThis.Image
   let loaded = 0
@@ -188,4 +188,27 @@ test('СТОРОЖ: фигуры сообщают свой центр, холс�
   const canvas = await read('KonvaCanvas.tsx')
   assert.match(canvas, /setImageLoadFocus\(/u)
   assert.match(canvas, /sendPrewarm\(entries\)/u)
+})
+
+test('LruCache вытесняет старые записи по лимиту байт декодированных картинок', () => {
+  const bytes100k = estimateImageBytes({ naturalWidth: 160, naturalHeight: 160 }) // ~102_400 B
+  assert.equal(bytes100k, 160 * 160 * 4)
+  const cache = new LruCache<{ id: string; w: number; h: number }>(
+    10,
+    bytes100k * 2,
+    (v) => v.w * v.h * 4,
+  )
+  cache.set('a', { id: 'a', w: 160, h: 160 })
+  cache.set('b', { id: 'b', w: 160, h: 160 })
+  assert.equal(cache.size, 2)
+  assert.equal(cache.bytes, bytes100k * 2)
+
+  // Поднимаем 'a' в свежие — при добавлении 'c' вытеснится 'b', а не 'a'.
+  assert.equal(cache.get('a')?.id, 'a')
+  cache.set('c', { id: 'c', w: 160, h: 160 })
+  assert.equal(cache.size, 2)
+  assert.equal(cache.bytes, bytes100k * 2)
+  assert.equal(cache.has('a'), true)
+  assert.equal(cache.has('b'), false)
+  assert.equal(cache.has('c'), true)
 })

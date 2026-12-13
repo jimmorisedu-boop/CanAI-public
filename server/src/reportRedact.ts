@@ -10,7 +10,11 @@
 const REDACTIONS: Array<[RegExp, string]> = [
   // Ключ fal: «uuid:32 hex».
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{32}\b/giu, '[key hidden]'],
-  [/\b(authorization|cookie|set-cookie|x-canai-remote-csrf)(["']?\s*[:=]\s*)["']?[^\s"',;]+(?:\s[^\s"',;]+)?/giu, '$1$2[hidden]'],
+  // Quoted cookie/set-cookie properties in JSON logs must redact the entire string value.
+  [/\b(cookie|set-cookie)(["']?\s*:\s*["'])[^"'\r\n]+(["'])/giu, '$1$2[hidden]$3'],
+  // Unquoted HTTP Cookie / Set-Cookie header lines redact through end-of-line so ';'-separated cookies do not leak.
+  [/\b(cookie|set-cookie)(\s*:\s*)[^\r\n]+/giu, '$1$2[hidden]'],
+  [/\b(authorization|x-canai-remote-csrf)(["']?\s*[:=]\s*)["']?[^\s"',;]+(?:\s[^\s"',;]+)?/giu, '$1$2[hidden]'],
   [/\b(Bearer|Key)\s+[A-Za-z0-9._~+/=-]{16,}/gu, '$1 [hidden]'],
   [/\bsk-[A-Za-z0-9_-]{16,}/gu, '[key hidden]'],
   // ⚠️ Граница слова — своя: `\b` в JS знает только латиницу, и «пароль»

@@ -48,4 +48,18 @@ test('native capture freezes board media, is idempotent, and rejects a changed s
     validateCapturedArtifacts(first, config.mediaDir, grantRefs, project.id),
     (error: unknown) => error instanceof Error && error.message.includes('changed'),
   )
+
+  const {withWorkspaceBoardPort}=await import('../workspaceBoardPort.js')
+  const nativeSnapshot={version:1,camera:{x:0,y:0,scale:1},items:[{id:'item-a',kind:'image',x:0,y:0,w:100,h:100,src:'/media/native.png'},{id:'unselected',kind:'image',x:200,y:0,w:100,h:100,src:'/v3/assets/not-downloaded'}]}
+  const port={load:async()=>({snapshot:nativeSnapshot,revision:9}),mutate:async()=> 'skipped' as const}
+  await withWorkspaceBoardPort(port,async()=>{
+    const captured=await captureGenerationInputs({...request,projectRevision:9},config.mediaDir)
+    assert.equal(captured.length,1)
+    const refs=captured.map(row=>({artifactId:row.artifact.artifactId,revision:row.artifact.revision,checksum:row.artifact.checksum}))
+    assert.equal((await validateCapturedArtifacts(captured,config.mediaDir,refs,project.id)).length,1)
+    await assert.rejects(captureGenerationInputs({...request,projectRevision:9,inputs:[{itemId:'unselected',kind:'image'}]},config.mediaDir),/not found|no longer matches/)
+    nativeSnapshot.items[0]!.src='/media/../outside.png'
+    await assert.rejects(captureGenerationInputs({...request,projectRevision:9},config.mediaDir),/not found|no longer matches/)
+  })
+
 })

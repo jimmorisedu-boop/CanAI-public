@@ -97,6 +97,31 @@ test('параметры Seedance 2.0 не меняют типы и дефолт
   )
 })
 
+test('Seedance 2.5 keeps its 30-second and multimodal reference boundaries', () => {
+  const text = model('seedance-2-5')
+  const i2v = model('seedance-2-5-i2v')
+  const refs = model('seedance-2-5-refs')
+
+  assert.equal(text.pairId, i2v.id)
+  assert.equal(text.videoPairId, refs.id)
+  assert.deepEqual(text.params?.find((param) => param.name === 'duration')?.options?.map((option) => option.value), [
+    'auto', ...Array.from({ length: 27 }, (_, index) => String(index + 4)),
+  ])
+  assert.deepEqual(text.params?.find((param) => param.name === 'resolution')?.options?.map((option) => option.value), ['480p', '720p', '1080p'])
+  assert.equal(i2v.params?.some((param) => param.name === 'aspect_ratio'), false)
+  assert.equal(refs.maxImageRefs, 30)
+  assert.equal(refs.maxVideoRefs, 10)
+  assert.equal(refs.maxAudioRefs, 10)
+  assert.equal(refs.maxTotalRefs, 50)
+  assert.equal(refs.videoInputField, 'video_urls')
+  assert.equal(refs.audioInputField, 'audio_urls')
+  assert.equal(refs.pricing?.byParam?.usd['1080p'], 1.164)
+
+  assert.equal(nodeModel.resolveNodeModel(CATALOG, 'video', 'seedance-2-5', true, false)?.id, 'seedance-2-5-i2v')
+  assert.equal(nodeModel.resolveNodeModel(CATALOG, 'video', 'seedance-2-5', true, false, true)?.id, 'seedance-2-5-refs')
+  assert.equal(nodeModel.referenceCapacity(CATALOG, 'video', 'seedance-2-5'), 50)
+})
+
 test('GPT Image 2 и Seedream показывают единые пропорции и разрешение, а сервер адаптирует API', () => {
   for (const id of ['chatgpt-image-2', 'chatgpt-image-2-edit']) {
     const current = model(id)

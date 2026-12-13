@@ -19,6 +19,12 @@ export {
   type TranslationParams,
 } from './translate.js'
 export {
+  PLURAL_UNITS,
+  formatCount,
+  pluralWord,
+  type PluralForms,
+} from './plural.js'
+export {
   LanguageProvider,
   useLanguageStore,
   useLocale,

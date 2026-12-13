@@ -2,9 +2,9 @@ import { AgentHostError } from './host-shared.js'
 
 export interface AdmissionPackage { manifest: { id: string; runtime: { maxParallelTasks: number } }; installationId?: string }
 
-/** Serializes request creation and reserves one process slot per installed package. */
+/** Serializes request creation and reserves capacity slots per installed package. */
 export class AgentHostAdmission {
-  private readonly packageReservations = new Map<string, string>()
+  private readonly packageReservations = new Map<string, Set<string>>()
   private readonly requestLocks = new Map<string, Promise<void>>()
   private readonly startLocks = new Map<string, Promise<void>>()
   private packageLifecycleLock: Promise<void> = Promise.resolve()
@@ -14,20 +14,34 @@ export class AgentHostAdmission {
   }
 
   reservePackage(key: string, owner: string, maxParallelTasks: number): void {
-    if (maxParallelTasks > 1) return
-    const current = this.packageReservations.get(key)
-    if (current && current !== owner) throw new AgentHostError('PACKAGE_BUSY', 'A task is already running for this installation', 409)
-    this.packageReservations.set(key, owner)
+    const limit = Math.max(1, Math.floor(maxParallelTasks || 1))
+    let owners = this.packageReservations.get(key)
+    if (!owners) {
+      owners = new Set()
+      this.packageReservations.set(key, owners)
+    }
+    if (owners.has(owner)) return
+    if (owners.size >= limit) throw new AgentHostError('PACKAGE_BUSY', 'A task is already running for this installation', 409)
+    owners.add(owner)
   }
 
   transferPackage(key: string, from: string, to: string, maxParallelTasks: number): void {
-    if (maxParallelTasks > 1) return
-    if (this.packageReservations.get(key) !== from) throw new AgentHostError('PACKAGE_BUSY', 'A task is already running for this installation', 409)
-    this.packageReservations.set(key, to)
+    const limit = Math.max(1, Math.floor(maxParallelTasks || 1))
+    const owners = this.packageReservations.get(key)
+    if (!owners || !owners.has(from)) throw new AgentHostError('PACKAGE_BUSY', 'A task is already running for this installation', 409)
+    owners.delete(from)
+    if (!owners.has(to) && owners.size >= limit) {
+      owners.add(from)
+      throw new AgentHostError('PACKAGE_BUSY', 'A task is already running for this installation', 409)
+    }
+    owners.add(to)
   }
 
   release(owner: string): void {
-    for (const [key, current] of this.packageReservations) if (current === owner) this.packageReservations.delete(key)
+    for (const [key, owners] of this.packageReservations) {
+      owners.delete(owner)
+      if (owners.size === 0) this.packageReservations.delete(key)
+    }
   }
 
   clear(): void { this.packageReservations.clear(); this.requestLocks.clear(); this.startLocks.clear() }

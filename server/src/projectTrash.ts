@@ -5,11 +5,17 @@ import {
   trashProjectFiles,
 } from './projects.js'
 import { config } from './config.js'
+import { clearBoardPresence } from './boardPresence.js'
+import { closeBoardEventStreamsForProject } from './projectEvents.js'
 import { deleteSessionDraft } from './sessionDraft.js'
 
 
 export async function trashProject(id: string) {
   const result = await trashProjectFiles(id)
+  if (result) {
+    closeBoardEventStreamsForProject(id)
+    clearBoardPresence(id)
+  }
   return result
 }
 export const listTrashedProjects = listTrashedProjectFiles

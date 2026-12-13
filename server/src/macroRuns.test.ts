@@ -205,7 +205,7 @@ test('local macro outputs are durable and delivered through jobs', async (t) => 
     const realRename = fs.rename
     st.mock.method(fs, 'writeFile', async (...args: Parameters<typeof fs.writeFile>) => {
       const [file, contents] = args
-      const isRunsTemp = typeof file === 'string' && file === `${runsFile}.${process.pid}.tmp`
+      const isRunsTemp = typeof file === 'string' && file.startsWith(`${runsFile}.`) && file.endsWith('.tmp')
       let isFinalSnapshot = false
       if (isRunsTemp && run) {
         try {

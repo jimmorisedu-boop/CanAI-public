@@ -6,6 +6,7 @@ const KEY_PREFIX = 'canai-project-recovery:v1:'
 export interface ProjectRecoveryRecord {
   projectId: string
   snapshot: CanvasDoc
+  baseSnapshot?: CanvasDoc
   revision: number
   updatedAt: number
   /**
@@ -58,6 +59,16 @@ function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
+function isValidCanvasSnapshot(value: unknown): value is CanvasDoc {
+  return Boolean(
+    value
+    && typeof value === 'object'
+    && !Array.isArray(value)
+    && (value as Record<string, unknown>).version === 1
+    && Array.isArray((value as Record<string, unknown>).items),
+  )
+}
+
 function serialize(record: ProjectRecoveryRecord): string {
   return JSON.stringify({
     schema: SCHEMA,
@@ -65,6 +76,7 @@ function serialize(record: ProjectRecoveryRecord): string {
     revision: record.revision,
     updatedAt: record.updatedAt,
     ...(record.conflictKey ? { conflictKey: record.conflictKey } : {}),
+    ...(record.baseSnapshot ? { baseSnapshot: record.baseSnapshot } : {}),
     snapshot: record.snapshot,
   })
 }
@@ -79,13 +91,14 @@ function parse(raw: string | null, projectId: string): ProjectRecoveryRecord | n
       || value.projectId !== projectId
       || !Number.isSafeInteger(value.revision)
       || !Number.isFinite(value.updatedAt)
-      || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)
-      || (snapshot as Record<string, unknown>).version !== 1
-      || !Array.isArray((snapshot as Record<string, unknown>).items)
+      || !isValidCanvasSnapshot(snapshot)
     ) return null
     return {
       projectId,
-      snapshot: clone(snapshot) as CanvasDoc,
+      snapshot: clone(snapshot),
+      ...(isValidCanvasSnapshot(value.baseSnapshot)
+        ? { baseSnapshot: clone(value.baseSnapshot) }
+        : {}),
       revision: value.revision as number,
       updatedAt: value.updatedAt as number,
       ...(typeof value.conflictKey === 'string' && /^[0-9a-f-]{36}$/i.test(value.conflictKey)

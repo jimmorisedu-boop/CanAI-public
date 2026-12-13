@@ -305,30 +305,11 @@
   z-index: calc(var(--z-modal, 1000) + 1);
   width: 160px;
   display: grid;
-  padding: 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-panel);
   box-sizing: border-box;
-  background: var(--surface-solid);
-  box-shadow: var(--shadow-md);
 }
 
 .macro-lib-menu button {
   text-align: left;
-}
-
-.macro-lib-menu button:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text);
-}
-
-.macro-lib-menu button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.macro-lib-menu button.danger {
-  color: var(--danger);
 }
 
 .macro-lib-note {

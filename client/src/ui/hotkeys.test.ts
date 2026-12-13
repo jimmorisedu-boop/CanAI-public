@@ -98,3 +98,11 @@ test('обработчики хоткеев не распознают клави
     )
   }
 })
+
+test('AltGr (ctrlKey + altKey) и пустой e.key не активируют чужие буквы и шорткаты', () => {
+  assert.equal(hits('canvas.copy', ev({ key: 'ć', code: 'KeyC', ctrlKey: true, altKey: true })), false)
+  assert.equal(hits('canvas.undo', ev({ key: 'ź', code: 'KeyZ', ctrlKey: true, altKey: true })), false)
+  assert.equal(hits('canvas.timeline', ev({ key: '', code: '' })), false)
+  assert.equal(hits('compare.start', ev({ key: '', code: '' })), false)
+  assert.equal(hits('prompt.collapse', ev({ key: '', code: '' })), false)
+})

@@ -233,3 +233,149 @@ test('runner делегирует image params адаптеру и не соде
   assert.match(source, /prepareImageParams\(preset,\s*mergedParams,\s*prepared\.refs\)/)
   assert.doesNotMatch(source, /needsImageSize/)
 })
+
+test('findEffectiveCatalogPreset prefers exact requestedId match when endpoint is shared', () => {
+  const userKrea = { ...model('krea-v3-edit'), id: 'user-krea-v3-edit', contractRevision: 'user:test' }
+  const combined = [...CATALOG, userKrea]
+  assert.equal(findEffectiveCatalogPreset(combined, 'krea/v3/edit', 'user-krea-v3-edit')?.id, 'user-krea-v3-edit')
+  assert.equal(findEffectiveCatalogPreset(combined, 'krea/v3/edit', 'krea-v3-edit')?.id, 'krea-v3-edit')
+})
+
+test('Nano Banana 2.1 preserves params and resolves auto aspect ratio from first reference', () => {
+  assert.deepEqual(
+    prepareImageParams(
+      model('nano-banana-2.1'),
+      { aspect_ratio: '16:9', resolution: '2K', thinking_level: 'high', seed: 7 },
+      [],
+    ),
+    { aspect_ratio: '16:9', resolution: '2K', thinking_level: 'high', seed: 7 },
+  )
+  assert.deepEqual(
+    prepareImageParams(
+      model('nano-banana-2.1-edit'),
+      { aspect_ratio: 'auto', resolution: '4K' },
+      [{ kind: 'image', src: '/media/ref.png', width: 900, height: 1600 }],
+    ),
+    { aspect_ratio: '9:16', resolution: '4K' },
+  )
+})
+
+test('Krea V3 Edit computes rounded-to-16 sizes within 4.22MP cap and validates direct image_size', () => {
+  const twoK = prepareImageParams(
+    model('krea-v3-edit'),
+    { aspect_ratio: '9:16', resolution: '2K', reasoning_level: 'ultra' },
+    [{ kind: 'image', src: '/media/ref.png' }],
+  )
+  assert.deepEqual(twoK, { reasoning_level: 'ultra', image_size: { width: 1152, height: 2048 } })
+  const size2k = twoK.image_size as { width: number; height: number }
+  assert.equal(size2k.width % 16, 0)
+  assert.equal(size2k.height % 16, 0)
+  assert.ok(size2k.width * size2k.height <= 4_220_160)
+
+  const autoNoRef = prepareImageParams(
+    model('krea-v3-edit'),
+    { aspect_ratio: 'auto', resolution: '2K' },
+    [{ kind: 'image', src: '/media/ref.png' }],
+  )
+  assert.equal(autoNoRef.image_size, 'auto')
+
+  const autoWithRef = prepareImageParams(
+    model('krea-v3-edit'),
+    { aspect_ratio: 'auto', resolution: '1K' },
+    [{ kind: 'image', src: '/media/ref.png', width: 608, height: 1088 }],
+  )
+  assert.deepEqual(autoWithRef.image_size, { width: 576, height: 1024 })
+
+  const direct = prepareImageParams(
+    model('krea-v3-edit'),
+    { image_size: 'landscape_16_9', reasoning_level: 'medium' },
+    [{ kind: 'image', src: '/media/ref.png' }],
+  )
+  assert.deepEqual(direct, { image_size: 'landscape_16_9', reasoning_level: 'medium' })
+
+  const oversized = prepareImageParams(
+    model('krea-v3-edit'),
+    { image_size: { width: 3000, height: 3000 } },
+    [{ kind: 'image', src: '/media/ref.png' }],
+  ).image_size as { width: number; height: number }
+  assert.equal(oversized.width % 16, 0)
+  assert.equal(oversized.height % 16, 0)
+  assert.ok(oversized.width * oversized.height <= 4_220_160)
+
+  assert.throws(
+    () => prepareImageParams(model('krea-v3-edit'), { aspect_ratio: '7:5', resolution: '1K' }, []),
+    /Unsupported Krea aspect ratio/i,
+  )
+  assert.throws(
+    () => prepareImageParams(model('krea-v3-edit'), { image_size: '8K' }, []),
+    /Unsupported Krea size/i,
+  )
+})
+
+test('Seedream 5.5 computes tiered pixel sizes, keeps auto_1K/auto_2K, and rejects transparent non-PNG', () => {
+  assert.deepEqual(
+    prepareImageParams(model('seedream-5-5'), { aspect_ratio: 'auto', resolution: '1K', output_format: 'png' }, []),
+    { output_format: 'png', image_size: 'auto_1K' },
+  )
+  assert.deepEqual(
+    prepareImageParams(model('seedream-5-5-edit'), { aspect_ratio: 'auto', resolution: '2K', background: 'transparent', output_format: 'png' }, []),
+    { background: 'transparent', output_format: 'png', image_size: 'auto_2K' },
+  )
+
+  const auto4kRef = prepareImageParams(
+    model('seedream-5-5-edit'),
+    { aspect_ratio: 'auto', resolution: '4K', output_format: 'jpeg' },
+    [{ kind: 'image', src: '/media/ref.png', width: 900, height: 1600 }],
+  )
+  const size4k = auto4kRef.image_size as { width: number; height: number }
+  assert.ok(size4k.height > size4k.width)
+  assert.equal(size4k.width % 16, 0)
+  assert.equal(size4k.height % 16, 0)
+  assert.ok(size4k.width * size4k.height >= 4_624_221)
+  assert.ok(size4k.width * size4k.height <= 8_294_400)
+
+  const tiers: Array<[string, number, number]> = [
+    ['1K', 921_600, 2_601_123],
+    ['2K', 2_601_124, 4_624_220],
+    ['4K', 4_624_221, 8_294_400],
+  ]
+  for (const [resolution, minPixels, maxPixels] of tiers) {
+    const out = prepareImageParams(model('seedream-5-5'), { aspect_ratio: '16:9', resolution, output_format: 'png' }, [])
+    const dims = out.image_size as { width: number; height: number }
+    assert.equal(dims.width % 16, 0)
+    assert.equal(dims.height % 16, 0)
+    assert.ok(dims.width * dims.height >= minPixels && dims.width * dims.height <= maxPixels, `${resolution}: ${dims.width}x${dims.height}`)
+    assert.equal('aspect_ratio' in out, false)
+    assert.equal('resolution' in out, false)
+  }
+
+  assert.throws(
+    () => prepareImageParams(model('seedream-5-5'), { aspect_ratio: '1:1', resolution: '2K', output_format: 'jpeg', background: 'transparent' }, []),
+    /Transparent background is only supported for PNG/i,
+  )
+})
+
+test('Nano Banana 3 preserves 8K/thinking/background, resolves auto aspect, and rejects transparent non-PNG', () => {
+  assert.deepEqual(
+    prepareImageParams(
+      model('nano-banana-3'),
+      { aspect_ratio: '16:9', resolution: '8K', thinking_level: 'high', background: 'transparent', output_format: 'png', seed: 12 },
+      [],
+    ),
+    { aspect_ratio: '16:9', resolution: '8K', thinking_level: 'high', background: 'transparent', output_format: 'png', seed: 12 },
+  )
+  assert.deepEqual(
+    prepareImageParams(
+      model('nano-banana-3-edit'),
+      { aspect_ratio: 'auto', resolution: '4K', thinking_level: 'medium', output_format: 'webp' },
+      [{ kind: 'image', src: '/media/ref.png', width: 900, height: 1600 }],
+    ),
+    { aspect_ratio: '9:16', resolution: '4K', thinking_level: 'medium', output_format: 'webp' },
+  )
+  for (const format of ['jpeg', 'webp']) {
+    assert.throws(
+      () => prepareImageParams(model('nano-banana-3'), { aspect_ratio: '1:1', resolution: '2K', background: 'transparent', output_format: format }, []),
+      /Transparent background is only supported for PNG/i,
+    )
+  }
+})

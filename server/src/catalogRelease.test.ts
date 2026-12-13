@@ -49,20 +49,64 @@ for (const variant of ['flare', 'sunburst']) {
     assert.equal(model.minImageRefs, 1)
     assert.equal(model.maxImageRefs, 16)
     assert.deepEqual(model.params?.find(param => param.name === 'quality')?.options?.map(option => option.value), ['auto', 'low', 'medium', 'high'])
-    const params = { aspect_ratio: 'auto', resolution: '2K', quality: 'medium', reasoning_effort: 'max', background: 'transparent', output_format: 'webp', output_compression: 85 }
+    assert.deepEqual(model.params?.find(param => param.name === 'reasoning_effort')?.options?.map(option => option.value), ['low', 'medium', 'high'])
+    for (const reasoning of ['low', 'medium', 'high']) {
+      assert.equal(validateModelParams(id, 'image', refs, { reasoning_effort: reasoning }), true)
+      assert.equal(prepareImageParams(model, { reasoning_effort: reasoning }, refs).reasoning_effort, reasoning)
+    }
+    for (const reasoning of ['auto', 'xhigh', 'max']) {
+      assert.equal(validateModelParams(id, 'image', refs, { reasoning_effort: reasoning }), false)
+    }
+    const params = { aspect_ratio: 'auto', resolution: '2K', quality: 'medium', reasoning_effort: 'high', background: 'transparent', output_format: 'webp', output_compression: 85 }
     assert.equal(validateModelParams(id, 'image', refs, params), true)
     const input = prepareImageParams(model, params, refs)
     assert.deepEqual(input.image_size, { width: 1152, height: 2048 })
     assert.equal(input.quality, 'medium')
-    assert.equal(input.reasoning_effort, 'max')
+    assert.equal(input.reasoning_effort, 'high')
     assert.equal(input.output_compression, 85)
     assert.equal(validateModelParams(id, 'image', refs, { quality: 'max' }), false)
     assert.equal(validateModelParams(id, 'image', refs, { reasoning_effort: 'auto' }), false)
     assert.equal(validateModelParams(id, 'image', refs, { output_format: 'png', output_compression: 85 }), false)
-    assert.equal(toCanonParams(params).reasoning, 'max')
+    assert.equal(toCanonParams(params).reasoning, 'high')
     assert.equal(mediaLaunchUsd(model, params, 1), variant === 'flare' ? 0.1076 : 0.1088)
     assert.match(model.pricingNote!, /Historical average/)
     // The update must not silently retarget previously saved 2.5 requests.
     assert.equal(resolveModel(`gpt-image-2.5-${variant}`, 'image', true).endpoint, `openai/gpt-image-2.5/${variant}/edit`)
+  })
+}
+
+for (const variant of ['flare', 'sunburst']) {
+  test(`GPT Image 2.6 ${variant} has a text-to-image base paired with its edit model`, () => {
+    const id = `gpt-image-2.6-${variant}`
+    const model = CATALOG.find(item => item.id === id)!
+    assert.ok(model)
+    assert.equal(model.pairId, `${id}-edit`)
+    assert.equal(resolveModel(id, 'image', false).endpoint, `openai/gpt-image-2.6/${variant}/text-to-image`)
+    assert.equal(model.pricing?.unit, 'call')
+    assert.equal(model.pricing?.usd, variant === 'flare' ? 0.0541 : 0.1003)
+    assert.match(model.pricingNote ?? '', /Historical average per request.*2026-11-17/u)
+    assert.deepEqual(
+      model.params?.find(param => param.name === 'quality')?.options?.map(option => option.value),
+      ['auto', 'low', 'medium', 'high'],
+    )
+    assert.deepEqual(
+      model.params?.find(param => param.name === 'reasoning_effort')?.options?.map(option => option.value),
+      ['low', 'medium', 'high'],
+    )
+    const params = {
+      aspect_ratio: '16:9', resolution: '4K', quality: 'high', reasoning_effort: 'medium',
+      background: 'transparent', output_format: 'webp', output_compression: 85,
+    }
+    assert.equal(validateModelParams(id, 'image', [], params), true)
+    const input = prepareImageParams(model, params, [])
+    assert.deepEqual(input.image_size, { width: 3840, height: 2160 })
+    assert.equal(input.quality, 'high')
+    assert.equal(input.reasoning_effort, 'medium')
+    assert.equal(input.background, 'transparent')
+    assert.equal(input.output_format, 'webp')
+    assert.equal(input.output_compression, 85)
+    // A base selection with references resolves to the paired edit endpoint;
+    // zero references remain on the text-to-image endpoint above.
+    assert.equal(resolveModel(id, 'image', true).endpoint, `openai/gpt-image-2.6/${variant}/edit`)
   })
 }

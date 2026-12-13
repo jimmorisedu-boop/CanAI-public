@@ -205,7 +205,11 @@ function LocalAssistantPresets({ models, variant = 'shelf', onChanged, onSelecti
       const text = await pickLibraryFile()
       if (text === null) return
       const file = readAssistantFile(text)
-      const model = resolveAssistantModel(file, models.filter((item) => item.kind === 'text'), null)
+      const model = resolveAssistantModel(
+        file,
+        models.filter((item) => item.kind === 'text' && (!item.lifecycle || item.lifecycle === 'active') && !item.canvasHidden),
+        null,
+      )
       const imported = await api.importAssistant({
         name: file.name, instructions: file.instructions, modelId: model.modelId, docs: file.docs,
       })

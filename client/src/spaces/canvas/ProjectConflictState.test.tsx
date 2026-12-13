@@ -128,7 +128,7 @@ test('CanvasSpace блокирует интерактивный холст и н
   // компьютером и планшетом: пока доску держат там, правки отсюда никуда не
   // сохранятся, и оставить холст живым значило бы дать работать в пустоту.
   assert.match(source, /const boardLoaded = loadState === 'ready'/)
-  assert.match(source, /\{boardLoaded && !handoff \? <>/)
+  assert.match(source, /\{boardLoaded && !handoff \? \(/)
   assert.doesNotMatch(source, /loadState === 'ready' \|\| loadState === 'conflict'/)
   assert.match(source, /<ProjectConflictState/)
   assert.match(source, /retryConflictRecovery/)
@@ -175,4 +175,26 @@ test('пока копию убирают, кнопка занята и гово�
     />,
   )
   assert.match(html, /remove\.\.\./)
+})
+
+test('MCP rebase conflict shows Retry, Return to board, and Download JSON', () => {
+  const html = renderToStaticMarkup(
+    <ProjectConflictState
+      phase="conflict"
+      conflict={{
+        local,
+        serverRevision: 7,
+        recoveryProject: null,
+        status: 'needs-retry',
+        reason: 'mcp-rebase',
+      }}
+      retrying={false}
+      onResumeMcp={() => {}}
+      {...callbacks}
+    />,
+  )
+  assert.match(html, /External AI \(MCP\)/)
+  assert.match(html, />Retry</)
+  assert.match(html, />Return to board</)
+  assert.match(html, />Download JSON</)
 })

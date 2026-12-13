@@ -26,12 +26,28 @@ test('selected folder references: exact bytes, private preview, local and accoun
   const checksum = createHash('sha256').update(png).digest('hex')
   const media = { path: 'heroine/face.png', kind: 'image' as const, bytes: png.length, checksum, ref: await snapshotFolderMedia(png, 'image/png') }
   const folder: FolderContext = { version: 1, totalFiles: 1, indexedFiles: 0, truncated: false, chunks: [], files: [{ ...media, state: 'media-ready' }], media: [media] }
+  const original = {
+    ...media,
+    path: 'Пэкшоты.pptx/slides-2/image12.png',
+    provenance: {
+      type: 'pptx-embedded' as const,
+      presentationPath: 'Пэкшоты.pptx', presentationChecksum: 'e'.repeat(64),
+      sourcePath: 'Пэкшоты.pptx', sourceChecksum: 'e'.repeat(64),
+      archiveEntry: 'ppt/media/image12.png', slideNumbers: [2], labels: ['Image 12'], hints: ['SY 130'],
+    },
+  }
+  const serviceFolder: FolderContext = {
+    ...folder,
+    totalFiles: 2,
+    files: [...folder.files, { ...original, state: 'media-ready' }],
+    media: [...folder.media!, original],
+  }
   const references = [{ path: media.path, kind: 'image' as const, checksum, role: 'Appearance' }]
   assert.throws(() => parseCheckedFolderReferences([{ ...references[0], path: '../outside.png' }]), /Invalid/)
   assert.throws(() => parseCheckedFolderReferences(Array(17).fill(references[0])), /1–16/)
   await assert.rejects(prepareFolderActionReferences(folder, [{ ...references[0]!, checksum: 'f'.repeat(64) }]), /changed/)
   let account = 'owner', reads = 0, checks = 0
-  const service = { readContext: async (id: string) => { assert.ok(['local01', 'cloud01'].includes(id)); reads++; return folder } } as unknown as WorkspaceFolderService
+  const service = { readContext: async (id: string) => { assert.ok(['local01', 'cloud01'].includes(id)); reads++; return serviceFolder } } as unknown as WorkspaceFolderService
   const app = express(); app.use(express.json())
   app.use((req, res, next) => { if (req.get('x-test-tablet')) res.locals.remoteTablet = true; next() })
   app.use('/api', createProjectWorkspaceRouter({ folderService: service, projectExists: async () => true,
@@ -48,6 +64,35 @@ test('selected folder references: exact bytes, private preview, local and accoun
   assert.equal(preview.status, 200)
   assert.equal(preview.headers.get('cache-control'), 'no-store')
   assert.deepEqual(Buffer.from(await preview.arrayBuffer()), png)
+  const originalRef = [{ path: original.path, kind: 'image' as const, checksum: original.checksum, role: 'verified package' }]
+  const resolveOriginal = await fetch(`http://127.0.0.1:${address.port}/api/projects/local01/workspace/folder/originals/resolve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: 'SY 130 packshot' }),
+  })
+  assert.equal(resolveOriginal.status, 200)
+  const resolved = await resolveOriginal.json() as { selection: { status: string; selected?: { path: string; checksum: string; source: { archiveEntry: string; slideNumbers: number[] } } } }
+  assert.equal(resolved.selection.status, 'selected')
+  assert.equal(resolved.selection.selected?.path, original.path)
+  assert.equal(resolved.selection.selected?.checksum, original.checksum)
+  assert.equal(resolved.selection.selected?.source.archiveEntry, original.provenance.archiveEntry)
+  assert.deepEqual(resolved.selection.selected?.source.slideNumbers, [2])
+  const originalPreview = await fetch(`http://127.0.0.1:${address.port}/api/projects/local01/workspace/folder/originals/preview`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ references: originalRef }),
+  })
+  assert.equal(originalPreview.status, 200)
+  assert.equal(originalPreview.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await originalPreview.arrayBuffer()), png)
+  const originalPrepared = await fetch(`http://127.0.0.1:${address.port}/api/projects/local01/workspace/folder/originals/prepare`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ references: originalRef }),
+  })
+  assert.equal(originalPrepared.status, 200)
+  const originalRefs = await originalPrepared.json() as { refs: Array<{ src: string; label: string }> }
+  assert.equal(originalRefs.refs[0]?.label, original.path)
+  const { mediaFilePathAsync: originalMediaPath } = await import('./storage.js')
+  assert.deepEqual(await fs.readFile(await originalMediaPath(originalRefs.refs[0]!.src)), png)
+  const changedOriginal = await fetch(`http://127.0.0.1:${address.port}/api/projects/local01/workspace/folder/originals/preview`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ references: [{ ...originalRef[0], checksum: 'f'.repeat(64) }] }),
+  })
+  assert.equal(changedOriginal.status, 409)
   for (const project of localEdition ? ['local01'] : ['local01', 'cloud:cloud01']) {
     const response = await call(project, 'prepare'); assert.equal(response.status, 200, await response.clone().text())
     const prepared = await response.json() as { refs: Array<{ src: string; w: number; label: string }> }
@@ -63,4 +108,22 @@ test('selected folder references: exact bytes, private preview, local and accoun
   assert.equal((await call('cloud:cloud01', 'prepare')).status, localEdition ? 503 : 403)
   assert.equal(reads, beforeDenied, 'another account cannot touch the selected folder')
   assert.equal((await call('local01', 'prepare', { 'x-test-tablet': '1' })).status, 403)
+
+  const canaiMedia = { ...media, path: 'CanAI/References/ast_legacy.png' }
+  const canaiFolder: FolderContext = {
+    version: 1,
+    totalFiles: 1,
+    indexedFiles: 0,
+    truncated: false,
+    chunks: [],
+    files: [{ ...canaiMedia, state: 'media-ready' }],
+    media: [canaiMedia],
+  }
+  const legacyRef = [{ path: 'References/ast_legacy.png', kind: 'image' as const, checksum, role: 'Primary package' }]
+  const legacyPrepared = await prepareFolderActionReferences(canaiFolder, legacyRef)
+  assert.equal(legacyPrepared.length, 1)
+  await assert.rejects(
+    prepareFolderActionReferences(canaiFolder, [{ ...legacyRef[0]!, checksum: 'e'.repeat(64) }]),
+    /changed/,
+  )
 })

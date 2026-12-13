@@ -2,7 +2,12 @@ import React, { useEffect, useId, useRef, useState } from 'react'
 import { IconExport, IconDownload } from '../../../ui/icons'
 import { showErrorToast, showToast } from '../toastBus'
 import type { CanvasItem } from './types'
-import { downloadMarkedAsZip } from './zipExport'
+import {
+  CloudExportConfirmationError,
+  CloudExportNotReadyError,
+  downloadMarkedAsZip,
+  type CloudExportContext,
+} from './zipExport'
 import { groupsFromLegacyItems } from '../exportGroups'
 import { createExportTarget, registerExportOnboardingTarget, showOnboardingTarget } from '../onboardingTargets'
 import type { ProjectRef } from '../../../types'
@@ -13,14 +18,22 @@ import { useT } from '../../../i18n/context.js'
 // объекты доски (не только выделенные — метки живут на самих объектах) в
 // один ZIP с папками по типам медиа; номера меток входят в имена файлов.
 // Скачивание неактивно, пока меток нет.
-export function ExportButton({ items, project }: { items: CanvasItem[]; project: ProjectRef }) {
+export function ExportButton({
+  items,
+  project,
+  cloudExport,
+}: {
+  items: CanvasItem[]
+  project: ProjectRef
+  cloudExport?: CloudExportContext
+}) {
   const t = useT()
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const tooltipId = useId()
-  const markedCount = items.filter((i) => i.mark != null).length
+  const markedCount = items.filter((i) => i.mark != null && i.kind !== 'link' && i.kind !== 'ink').length
   const groups = groupsFromLegacyItems(items)
 
   useEffect(() => registerExportOnboardingTarget(createExportTarget({
@@ -56,11 +69,15 @@ export function ExportButton({ items, project }: { items: CanvasItem[]; project:
     if (busy || markedCount === 0) return
     setBusy(true)
     try {
-      const { ok, failed, groups } = await downloadMarkedAsZip(items, project)
+      const { ok, failed, groups } = await downloadMarkedAsZip(items, project, undefined, cloudExport)
       if (ok === 0) showErrorToast(t('No files available for export'))
       else if (failed > 0) showToast(t('Exported {0}of {1} to {2} folders — some files are unavailable', { 0: ok, 1: ok + failed, 2: groups }))
-    } catch {
-      showErrorToast(t('Failed to build export'))
+    } catch (error) {
+      showErrorToast(error instanceof CloudExportNotReadyError
+        ? t(error.message)
+        : error instanceof CloudExportConfirmationError
+          ? t(error.message)
+          : t('Failed to build export'))
     } finally {
       setBusy(false)
     }

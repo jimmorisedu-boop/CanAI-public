@@ -188,7 +188,7 @@ export function resolveMediaIn(root: string, name: string): string {
 // Асинхронный близнец resolveMediaIn для запросного пути: синхронная версия
 // на промахе пересобирает индекс readdirSync'ом всего дерева media и блокирует
 // event loop — серия запросов к несуществующим /media/<имя> подвешивала сервер.
-let indexRebuildInFlight: Promise<void> | null = null
+const indexRebuildInFlight = new Map<string, Promise<void>>()
 
 async function scanAsync(root: string, depth: number): Promise<void> {
   let entries: Array<fsSync.Dirent>
@@ -209,18 +209,21 @@ async function scanAsync(root: string, depth: number): Promise<void> {
 }
 
 async function rebuildIndexAsync(root: string): Promise<void> {
-  // single-flight: параллельные промахи ждут одну пересборку, а не десять
-  if (indexRebuildInFlight) return indexRebuildInFlight
-  indexRebuildInFlight = (async () => {
+  const key = path.resolve(root)
+  // single-flight per media root: parallel misses await one rebuild per root
+  const existing = indexRebuildInFlight.get(key)
+  if (existing) return existing
+  const pending = (async () => {
     for (const [name, file] of [...index]) {
       if (file.startsWith(root)) index.delete(name)
     }
     await scanAsync(root, 0)
     indexedRoots.add(root)
   })().finally(() => {
-    indexRebuildInFlight = null
+    indexRebuildInFlight.delete(key)
   })
-  return indexRebuildInFlight
+  indexRebuildInFlight.set(key, pending)
+  return pending
 }
 
 async function fileMissing(file: string): Promise<boolean> {

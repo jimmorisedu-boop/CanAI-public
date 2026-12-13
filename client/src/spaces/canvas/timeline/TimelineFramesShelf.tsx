@@ -3,7 +3,8 @@ import { IconClose, IconDownload, IconMenu, IconOpenExternal, IconRefresh, IconT
 import type { FrameCaptureRecord } from './frameCaptureQueue'
 import { frameStatusText, frameStatusTone, framesByTime, isBusyPhase, NO_FRAMES_MESSAGE } from './timelineStatus'
 import { timecode } from './timelineTimecode'
-import { useT } from '../../../i18n/context.js'
+import { useLocale, useT } from '../../../i18n/context.js'
+import { PLURAL_UNITS, pluralWord } from '../../../i18n/plural.js'
 
 // Всплывающая полка сохранённых кадров в левом нижнем углу превью: не вставляет
 // лишний ряд между видео и транспортом (закон Фиттса + закон близости), и видео
@@ -38,6 +39,7 @@ export function TimelineFramesShelf({
   onDownload(id: string): void
 }) {
   const t = useT()
+  const locale = useLocale()
   const ordered = framesByTime(records)
   const gridRef = useRef<HTMLDivElement>(null)
   const shelfRef = useRef<HTMLElement>(null)
@@ -98,7 +100,7 @@ export function TimelineFramesShelf({
         <span className="tl-shelf-context">{t('Saved frames')}</span>
         <span className="tl-count" aria-live="polite">
           {records.length}
-          <span className="tl-sr"> {t(records.length === 1 ? 'saved frame' : 'saved frames')}</span>
+          <span className="tl-sr"> {pluralWord(locale, records.length, PLURAL_UNITS.savedFrame)}</span>
         </span>
         <button
           type="button"

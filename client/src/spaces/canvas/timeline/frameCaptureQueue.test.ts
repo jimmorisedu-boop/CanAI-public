@@ -295,3 +295,40 @@ test('отмена → повтор → успех: запись снова save
   assert.equal(records[0].requestedTime, 6, 'время запроса прежнее')
   assert.equal(records[0].id, record.id, 'тот же ключ записи')
 })
+
+test('очередь ограничивает параллельность и отменённый в очереди кадр не запускается', async () => {
+  const q = new FrameCaptureQueue(2)
+  const gates = [deferred(), deferred(), deferred()]
+  const started: number[] = []
+  q.enqueue(SRC, 1, async () => { started.push(1); return gates[0].promise })
+  q.enqueue(SRC, 2, async () => { started.push(2); return gates[1].promise })
+  const third = q.enqueue(SRC, 3, async () => { started.push(3); return gates[2].promise })
+
+  await new Promise((r) => setTimeout(r, 5))
+  assert.deepEqual(started, [1, 2])
+  assert.equal(q.getRecords().find((r) => r.id === third.record.id)?.phase, 'queued')
+
+  q.cancel(third.record.id)
+  gates[0].resolve({ itemId: 'i1' })
+  gates[1].resolve({ itemId: 'i2' })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(started, [1, 2])
+  assert.equal(q.getRecords().find((r) => r.id === third.record.id)?.phase, 'cancelled')
+})
+
+test('saved запись сохраняет resultAssetId и decodedPts, возвращённые работой', async () => {
+  const q = new FrameCaptureQueue()
+  q.enqueue(SRC, 3.125, async () => ({
+    itemId: 'item-pts',
+    url: '/media/pts.png',
+    assetId: 'ast_pts',
+    decodedPts: 3.12,
+  }))
+  await new Promise((r) => setTimeout(r, 10))
+  const rec = q.getRecords()[0]
+  assert.equal(rec.phase, 'saved')
+  assert.equal(rec.resultItemId, 'item-pts')
+  assert.equal(rec.resultUrl, '/media/pts.png')
+  assert.equal(rec.resultAssetId, 'ast_pts')
+  assert.equal(rec.decodedPts, 3.12)
+})

@@ -40,6 +40,7 @@ Press S or click Frame to save a moment to the canvas. Click Frames or press B t
 - Crop follows the video image. Move its frame or drag a corner; precise values appear beside the preview on wide screens.
 - In tablet Clip editing, More offers Delete segment, Restore segment, captured frames, audio extraction, and Find cuts. The ? control shows editing shortcuts.
 - System labels follow the selected interface language; source filenames and clip names remain as entered.
+- Select two or more video clips or a video with audio tracks on the Canvas to open Assemble video for combined MP4 rendering or Premiere XML and EDL export.
 
 ## Shortcuts
 

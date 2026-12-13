@@ -113,3 +113,79 @@ test('после перезапуска сервер не ставит резу�
   )
   resetBoardPresence()
 })
+
+test('freeSpotFor учитывает повёрнутые объекты (rotation AABB)', () => {
+  // 200x100 в (0, 0) с поворотом -90° уходит по Y вверх до -200, по X остаётся 0..100
+  const spotNeg = freeSpotFor(
+    [{ x: 0, y: 0, w: 200, h: 100, rotation: -90 }],
+    { width: 400, height: 400 },
+  )
+  assert.equal(spotNeg.x, 160)
+  assert.equal(spotNeg.y, -200)
+
+  // 200x100 в (0, 0) с поворотом -45° расширяется правее 200 (200*cos45 + 100*sin45 ≈ 212.13) и выше 0 (-200*sin45 ≈ -141.42)
+  const spotNeg45 = freeSpotFor(
+    [{ x: 0, y: 0, w: 200, h: 100, rotation: -45 }],
+    { width: 400, height: 400 },
+  )
+  assert.ok(Number(spotNeg45.x) > 200 + 60)
+  assert.ok(Number(spotNeg45.y) < -100)
+})
+
+test('MCP-originated async canvas delivery records writer=mcp so browser saves rebase instead of conflicting', async (t) => {
+  const fs = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-delivery-writer-'))
+  const prev = process.env.CANAI_DATA_DIR
+  process.env.CANAI_DATA_DIR = dir
+  t.after(async () => {
+    if (prev === undefined) delete process.env.CANAI_DATA_DIR
+    else process.env.CANAI_DATA_DIR = prev
+    resetBoardPresence()
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
+  })
+  resetBoardPresence()
+  const { createProject, saveProjectSnapshot } = await import('./projects.js')
+  const tab = '11111111-1111-4111-8111-111111111111'
+
+  const mcpBoard = await createProject('MCP delivery')
+  assert.equal((await saveProjectSnapshot(mcpBoard.id, { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } }, 0, tab)).status, 'saved')
+  assert.equal(await deliverCanvasJob(job({ id: 'job-mcp' }), {
+    kind: 'canvas',
+    projectId: mcpBoard.id,
+    placeholderId: 'slot-mcp',
+    origin: 'mcp',
+  }), true)
+  const afterMcp = await saveProjectSnapshot(mcpBoard.id, { version: 1, items: [], camera: { x: 5, y: 0, scale: 1 } }, 1, tab)
+  assert.equal(afterMcp.status, 'rebase-required')
+
+  const normalBoard = await createProject('Server delivery')
+  assert.equal((await saveProjectSnapshot(normalBoard.id, { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } }, 0, tab)).status, 'saved')
+  assert.equal(await deliverCanvasJob(job({ id: 'job-srv' }), {
+    kind: 'canvas',
+    projectId: normalBoard.id,
+    placeholderId: 'slot-srv',
+  }), true)
+  const afterSrv = await saveProjectSnapshot(normalBoard.id, { version: 1, items: [], camera: { x: 5, y: 0, scale: 1 } }, 1, tab)
+  assert.equal(afterSrv.status, 'conflict')
+
+  // origin=mcp also delivers directly when the board is held open and reuses slot.id
+  claimBoard(mcpBoard.id, tab, 'Desktop')
+  await saveProjectSnapshot(mcpBoard.id, {
+    ...(await (await import('./projects.js')).loadProjectSnapshot(mcpBoard.id))!.snapshot as object,
+    pending: [{ id: 'slot-mcp-direct', jobId: 'job-mcp-open', x: 50, y: 60, w: 300, h: 300 }],
+  }, 2)
+  assert.equal(await deliverCanvasJob(job({ id: 'job-mcp-open' }), {
+    kind: 'canvas',
+    projectId: mcpBoard.id,
+    placeholderId: 'slot-mcp-direct',
+    origin: 'mcp',
+  }), true)
+  const afterOpenMcp = (await (await import('./projects.js')).loadProjectSnapshot(mcpBoard.id))!.snapshot as {
+    items: Array<{ id?: string; sourceJobId?: string }>
+    pending: Array<{ id?: string }>
+  }
+  assert.ok(afterOpenMcp.items.some((entry) => entry.id === 'slot-mcp-direct' && entry.sourceJobId === 'job-mcp-open'))
+  assert.equal(afterOpenMcp.pending.length, 0)
+})

@@ -133,10 +133,37 @@ export function useCanvasAnchor<T extends HTMLElement>(
       const position = pinned && element.style.left && element.style.top
         ? { left: parseFloat(element.style.left), top: parseFloat(element.style.top) }
         : placement
-      const { left, top } = clampAnchorToViewport(position, {
+      const clamped = clampAnchorToViewport(position, {
         w: bounds.w,
         h: Math.min(bounds.h, Math.max(panel.h + 16, bounds.h - reserve)),
       }, panel)
+      let left = clamped.left
+      let top = clamped.top
+      const navEl = viewport.querySelector<HTMLElement>('.board-navigator')
+      if (navEl && panel.w > 0 && panel.h > 0) {
+        const vpRect = viewport.getBoundingClientRect()
+        const navRect = navEl.getBoundingClientRect()
+        const navRel = {
+          left: navRect.left - vpRect.left,
+          top: navRect.top - vpRect.top,
+          right: navRect.right - vpRect.left,
+          bottom: navRect.bottom - vpRect.top,
+        }
+        const barLeft = left - panel.w / 2
+        const barRight = left + panel.w / 2
+        const overlapsNav = barLeft < navRel.right + 8
+          && barRight > navRel.left - 8
+          && top < navRel.bottom + 8
+          && top + panel.h > navRel.top - 8
+        if (overlapsNav) {
+          const shiftedRight = navRel.right + 12 + panel.w / 2
+          if (shiftedRight + panel.w / 2 <= bounds.w - 8) {
+            left = shiftedRight
+          } else if (navRel.top - panel.h - 12 >= 8) {
+            top = navRel.top - panel.h - 12
+          }
+        }
+      }
       element.style.left = `${left}px`
       element.style.top = `${top}px`
     }
@@ -148,7 +175,18 @@ export function useCanvasAnchor<T extends HTMLElement>(
       apply(wasHidden ? store.getCamera() : camera)
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    let rafId = 0
+    const observer = new ResizeObserver(() => {
+      if (typeof requestAnimationFrame !== 'function') {
+        measure()
+        return
+      }
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        measure()
+      })
+    })
     observer.observe(viewport)
     observer.observe(element)
     applyRef.current = apply
@@ -159,6 +197,7 @@ export function useCanvasAnchor<T extends HTMLElement>(
     const offStore = store.subscribeCamera(() => apply(store.getCamera()))
     const offDrag = subscribeCanvasDrag(() => apply())
     return () => {
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
       observer.disconnect()
       offCamera(); offStore(); offDrag()
       applyRef.current = null

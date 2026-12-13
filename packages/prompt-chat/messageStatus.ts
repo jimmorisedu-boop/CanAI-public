@@ -14,6 +14,18 @@ export const ORPHANED_ANSWER_ERROR =
 
 const IN_PROGRESS: readonly string[] = ['queued', 'running', 'submitting']
 
+/** Preserve the original turn settings when projecting persisted network chat history. */
+export function turnSettings(message: { assistantMode?: unknown; effort?: unknown }): {
+  assistantMode?: 'act' | 'plan'
+  effort?: 'low' | 'medium' | 'high'
+} {
+  const { assistantMode, effort } = message
+  return {
+    ...(assistantMode === 'act' || assistantMode === 'plan' ? { assistantMode } : {}),
+    ...(effort === 'low' || effort === 'medium' || effort === 'high' ? { effort } : {}),
+  }
+}
+
 /** Сообщение помощника «идёт», но хода на сервере у него нет — ждать нечего. */
 export function isOrphanedAnswer(status: unknown, turnId: unknown): boolean {
   return typeof status === 'string' && IN_PROGRESS.includes(status) && !turnId

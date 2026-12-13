@@ -12,12 +12,17 @@ export interface FrozenChatPreparation {
   sources: ProjectContextSource[]
   personalMemoryEnabled?: boolean
   projectMemoryEnabled?: boolean
+  /** Source-only PPTX original selection; no private media capability is stored. */
+  originalSelection?: import('../../packages/project-context/originals.js').OriginalSelection
   mediaReview?: import('../../packages/project-context/media.js').MediaReview
   mediaCostUsd?: number
   contextHash: string
 }
 export interface ChatPreparationBinding {
   generationTarget?: import('../../packages/assistant-generation/contract.js').GenerationTarget
+  generationContract?: string
+  assistantMode?: 'act' | 'plan'
+  effort?: 'low' | 'medium' | 'high'
   projectId: string
   conversationId: string
   modelId: string
@@ -25,6 +30,7 @@ export interface ChatPreparationBinding {
   attachments: unknown[]
   boardMemoryEnabled: boolean
   projectContextEnabled: boolean
+  folderContextEnabled?: boolean
   projectMemoryEnabled?: boolean
 }
 export const CHAT_PREPARATION = Symbol('privateChatPreparation')

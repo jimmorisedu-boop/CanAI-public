@@ -9,8 +9,9 @@ import { useT } from '../i18n/context.js'
 // Одна строка для PowerShell: разрешить входящие ровно на планшетный порт.
 // Не «выключить брандмауэр» — выключать его целиком ради одной программы
 // значит открыть машину всей сети.
-const FIREWALL_RULE =
-  'New-NetFirewallRule -DisplayName "CanAI tablet" -Direction Inbound -Protocol TCP -LocalPort 8789 -Action Allow'
+function firewallRule(port: number): string {
+  return `New-NetFirewallRule -DisplayName "CanAI tablet" -Direction Inbound -Protocol TCP -LocalPort ${port} -Action Allow`
+}
 
 // Доступ с планшета — единственное место, где он включается.
 //
@@ -36,6 +37,7 @@ export function RemoteAccessSection() {
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [firewallCopied, setFirewallCopied] = useState(false)
 
   const load = () => {
     api.remoteAccess().then(setInfo).catch(() => setInfo(null))
@@ -144,15 +146,27 @@ export function RemoteAccessSection() {
                 <p>
                   <strong>{t('Can’t open the address on the tablet?')}</strong> {t('Windows Firewall probably blocks incoming connections. Open PowerShell as administrator and run this one line; it allows only this port:')}
                 </p>
-                <code className="settings-firewall-cmd">{FIREWALL_RULE}</code>
-                <button
-                  type="button"
-                  className="ui-btn quiet"
-                  onClick={() => { void copyText(FIREWALL_RULE) }}
-                >
-
-                  {t('Copy command')}
-                </button>
+                {(() => {
+                  const rule = firewallRule(info.server.port || 8789)
+                  return (
+                    <>
+                      <code className="settings-firewall-cmd">{rule}</code>
+                      <button
+                        type="button"
+                        className="ui-btn quiet"
+                        onClick={() => {
+                          void copyText(rule).then((ok) => {
+                            if (!ok) return
+                            setFirewallCopied(true)
+                            window.setTimeout(() => setFirewallCopied(false), 2000)
+                          })
+                        }}
+                      >
+                        {firewallCopied ? t('Copied') : t('Copy command')}
+                      </button>
+                    </>
+                  )
+                })()}
               </div>
             )}
             {addresses.length > 1 && (

@@ -103,6 +103,10 @@ assistantRouter.post('/assistants/:id/duplicate', async (req, res) => {
   try {
     res.json({ preset: await duplicateAssistant(String(req.params.id)) })
   } catch (error) {
+    if (error instanceof Error && error.message === 'Assistant not found') {
+      refuse(res, error, 404, 'Assistant not found')
+      return
+    }
     fail(res, error)
   }
 })
@@ -132,7 +136,11 @@ assistantRouter.post(
   express.text({ type: '*/*', limit: MAX_DOC_BYTES }),
   async (req, res) => {
     const name = String(req.get('x-file-name') || 'document')
-    const text = typeof req.body === 'string' ? req.body : ''
+    const text = typeof req.body === 'string'
+      ? req.body
+      : req.body && typeof req.body === 'object' && Object.keys(req.body as Record<string, unknown>).length > 0
+        ? JSON.stringify(req.body, null, 2)
+        : ''
     if (!text.trim()) {
       res.status(400).json({ error: 'The file is empty or not text' })
       return

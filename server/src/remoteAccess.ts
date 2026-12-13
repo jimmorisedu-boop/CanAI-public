@@ -1,4 +1,4 @@
-import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -98,13 +98,23 @@ export async function loadRemoteAccess(now: number = Date.now()): Promise<Remote
   return cache
 }
 
+function sameSecret(left: string, right: string): boolean {
+  const a = createHash('sha256').update(left, 'utf8').digest()
+  const b = createHash('sha256').update(right, 'utf8').digest()
+  return timingSafeEqual(a, b)
+}
+
 async function writeState(next: RemoteAccessState): Promise<void> {
   cache = next
   const file = stateFile()
   await fs.mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  await fs.writeFile(tmp, JSON.stringify(next, null, 2))
-  await fs.rename(tmp, file)
+  const tmp = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
+  try {
+    await fs.writeFile(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 })
+    await fs.rename(tmp, file)
+  } finally {
+    await fs.unlink(tmp).catch(() => undefined)
+  }
 }
 
 export function hashRemotePin(pin: string): Promise<{ salt: string; hash: string }> {
@@ -208,7 +218,7 @@ export async function remoteSession(
   if (!token) return null
   const state = await loadRemoteAccess(now)
   if (!state.enabled) return null
-  const session = state.sessions.find((entry) => entry.token === token)
+  const session = state.sessions.find((entry) => sameSecret(entry.token, token))
   if (!session || session.expiresAt <= now) return null
   return session
 }
@@ -218,7 +228,7 @@ export async function revokeRemoteSession(token: string | undefined): Promise<vo
   if (!token) return
   await withLock(async () => {
     const state = await loadRemoteAccess()
-    const sessions = state.sessions.filter((entry) => entry.token !== token)
+    const sessions = state.sessions.filter((entry) => !sameSecret(entry.token, token))
     if (sessions.length !== state.sessions.length) await writeState({ ...state, sessions })
   })
 }

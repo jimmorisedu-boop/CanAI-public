@@ -63,3 +63,84 @@ test('уборка заходит в папки раскладки и щадит
 
   await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
 })
+
+test('уборка щадит media в macro-runs, session-drafts, agent-checkpoints и transfer-data и прерывается при ENOENT', async (t) => {
+  const { config } = await import('./config.js')
+  const { gcMedia } = await import('./gc.js')
+  const dataDir = path.dirname(config.projectFile)
+  const media = config.mediaDir
+  await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {}))
+
+  await fs.mkdir(media, { recursive: true })
+  const keepNames = ['macro.png', 'draft.png', 'checkpoint.png', 'transfer.png']
+  for (const name of keepNames) await fs.writeFile(path.join(media, name), 'x')
+  await fs.writeFile(path.join(media, 'orphan.png'), 'x')
+
+  await fs.mkdir(path.join(dataDir, 'projects', 'board-gc-2'), { recursive: true })
+  await fs.writeFile(path.join(dataDir, 'projects.json'), JSON.stringify([{
+    id: 'board-gc-2', name: 'board-gc-2', createdAt: 1, updatedAt: 1, revision: 1,
+  }]))
+  await fs.writeFile(path.join(dataDir, 'projects', 'board-gc-2', 'project.json'), JSON.stringify({
+    version: 1, items: [], camera: { x: 0, y: 0, scale: 1 },
+  }))
+  await fs.writeFile(path.join(dataDir, 'projects', 'board-gc-2', 'transfer-data.json'), JSON.stringify({
+    items: [{ src: '/media/transfer.png' }],
+  }))
+  await fs.writeFile(path.join(dataDir, 'macro-runs.json'), JSON.stringify({
+    version: 1, runs: [{ preview: '/media/macro.png' }],
+  }))
+  await fs.mkdir(path.join(dataDir, 'session-drafts', 'nested'), { recursive: true })
+  await fs.writeFile(path.join(dataDir, 'session-drafts', 'nested', 'draft.json'), JSON.stringify({
+    src: '/media/draft.png',
+  }))
+  await fs.mkdir(path.join(dataDir, 'agent-checkpoints', 't1'), { recursive: true })
+  await fs.writeFile(path.join(dataDir, 'agent-checkpoints', 't1', 'cp.json'), JSON.stringify({
+    src: '/media/checkpoint.png',
+  }))
+
+  const first = await gcMedia(0)
+  assert.equal(first.removed, 1)
+  const remaining = (await fs.readdir(media)).sort()
+  assert.deepEqual(remaining, [...keepNames].sort())
+
+  // Unexpected ENOENT on an indexed live project file must abort GC rather than delete orphan media.
+  await fs.writeFile(path.join(media, 'do-not-delete.png'), 'x')
+  await fs.unlink(path.join(dataDir, 'projects', 'board-gc-2', 'project.json'))
+  const aborted = await gcMedia(0)
+  assert.deepEqual(aborted, { removed: 0, kept: 0 })
+  assert.ok((await fs.readdir(media)).includes('do-not-delete.png'))
+})
+
+test('gcMedia чистит протухший кеш screen-previews, не меняя счётчики media', async (t) => {
+  const { config } = await import('./config.js')
+  const { gcMedia } = await import('./gc.js')
+  const { SCREEN_PREVIEW_DEFAULT_MAX_AGE_MS } = await import('./shareMediaPreview.js')
+  const dataDir = path.dirname(config.projectFile)
+  const previews = path.join(config.mediaDir, '..', 'screen-previews')
+  await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {}))
+
+  await fs.mkdir(config.mediaDir, { recursive: true })
+  await fs.mkdir(previews, { recursive: true })
+  await fs.writeFile(path.join(dataDir, 'projects.json'), '[]')
+  await fs.writeFile(path.join(config.mediaDir, 'orphan-media.png'), 'x')
+
+  const stalePreview = path.join(previews, 'old-preview.webp')
+  const freshPreview = path.join(previews, 'fresh-preview.webp')
+  const staleTmp = path.join(previews, 'broken.webp.1.tmp')
+  await Promise.all([
+    fs.writeFile(stalePreview, 'stale'),
+    fs.writeFile(freshPreview, 'fresh'),
+    fs.writeFile(staleTmp, 'tmp'),
+  ])
+  const expired = new Date(Date.now() - SCREEN_PREVIEW_DEFAULT_MAX_AGE_MS - 60_000)
+  await fs.utimes(stalePreview, expired, expired)
+  await fs.utimes(staleTmp, expired, expired)
+
+  const result = await gcMedia(0)
+  assert.deepEqual(result, { removed: 1, kept: 0 })
+  assert.equal(await fs.stat(stalePreview).then(() => true, () => false), false)
+  assert.equal(await fs.stat(staleTmp).then(() => true, () => false), false)
+  assert.equal(await fs.stat(freshPreview).then(() => true, () => false), true)
+})

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
-import { targetForAssistant } from '../spaces/canvas/assistantCanvasLaunch'
+import { planRevisionDraft, planSettingsError, resolvePlanVideoSettings, targetForAssistant } from '../spaces/canvas/assistantCanvasLaunch'
 import { InlineNotice } from '../ui/InlineNotice'
 import { ParamControls } from '../ui/ParamControls'
 import { PriceBadge } from '../ui/PriceBadge'
@@ -9,7 +9,7 @@ import { IconClose, IconCollapse, IconExpand, IconImage, IconKeyboard, IconSetti
 import { baseModels, panelParams, useCatalogModels } from '../spaces/canvas/genOptions'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import { toGenRefs, type SelectionRef } from '../spaces/canvas/konva/selection'
-import { useSelectionRefs } from '../spaces/canvas/konva/useStore'
+import { useSelectedItemIds, useSelectionRefs } from '../spaces/canvas/konva/useStore'
 import { useModelSelection } from '../spaces/canvas/useModelSelection'
 import { AUTO_MODEL_ID, isAutoModelId, selectableModelId } from '../spaces/canvas/smartModelSelection'
 import { autoOptionLabel } from '../spaces/canvas/smartModelMessages'
@@ -18,14 +18,26 @@ import { draftModelCatalog } from '../spaces/canvas/continuity/sessionDraftModel
 import { onAddPromptAsset } from '../spaces/canvas/promptAssetBus'
 import { onPromptFill } from '../spaces/canvas/promptFillBus'
 import { appendUniqueReferences } from '../spaces/canvas/referenceComposer'
-import { askAssistant, useActiveAssistantMessageId } from '../spaces/canvas/assistantAsk'
+import {
+  activeAssistantMessageId,
+  askAssistant,
+  approvedPlanExecutionText,
+  isApprovedPlanReplyAction,
+  planRequiresGenerationTarget,
+  useActiveAssistantMessageId,
+  type AssistantPlanExecutionContext,
+} from '../spaces/canvas/assistantAsk'
 import { boardMemoryToggleShown, promptChatStore } from '../spaces/canvas/promptChatStore'
 import { assistantModelOptions, modelSelectHint } from '../spaces/canvas/assistantModelHint'
 import { draftFromComposer, resolvePromptEnterAction } from '../spaces/canvas/promptChatComposer'
 import type { PromptChatEstimate } from '../spaces/canvas/promptChatTypes'
+import { replyActionMode, type ReplyAction } from '../../../packages/prompt-chat/actions.js'
 import { notify } from '../spaces/canvas/notifications'
 import { previewSrc } from './remoteSession'
 import { useTabletGeneration } from './useTabletGeneration'
+import { planTabletScenarioGeneration, runTabletScenarioGeneration } from './tabletScenarioGeneration'
+import { resolveScenarioGenerationRefs } from '../spaces/canvas/scenarioGenerationRefs'
+import { askConfirm } from '../ui/confirmBus'
 import { TabletAssistant } from './TabletAssistant'
 import { TabletAssistantPresets } from './TabletAssistantPresets'
 import { useTabletAssistantSelection } from './useTabletAssistantSelection'
@@ -220,10 +232,14 @@ export function TabletPrompt({
     useCallback((listener: () => void) => promptChatStore.subscribe(promptChatProjectId, listener), [promptChatProjectId]),
     useCallback(() => promptChatStore.getSnapshot(promptChatProjectId), [promptChatProjectId]),
   )
+  const [revisionChat, setRevisionChat] = useState<string | null>(null)
+  const revisingPlan = Boolean(revisionChat && revisionChat === chat.activeId)
+  useEffect(() => { setRevisionChat(null) }, [tab, chat.activeId])
   const assistantModelId = chat.active?.meta.selectedModelId ?? ''
   const [changingAssistantModel, setChangingAssistantModel] = useState(false)
   const { models, defaults } = useCatalogModels(projectSource)
   const selRefs = useSelectionRefs(store)
+  const selectedItemIds = useSelectedItemIds(store)
   const activeAnswer = useActiveAssistantMessageId(promptChatProjectId)
   settingsOpenRef.current = settingsOpen
 
@@ -273,7 +289,7 @@ export function TabletPrompt({
     onAddPromptAsset((ref) => {
       setManualRefs((current) => appendUniqueReferences(current, [ref], {
         dedupeContent: kind !== 'image',
-      }))
+      }).slice(0, 8))
     })
     return () => onAddPromptAsset(null)
   }, [batchMode, kind])
@@ -281,7 +297,7 @@ export function TabletPrompt({
   const refs = useMemo(
     () => appendUniqueReferences(selRefs, manualRefs, {
       dedupeContent: kind !== 'image',
-    }),
+    }).slice(0, 8),
     [batchMode, kind, manualRefs, selRefs],
   )
   const refsRef = useRef<SelectionRef[]>([])
@@ -384,6 +400,7 @@ export function TabletPrompt({
   const displayModel = displayRequest?.plan.model ?? dockPreview.selection.panelModel
   const displayedPrice = actionBatchPreview.totalCost
   const { launch, error, setError, busy } = useTabletGeneration(store, projectId, ready, projectSource)
+  const scenarioProgress = useRef(new Map<string, Set<number>>())
   useEffect(() => {
     onPromptFill((request) => {
       const item = store.getItem(request.shapeId)
@@ -542,7 +559,7 @@ export function TabletPrompt({
       // Какое окно было открыто — тоже часть «того же места»: компьютер пишет
       // сюда своё (PromptBar), планшет своё, и оба читают одно поле.
       pane: tab === 'agents' ? 'prompt' : tab,
-      selection: selRefs.map((ref) => ref.shapeId),
+      selection: selectedItemIds,
       manualRefs,
     },
     apply: {
@@ -671,7 +688,7 @@ export function TabletPrompt({
 
   async function ask(): Promise<void> {
     const text = prompt.trim()
-    if (!text || activeAnswer) return
+    if (!text) return
     // кадр из ролика снимается до отправки — второй тап не должен отправить
     // второй оплаченный вопрос (то же правило, что в PromptBar.ask)
     if (askingRef.current) return
@@ -679,16 +696,26 @@ export function TabletPrompt({
     setError(null)
     const sentRefs = refs.map((ref) => ({ ...ref }))
     const sentRefsKey = JSON.stringify(sentRefs)
-    const sentConversationId = promptChatStore.getSnapshot(promptChatProjectId).activeId
     setLastDiscussRefs(sentRefs)
     try {
+      // Enter/Send can arrive before the first chat snapshot is ready. Await
+      // the shared load so the request is not rejected against a temporary
+      // null activeId (and do not race a response that was already running).
+      await promptChatStore.loadProject(promptChatProjectId)
+      const sentChat = promptChatStore.getSnapshot(promptChatProjectId)
+      const sentConversationId = sentChat.activeId
+      if (!sentConversationId) throw new Error(t('No chat selected'))
+      if (activeAssistantMessageId(promptChatProjectId)) return
+      const requestedVideo = /видео|ролик|motion|video|клип|анимац/iu.test(text)
       await askAssistant(promptChatProjectId, text, sentRefs, (prepared) => targetForAssistant({
         projectRef: { source: projectSource, id: projectId },
-        kind: /видео|ролик|motion|video|клип|анимац/iu.test(text) ? 'video' : kind === 'video' ? 'video' : 'image',
+        kind: requestedVideo || kind === 'video' ? 'video' : 'image',
         models, defaults, modelId, params, refs: prepared, prompt: text, count: 1, batchMode: 'together',
         sketchTarget: null, itemById: id => store.getItem(id), items: store.getItems(),
-        boardMemoryEnabled: promptChatStore.getSnapshot(promptChatProjectId).boardMemoryEnabled,
-      }), () => store.getItems())
+        boardMemoryEnabled: sentChat.boardMemoryEnabled,
+      }, revisingPlan && requestedVideo ? 'video' : undefined), () => store.getItems(), false,
+      revisingPlan ? 'plan' : undefined, undefined, sentConversationId, { preserveReferences: revisingPlan })
+      setRevisionChat(null)
       // ⚠️ Текст стираем ТОЛЬКО после того, как вопрос принят. Раньше поле
       // чистилось до сетевого круга, и неудачная отправка молча съедала
       // написанное: со стороны это и есть «помощник не реагирует».
@@ -703,6 +730,101 @@ export function TabletPrompt({
     } catch (err) {
       // Отказ живёт в панели, а не во всплывашке на две секунды: человек
       // смотрит сюда и должен узнать причину, а не гадать о молчании.
+      setError(tabletSystemMessage(err, t('The assistant did not respond')))
+    } finally {
+      askingRef.current = false
+    }
+  }
+
+  async function runApprovedPlan(
+    context: AssistantPlanExecutionContext,
+    instruction = t('Execute the approved plan above.'),
+  ): Promise<void> {
+    if (readOnly || !ready || askingRef.current) return
+    if (planRequiresGenerationTarget(context) && !context.generationTarget) {
+      setError(t('The saved plan has no media settings. Ask Assistant to prepare the plan again before running it.'))
+      return
+    }
+    const executionText = approvedPlanExecutionText(context, instruction)
+    if (!executionText) {
+      setError(t('The approved plan is unavailable or too long to send. Ask Assistant to prepare a shorter plan again.'))
+      return
+    }
+    const conversationId = chat.active?.meta.id
+    if (!conversationId) {
+      setError(t('No chat selected'))
+      return
+    }
+    const resolved = resolvePlanVideoSettings(context.generationTarget, models, context.originalText)
+    if ('refusal' in resolved) {
+      setError(planSettingsError(resolved.refusal, t))
+      return
+    }
+    if (resolved.pickerModelId) {
+      setKind('video')
+      chooseModel(resolved.pickerModelId, resolved.target.params, 'video')
+    }
+    askingRef.current = true
+    setError(null)
+    try {
+      await askAssistant(
+        promptChatProjectId,
+        executionText,
+        context.refs,
+        resolved.target,
+        () => store.getItems(),
+        false,
+        'act',
+        undefined,
+        conversationId,
+        { preserveReferences: true },
+      )
+    } catch (err) {
+      setError(tabletSystemMessage(err, t('The assistant did not respond')))
+    } finally {
+      askingRef.current = false
+    }
+  }
+
+  async function sendPlanReplyAction(
+    context: AssistantPlanExecutionContext,
+    action: ReplyAction,
+  ): Promise<void> {
+    if (replyActionMode(action) === 'send' && isApprovedPlanReplyAction(action)) {
+      await runApprovedPlan(context, action.text)
+      return
+    }
+    if (replyActionMode(action) === 'draft') {
+      setPrompt(action.text)
+      setManualRefs(context.refs.map((ref) => ({ ...ref })))
+      setTab('prompt')
+      setExpanded(true)
+      setTypingArmed(true)
+      requestAnimationFrame(() => textareaRef.current?.focus())
+      return
+    }
+    if (readOnly || !ready || askingRef.current) return
+    const conversationId = chat.active?.meta.id
+    if (!conversationId) {
+      setError(t('No chat selected'))
+      return
+    }
+    askingRef.current = true
+    setError(null)
+    try {
+      await askAssistant(
+        promptChatProjectId,
+        action.text,
+        context.refs,
+        undefined,
+        () => store.getItems(),
+        false,
+        'act',
+        undefined,
+        conversationId,
+        { preserveReferences: true },
+      )
+    } catch (err) {
       setError(tabletSystemMessage(err, t('The assistant did not respond')))
     } finally {
       askingRef.current = false
@@ -770,7 +892,7 @@ export function TabletPrompt({
               setSettingsVisibility(next.settingsOpen)
             }}
           >
-            <IconSettings size={15} /> {displayModel?.name ?? 'Model'}
+            <IconSettings size={15} /> <span className="tablet-model-btn-label">{displayModel?.name ?? 'Model'}</span>
           </button>
         )}
         {tab === 'assistant' && <select
@@ -871,8 +993,53 @@ export function TabletPrompt({
               <TabletAssistantChats projectId={promptChatProjectId} />
             </div>
             <TabletAssistant
+              models={models}
               store={store}
               projectId={promptChatProjectId}
+              onRunPlan={(context) => { void runApprovedPlan(context, context.instruction) }}
+              onReplyAction={(action, context) => { void sendPlanReplyAction(context, action) }}
+              onDraftReply={(text) => {
+                setTab('assistant')
+                setExpanded(true)
+                setPrompt(text)
+                setTypingArmed(true)
+                requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }))
+              }}
+              onRevisePlan={(context) => {
+                const draft = planRevisionDraft(context, models)
+                setTab('assistant')
+                setRevisionChat(chat.activeId)
+                setError(null)
+                if (draft.model) {
+                  setKind(draft.model.kind)
+                  chooseModel(draft.model.pickerId, draft.model.params, draft.model.kind)
+                }
+                store.setSelection([])
+                setManualRefs(draft.refs)
+                setPrompt(draft.text)
+                setTypingArmed(true)
+                requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }))
+              }}
+              onGenerateScenario={async (message, sourceRefs) => {
+                if (readOnly || !ready) return false
+                const conversationId = chat.active?.meta.id
+                if (!conversationId) throw new Error(t('No chat selected'))
+                const resolvedRefs = await resolveScenarioGenerationRefs({
+                  projectId: promptChatProjectId,
+                  conversationId,
+                  message,
+                  refs: sourceRefs,
+                })
+                const planned = planTabletScenarioGeneration({ scenarioGeneration: message.scenarioGeneration, refs: resolvedRefs, models, itemById: id => store.getItem(id) })
+                const progressKey = `${promptChatProjectId}:${message.id}`
+                const completed = scenarioProgress.current.get(progressKey) ?? new Set<number>()
+                scenarioProgress.current.set(progressKey, completed)
+                return runTabletScenarioGeneration(planned, (cost, count, modelName) => askConfirm({
+                  title: `Run for $${cost.toFixed(2)}?`,
+                  rows: [["Model", modelName], ["Tasks", String(count)]],
+                  confirmLabel: `Run for $${cost.toFixed(2)}`,
+                }), launch, completed)
+              }}
               onUsePrompt={(text, target, sourceRefs) => {
                 if (target) {
                   const restoredId = selectableModelId(models, target.modelId)
@@ -888,7 +1055,7 @@ export function TabletPrompt({
                 const incoming = sourceRefs ?? lastDiscussRefs
                 if (incoming.length > 0 || target) {
                   store.setSelection([])
-                  setManualRefs(incoming.map((ref) => ({ ...ref })))
+                  setManualRefs(incoming.slice(0, 8).map((ref) => ({ ...ref })))
                 }
                 setTab('prompt')
                 setSettingsVisibility(false)
@@ -1044,7 +1211,7 @@ export function TabletPrompt({
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => void ask()}
             >
-              <span className="tablet-action-label paid-action-label">{t('Ask')}</span>
+              <span className="tablet-action-label paid-action-label">{t(revisingPlan ? 'Revise plan' : 'Ask')}</span>
               <PriceBadge
                 amount={chatEstimate?.costUsd ?? null}
                 precision={3}

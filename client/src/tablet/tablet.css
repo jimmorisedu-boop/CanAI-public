@@ -139,6 +139,13 @@ body {
   line-height: 1;
 }
 
+.tablet-screen select,
+.tablet-full select {
+  display: inline-flex;
+  align-items: center;
+  line-height: normal;
+}
+
 /* Textareas keep a readable multiline rhythm; one-line fields above use the
    shared control baseline. More specific composer/editor rules can still
    choose their own body line-height below. */
@@ -164,8 +171,7 @@ body {
 .tablet-sheet button:not(:disabled):active,
 .tablet-full button:not(:disabled):active,
 .tablet-gallery button:not(:disabled):active {
-  transform: scale(0.97);
-  transition-duration: 80ms;
+  filter: brightness(0.92);
 }
 
 .ui-btn.danger {
@@ -528,6 +534,18 @@ body {
   left: var(--space-3);
 }
 
+@media (max-width: 850px), (orientation: portrait) {
+  .tablet-object-navigator {
+    left: auto;
+    right: var(--space-3);
+    max-width: min(268px, calc(100% - 108px));
+    z-index: 12;
+  }
+  .tablet-object-navigator-body {
+    max-height: min(38dvh, calc(100dvh - var(--tablet-dock-h, 220px) - 180px));
+  }
+}
+
 .tablet-cloud-readonly-note {
   position: absolute;
   top: var(--space-3);
@@ -659,7 +677,9 @@ body {
   /* top и left задаёт tabletVideoActionsStyle: отступ экранный, как и размер. */
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  z-index: 3;
   transform-origin: top left;
 }
 
@@ -711,6 +731,7 @@ body {
   height: 100%;
   overflow: hidden;
   color: var(--text);
+  line-height: 1.35;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -909,8 +930,9 @@ body {
 
 .tablet-slot-unpin {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: -8px;
+  right: -8px;
+  z-index: 2;
   display: flex;
   width: 24px;
   height: 24px;
@@ -1015,7 +1037,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  width: var(--tablet-inspector-w);
+  width: var(--tablet-inspector-w, 360px);
   max-height: calc(100% - var(--tablet-dock-h, 52px) - var(--space-5));
   padding: var(--space-3);
   border: 1px solid var(--border);
@@ -1330,9 +1352,9 @@ body {
   /* Панель масштабируется целиком. Локальные токены остаются в масштабе 1,
      иначе кнопки уменьшались бы дважды, а фиксированные размеры — один раз. */
   --tablet-ui-scale: 1;
-  --tablet-tap: 36px;
-  --tablet-control-h: 36px;
-  --tablet-control-h-lg: 40px;
+  --tablet-tap: 44px;
+  --tablet-control-h: 44px;
+  --tablet-control-h-lg: 44px;
   --tablet-type-title: 20px;
   --tablet-type-body: 17px;
   --tablet-type-control: 15px;
@@ -1855,7 +1877,7 @@ body {
 
 .tablet-ref-clear {
   flex: none;
-  min-height: 38px;
+  min-height: var(--tablet-tap);
 }
 
 /* ── помощник ──────────────────────────────────────────────────────────── */
@@ -2230,16 +2252,10 @@ body {
   z-index: var(--z-modal);
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 232px;
   max-height: 70vh;
   overflow-y: auto;
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--material-thick);
   backdrop-filter: blur(22px);
-  box-shadow: var(--shadow-lg);
   transform-origin: top right;
   animation: tablet-popover-in 120ms var(--ease-out);
 }
@@ -2251,9 +2267,9 @@ body {
 
 .tablet-menu-item {
   display: flex;
-  gap: var(--space-3);
-  min-height: var(--tablet-tap);
-  padding: 0 var(--space-3);
+  gap: var(--space-2);
+  min-height: max(44px, var(--tablet-tap));
+  padding: var(--label-optical-lift) var(--space-3) 0;
   align-items: center;
   border: 0;
   border-radius: var(--radius-compact);
@@ -2265,7 +2281,7 @@ body {
 }
 
 .tablet-menu-item:disabled {
-  color: var(--text-3);
+  opacity: var(--control-disabled-opacity);
 }
 
 .tablet-menu-item.danger {
@@ -2514,6 +2530,8 @@ body {
 }
 
 .tablet-full-head {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex: none;
   gap: var(--space-3);
@@ -2557,6 +2575,8 @@ body {
 }
 
 .tablet-full-body {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -3529,15 +3549,14 @@ body {
   .tablet-screen button:hover:not(:disabled),
   .tablet-sheet button:hover:not(:disabled),
   .tablet-login button:hover:not(:disabled) {
-    transform: translateY(-1px);
-    filter: brightness(1.08);
+    border-color: var(--border-strong);
   }
 
   .tablet-act:hover,
   .tablet-slot:hover,
   .tablet-rail-btn:hover,
   .tablet-card:hover .tablet-card-thumb,
-  .tablet-menu-item:hover,
+  .tablet-menu-item:hover:not(:disabled),
   .tablet-settings-item:hover:not(.on),
   .tablet-archive-card:hover {
     border-color: var(--border-strong);
@@ -4237,6 +4256,21 @@ body {
 
 @keyframes tablet-chrome-hint-hide { 0%, 75% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 .tablet-marquee { position: absolute; pointer-events: none; border: solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+@keyframes tablet-item-focus-pulse {
+  0% { opacity: 0.95; box-shadow: 0 0 0 calc(2px * var(--tablet-inverse-scale, 1)) var(--accent), 0 0 0 calc(6px * var(--tablet-inverse-scale, 1)) color-mix(in srgb, var(--accent) 36%, transparent); }
+  25% { opacity: 1; box-shadow: 0 0 0 calc(3px * var(--tablet-inverse-scale, 1)) var(--accent), 0 0 0 calc(14px * var(--tablet-inverse-scale, 1)) color-mix(in srgb, var(--accent) 18%, transparent); }
+  50% { opacity: 0.95; box-shadow: 0 0 0 calc(2px * var(--tablet-inverse-scale, 1)) var(--accent), 0 0 0 calc(6px * var(--tablet-inverse-scale, 1)) color-mix(in srgb, var(--accent) 34%, transparent); }
+  75% { opacity: 0.9; box-shadow: 0 0 0 calc(3px * var(--tablet-inverse-scale, 1)) var(--accent), 0 0 0 calc(12px * var(--tablet-inverse-scale, 1)) color-mix(in srgb, var(--accent) 14%, transparent); }
+  100% { opacity: 0; box-shadow: 0 0 0 calc(2px * var(--tablet-inverse-scale, 1)) var(--accent), 0 0 0 calc(4px * var(--tablet-inverse-scale, 1)) transparent; }
+}
+.tablet-item-focus-ring {
+  position: absolute;
+  pointer-events: none;
+  border-radius: calc(8px * var(--tablet-inverse-scale, 1));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  animation: tablet-item-focus-pulse 2.8s ease-out forwards;
+  z-index: 6;
+}
 .tablet-object-list { max-height: 260px; overflow: auto; }
 .tablet-object-list label { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .tablet-object-list input { width: 20px; height: 20px; flex: none; }
@@ -4327,4 +4361,169 @@ body {
   border-radius: 12px;
   max-height: 38vh;
   overflow: hidden;
+}
+
+/* ── рукописные заметки и рисование на планшете ──────────────────────────── */
+
+.tablet-item-ink .tablet-item-inner {
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+}
+
+.tablet-item-ink[data-erasing="true"] {
+  opacity: 0.22;
+}
+
+.tablet-ink-item {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.tablet-ink-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.tablet-ink-live {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tablet-board-world.is-drawing {
+  cursor: crosshair;
+}
+
+.tablet-ink-palette {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 355;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+}
+
+.tablet-ink-palette::-webkit-scrollbar {
+  display: none;
+}
+
+.tablet-ink-group,
+.tablet-ink-colors,
+.tablet-ink-sizes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tablet-ink-sep {
+  width: 1px;
+  height: 24px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.tablet-ink-btn,
+.tablet-ink-swatch,
+.tablet-ink-size {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tablet-ink-btn.on,
+.tablet-ink-swatch.on,
+.tablet-ink-size.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tablet-ink-finger {
+  height: 40px;
+  padding: 0 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tablet-ink-finger.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tablet-ink-done {
+  height: 40px;
+  padding: 0 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tablet-ink-swatch .ink-swatch-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  box-sizing: border-box;
+}
+
+.tablet-ink-swatch .ink-swatch-dot.is-auto {
+  background: linear-gradient(135deg, #1c1d22 50%, #f2f1ed 50%);
+}
+
+.tablet-ink-size .ink-size-dot {
+  border-radius: var(--radius-pill);
+  background: var(--text);
+}
+
+.tablet-context-ink-btn .ink-swatch-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  box-sizing: border-box;
+}
+
+.tablet-context-ink-btn .ink-swatch-dot.is-auto {
+  background: linear-gradient(135deg, #1c1d22 50%, #f2f1ed 50%);
+}
+
+.tablet-context-ink-popover {
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+}
+
+.tablet-screen.chrome-hidden .tablet-ink-palette {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }

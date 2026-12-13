@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
-import { safeEnvironment, wireReceiptForResume } from './host-wire.js'
+import { safeEnvironment, wireReceipt, wireReceiptForResume } from './host-wire.js'
 import { AGENT_MAX_MESSAGE_BYTES } from '../../../packages/agent-protocol/index.js'
 import { AgentProtocolValidator } from './validation.js'
 
@@ -111,6 +111,36 @@ test('completed model receipt stays schema-valid while an unconsumed model respo
   assert.deepEqual((compact.result as Record<string, unknown>).charged, result.charged)
   assert.deepEqual((compact.result as Record<string, unknown>).usage, result.usage)
   assert.deepEqual(wireReceiptForResume(receipt, { preserveResult: true }).result, result)
+})
+
+test('failed and uncertain workspace receipts omit result on the wire and pass protocol schema', () => {
+  const validator = new AgentProtocolValidator()
+  for (const status of ['failed', 'uncertain'] as const) {
+    const receipt = {
+      operationId: `workspace-${status}`,
+      tool: 'workspace.read_text' as const,
+      receiptId: `receipt-${status}`,
+      status,
+      result: { path: 'deck/brief.pptx' },
+      error: { code: 'WORKSPACE_FILE_TOO_LARGE', message: 'The selected file is too large', retryable: false },
+      argumentsHash: 'b'.repeat(64),
+      createdAt: Date.now(),
+    }
+    for (const payload of [wireReceipt(receipt), wireReceiptForResume(receipt), wireReceiptForResume(receipt, { preserveResult: true })]) {
+      assert.equal(payload.result, undefined)
+      assert.deepEqual(payload.error, receipt.error)
+      const envelope = {
+        protocolVersion: '1.0',
+        messageId: `msg-${status}`,
+        taskId: 'task-wire-error',
+        executionId: 'exec-wire-error',
+        type: 'tool.result',
+        replyTo: `req-${status}`,
+        payload,
+      }
+      assert.deepEqual(validator.validateEnvelope(envelope), [])
+    }
+  }
 })
 
 test('safeEnvironment не наследует ключи секретов из чужого окружения', () => {

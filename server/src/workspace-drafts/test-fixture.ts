@@ -23,7 +23,7 @@ export async function draftFixture(t: TestContext, options: { checks?: boolean; 
   await fs.writeFile(path.join(source, '.env'), 'DO_NOT_COPY_THIS_FIXTURE_SECRET=yes\n')
   await fs.writeFile(path.join(source, '.gitignore'), 'ignored/\ndist/\n')
   await fs.mkdir(path.join(source, 'ignored')); await fs.writeFile(path.join(source, 'ignored/file.txt'), 'Ignored')
-  const folders = new WorkspaceFolderService({ dataRoot: path.join(root, 'data'), picker: async () => source })
+  const folders = new WorkspaceFolderService({ dataRoot: path.join(root, 'data'), platform: 'win32', picker: async () => source })
   const projectId = crypto.randomUUID(), selection = await folders.browse(projectId)
   if ('cancelled' in selection && selection.cancelled) throw new Error('Fixture selection cancelled')
   await folders.bind(projectId, selection.selectionId)

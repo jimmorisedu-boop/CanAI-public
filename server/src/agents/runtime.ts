@@ -23,6 +23,7 @@ import { WorkspaceDraftBindings } from '../workspace-drafts/bindings.js'
 import { WorkspaceDraftEngine } from '../workspace-drafts/engine.js'
 import {PackageVisualQuality} from '../workspace-drafts/quality-vision.js'
 import {WorkspacePackageCycle} from '../workspace-drafts/cycle.js'
+import { jobs } from '../jobs.js'
 
 export const agentPackageRegistry = new AgentPackageRegistry()
 export const agentPackageLibrary = new AgentPackageLibrary(config.agentLibraryFile)
@@ -89,6 +90,9 @@ export const agentHost = new AgentHost({
   mediaDir: config.mediaDir,
   runtimeDir: config.runtimeDir,
   admission: agentHostAdmission,
+  deferWorkspaceWrapperTasks: true,
+  workspaceWrapperExists: task => jobs.hasWorkspaceTask(task.taskId,
+    typeof task.input.responseMessageId === 'string' ? task.input.responseMessageId : undefined),
 })
 hostRef = agentHost
 export const workspacePackageCycle = new WorkspacePackageCycle(workspaceDrafts,workspacePackageVisualQuality,agentHost)

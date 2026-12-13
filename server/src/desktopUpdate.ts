@@ -24,6 +24,8 @@ const JOB_FILE = 'desktop-update-job.json'
 const HELPER_OWNER_FILE = 'desktop-update-helper.json'
 const GITHUB_HOST = 'api.github.com'
 const RELEASE_HOST = 'github.com'
+const RELEASE_ASSET_HOSTS = [RELEASE_HOST, 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'] as const
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu
 
 export class DesktopUpdateError extends Error {
   readonly code: string
@@ -143,14 +145,25 @@ function isSafeRelativePath(value: string): boolean {
   if (!value || value.includes('\0') || value.includes('\\')) return false
   if (value.startsWith('/') || /^[A-Za-z]:/u.test(value)) return false
   const parts = value.split('/')
-  return parts.every((part) => part !== '' && part !== '.' && part !== '..')
+  return parts.every((part) => (
+    part !== ''
+    && part !== '.'
+    && part !== '..'
+    && !part.includes(':')
+    && !/[. ]$/u.test(part)
+    && !WINDOWS_RESERVED_NAME.test(part)
+  ))
 }
 
 function isProtectedRelative(relativePath: string, protectedPaths: readonly string[]): boolean {
-  const name = relativePath.replaceAll('\\', '/')
+  const parts = relativePath.replaceAll('\\', '/').split('/').map((part) => part.replace(/[. ]+$/u, '').toLowerCase())
+  const name = parts.join('/')
   const isProtectedEnvPart = (part: string) => part === '.env' || (part.startsWith('.env.') && part !== '.env.example')
-  if (isProtectedEnvPart(name) || name.split('/').some(isProtectedEnvPart)) return true
-  return protectedPaths.some((protectedPath) => name === protectedPath || name.startsWith(`${protectedPath}/`))
+  if (isProtectedEnvPart(name) || parts.some(isProtectedEnvPart)) return true
+  return protectedPaths.some((protectedPath) => {
+    const entry = protectedPath.replaceAll('\\', '/').replace(/\/+$/u, '').toLowerCase()
+    return name === entry || name.startsWith(`${entry}/`)
+  })
 }
 
 function centralMetadataMap(zip: Buffer): Map<number, { external: number; creator: number }> {
@@ -194,14 +207,18 @@ export async function extractSafeZip(zip: Buffer, destination: string, options: 
   const metadata = centralMetadataMap(zip)
   if (entries.length > maxEntries) throw new DesktopUpdateError('Update archive has too many entries', 'invalid-archive', 422)
   let totalBytes = 0
+  let actualBytes = 0
   const seen = new Set<string>()
   await fsp.mkdir(destination, { recursive: true })
   for (const entry of entries) {
     const relative = entry.name.endsWith('/') ? entry.name.slice(0, -1) : entry.name
     if (!isSafeRelativePath(relative)) throw new DesktopUpdateError(`Unsafe archive path: ${entry.name}`, 'invalid-archive', 422)
     if (!relative) continue
-    if (seen.has(relative)) throw new DesktopUpdateError(`Duplicate archive path: ${relative}`, 'invalid-archive', 422)
-    seen.add(relative)
+    const seenKey = relative.toLowerCase()
+    if (seen.has(seenKey)) throw new DesktopUpdateError(`Duplicate archive path: ${relative}`, 'invalid-archive', 422)
+    seen.add(seenKey)
+    const record = metadata.get(entry.localHeaderOffset)
+    if (!record) throw new DesktopUpdateError(`Archive is corrupted: missing metadata for ${entry.name}`, 'invalid-archive', 422)
     if (hasSymlinkAttributes(metadata, entry)) throw new DesktopUpdateError(`Symlinks are not allowed: ${relative}`, 'invalid-archive', 422)
     totalBytes += entry.uncompressedSize
     if (totalBytes > maxBytes) throw new DesktopUpdateError('Update archive is too large', 'invalid-archive', 422)
@@ -212,8 +229,21 @@ export async function extractSafeZip(zip: Buffer, destination: string, options: 
       continue
     }
     await fsp.mkdir(path.dirname(target), { recursive: true })
-    const data = readZipEntry(zip, entry)
-    await fsp.writeFile(target, data, { flag: 'wx', mode: 0o644 }).catch((error: unknown) => {
+    const remaining = maxBytes - actualBytes
+    if (remaining < 0 || (remaining === 0 && (entry.uncompressedSize > 0 || entry.compressedSize > 0)) || entry.uncompressedSize > remaining) {
+      throw new DesktopUpdateError('Update archive is too large', 'invalid-archive', 422)
+    }
+    let data: Buffer
+    try {
+      data = readZipEntry(zip, entry, Math.max(1, remaining))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : `Could not extract ${entry.name}`
+      throw new DesktopUpdateError(message, 'invalid-archive', 422)
+    }
+    actualBytes += data.length
+    if (actualBytes > maxBytes) throw new DesktopUpdateError('Update archive is too large', 'invalid-archive', 422)
+    const executable = ((record.external >>> 16) & 0o111) !== 0
+    await fsp.writeFile(target, data, { flag: 'wx', mode: executable ? 0o755 : 0o644 }).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') throw new DesktopUpdateError(`Duplicate archive path: ${relative}`, 'invalid-archive', 422)
       throw error
     })
@@ -474,7 +504,7 @@ function normalizeOrigin(value: string): string {
 
 function expectedGithubOrigin(source: { owner: string; repository: string }): string[] {
   const base = `github.com/${source.owner}/${source.repository}`.toLowerCase()
-  return [`https://${base}`, `http://${base}`, `git@github.com:${source.owner}/${source.repository}`.toLowerCase(), `ssh://git@github.com/${source.owner}/${source.repository}`.toLowerCase()]
+  return [`https://${base}`, `git@github.com:${source.owner}/${source.repository}`.toLowerCase(), `ssh://git@github.com/${source.owner}/${source.repository}`.toLowerCase()]
 }
 
 function releaseApiUrl(source: { owner: string; repository: string }): string {
@@ -485,8 +515,40 @@ function isGithubReleaseUrl(value: string, source: { owner: string; repository: 
   try {
     const parsed = new URL(value)
     const expected = `/${source.owner}/${source.repository}/releases/download/`
-    return parsed.protocol === 'https:' && parsed.hostname === RELEASE_HOST && parsed.pathname.startsWith(expected)
+    return parsed.protocol === 'https:'
+      && parsed.hostname === RELEASE_HOST
+      && parsed.port === ''
+      && parsed.username === ''
+      && parsed.password === ''
+      && parsed.pathname.startsWith(expected)
   } catch { return false }
+}
+
+function assertTrustedReleaseResponse(response: Response, allowedHosts: readonly string[]): void {
+  if (!response.url) return
+  let parsed: URL
+  try {
+    parsed = new URL(response.url)
+  } catch {
+    throw new DesktopUpdateError('Update response redirected to an untrusted host', 'invalid-release', 502)
+  }
+  if (
+    parsed.protocol !== 'https:'
+    || parsed.port !== ''
+    || parsed.username !== ''
+    || parsed.password !== ''
+    || !allowedHosts.includes(parsed.hostname.toLowerCase())
+  ) {
+    throw new DesktopUpdateError('Update response redirected to an untrusted host', 'invalid-release', 502)
+  }
+}
+
+function parseReleaseJson(buffer: Buffer): unknown {
+  try {
+    return JSON.parse(buffer.toString('utf8')) as unknown
+  } catch {
+    throw new DesktopUpdateError('Release feed returned invalid JSON', 'invalid-release', 502)
+  }
 }
 
 function sha256(data: Buffer): string {
@@ -554,12 +616,14 @@ async function fetchGithubRelease(fetcher: typeof fetch, policy: DesktopUpdatePo
   if (policy.source.kind !== 'release') throw new DesktopUpdateError('Release feed is unavailable for this edition', 'unsupported', 400)
   const source = policy.source
   const response = await fetcher(releaseApiUrl(source), { headers: { accept: 'application/vnd.github+json', 'user-agent': 'CanAI-desktop-updater' } })
-  const release = JSON.parse((await readResponseBody(response, MAX_MANIFEST_BYTES)).toString('utf8')) as GithubRelease
+  assertTrustedReleaseResponse(response, [GITHUB_HOST])
+  const release = parseReleaseJson(await readResponseBody(response, MAX_MANIFEST_BYTES)) as GithubRelease
   const assets = Array.isArray(release.assets) ? release.assets.filter((asset): asset is GithubAsset => Boolean(asset && typeof asset === 'object' && typeof (asset as GithubAsset).name === 'string')) : []
   const manifestAsset = assets.find((asset) => asset.name === source.manifestAsset)
   if (!manifestAsset || !manifestAsset.browser_download_url || !isGithubReleaseUrl(manifestAsset.browser_download_url, source)) throw new DesktopUpdateError('Release has no trusted update-manifest.json asset', 'no-release', 404)
   const manifestResponse = await fetcher(manifestAsset.browser_download_url, { headers: { accept: 'application/json', 'user-agent': 'CanAI-desktop-updater' } })
-  const manifest = parseManifest(JSON.parse((await readResponseBody(manifestResponse, MAX_MANIFEST_BYTES)).toString('utf8')))
+  assertTrustedReleaseResponse(manifestResponse, RELEASE_ASSET_HOSTS)
+  const manifest = parseManifest(parseReleaseJson(await readResponseBody(manifestResponse, MAX_MANIFEST_BYTES)))
   const selected = manifest.platforms.find((item) => item.platform === platform && item.arch === arch)
   if (!selected) throw new DesktopUpdateError('No update is published for this platform', 'unsupported', 400)
   const zipAsset = assets.find((asset) => asset.name === selected.file)
@@ -903,6 +967,7 @@ export class DesktopUpdateService {
         let sourceRoot = stage
         if (releaseContext) {
           const response = await this.fetcher(releaseContext.zipUrl, { headers: { accept: 'application/octet-stream', 'user-agent': 'CanAI-desktop-updater' } })
+          assertTrustedReleaseResponse(response, RELEASE_ASSET_HOSTS)
           const bytes = await readResponseBody(response, MAX_ARCHIVE_BYTES)
           if (bytes.length !== releaseContext.zip.size || sha256(bytes) !== releaseContext.zip.sha256) throw new DesktopUpdateError('Update archive checksum or size does not match the release manifest', 'checksum-mismatch', 502)
           sourceRoot = await extractSafeZip(bytes, stage)

@@ -22,12 +22,14 @@ Open the `?` Help button in CanAI to view the same illustrated tasks.
 
 - [Start a local board](./quick-start.md) — Open the local studio, connect a provider, and make one small result.
 - [Make your first result](./first-result.md) — Use a short prompt and keep the first run easy to inspect.
+- [Buttons and menus](./buttons-menus.md) — Recognize primary actions, keyboard focus, unavailable controls, and the same menu actions on desktop and tablet.
 
 ### Canvas
 
 - [Import files and screenshots](./import.md) — Drop media onto the Canvas or paste a screenshot; originals stay local.
 - [Use Canvas references](./references.md) — Prompt selection can become automatic references; Assistant attachments are added deliberately.
 - [Understand reference types](./reference-kinds.md) — Models receive images, videos, GIF first frames, and text in different ways.
+- [Draw handwritten notes on the canvas](./canvas-drawing.md) — Sketch notes, arrows, highlights, and callouts directly on the board with Pen, Highlighter, and Eraser.
 
 ### Assistant
 
@@ -38,21 +40,9 @@ Open the `?` Help button in CanAI to view the same illustrated tasks.
 - [Manage Assistant chats](./assistant-chats.md) — Create, rename, archive, and restore chats; choose a model from Assistant's Chat model menu.
 - [Edit Prompt and Assistant references](./assistant-refs.md) — Add, remove, and replace references in Prompt; Assistant attachments are removed and added again.
 - [Run an Assistant request](./assistant-run.md) — Assistant explains a request, quotes it, and follows your confirmation settings.
-- [Work with project files](./assistant-files.md) — Prepare a private draft with file edits, moves and deletions; review folder and canvas changes together.
-- [Edit a linked image](./assistant-image-files.md) — Revise one existing image card and its project file with price approval, comparison and common Undo.
-- [Edit an image series](./assistant-image-series.md) — Prepare several images and their captions as one task with a total preview price, shared Apply and material Undo.
-- [Revise one series material](./assistant-material-revision.md) — Improve one applied series image and its caption with one new preview price, comparison and shared Apply.
-- [Prepare a content package](./assistant-content-package.md) — Turn existing canvas images into publication formats, captions, a project folder and a ZIP without new image generation.
-- [Revise a content package](./assistant-package-revision.md) — Change one existing publication variant and its caption, then update its manifest and ZIP together.
-- [Revise several package materials](./assistant-package-batch-revision.md) — Change several saved publication variants in one draft with a shared manifest, ZIP and canvas history.
-- [Choose package materials to apply](./assistant-package-selection.md) — Accept some proposed materials, keep others unchanged, and undo one accepted material with a consistent manifest and ZIP.
-- [Refine one draft material](./assistant-package-refinement.md) — Send feedback about one saved proposal, compare its versions, and accept the chosen version into the same package draft.
-- [Check package quality](./assistant-package-quality.md) — Check a package locally, request a priced visual review, and refine one material from a finding.
-- [Run a complete package cycle](./assistant-package-cycle.md) — Prepare, review and refine a content package within one agreed allowance, then review the result before Apply.
 
 ### Library
 
-- [Keep project materials with a board](./project-materials.md) — Choose a project folder, keep materials together, and give the Assistant confirmed project memory.
 - [Use the Assets shelf](./assets.md) — Keep reusable media on the current board without removing it from the Canvas.
 - [Keep a board tidy](./library.md) — Assets, archive, and deletion solve different jobs.
 - [Restore or delete from Trash](./archive-trash.md) — Trash gives you a recovery step before permanent deletion.
@@ -98,7 +88,9 @@ Open the `?` Help button in CanAI to view the same illustrated tasks.
 - [Keep the local app portable](./settings-local.md) — Keep boards, media, and settings together under the local app folder.
 - [Update the desktop app](./settings-updates.md) — Check a verified release, keep your board saved, and restart CanAI once.
 - [Use the tablet client on a LAN](./tablet-lan.md) — The tablet surface can connect to the local app on your network with deliberate access limits.
+- [Use one board in two tabs](./board-tabs.md) — The board follows the tab you work in. The other tab keeps the board on screen for viewing.
 - [Use tablet touch gestures](./tablet-gestures.md) — Select, pan, zoom, resize, and manage history with the tablet’s touch controls.
+- [Control CanAI from external AI (MCP)](./mcp-server.md) — Connect Claude Desktop, Cursor, or another MCP client to inspect, arrange, and edit local boards live.
 
 ### Recovery
 

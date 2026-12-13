@@ -74,3 +74,21 @@ test('подсказка выключенного списка называет 
   assert.match(modelSelectHint('error'), /Retry/)
   assert.match(modelSelectHint('loading'), /when the chat loads/)
 })
+
+test('hidden, archived, and disabled text models are excluded from options and flagged if selected', () => {
+  const filteredCatalog = [
+    ...catalog,
+    { id: 'hidden-llm', name: 'Hidden LLM', kind: 'text', canvasHidden: true },
+    { id: 'archived-llm', name: 'Archived LLM', kind: 'text', lifecycle: 'archived' },
+    { id: 'disabled-llm', name: 'Disabled LLM', kind: 'text', lifecycle: 'disabled' },
+  ]
+  const options = assistantModelOptions({
+    models: filteredCatalog,
+    selectedModelId: 'hidden-llm',
+    chatLoadState: 'ready',
+  })
+  assert.equal(options[0]!.value, 'hidden-llm')
+  assert.equal(options[0]!.disabled, true)
+  assert.match(options[0]!.label, /^Model not available/)
+  assert.deepEqual(options.slice(1).map((o) => o.value), ['gemini', 'claude'])
+})

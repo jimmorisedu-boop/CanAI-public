@@ -43,6 +43,8 @@ interface LauncherOptions {
   simulateBindRace?: boolean
   synchronizeDependencies?: boolean
   failInstallWhilePortListening?: boolean
+  failFirstCiAttempts?: number
+  failInstallWhilePidAlive?: number
   remotePort?: number
 }
 
@@ -220,9 +222,13 @@ async function runLauncher(
   const escapedScriptPath = launcherPath.replaceAll("'", "''")
   const npmStub = options.failInstallWhilePortListening
     ? "function global:npm { if ($args.Count -gt 0 -and [string]$args[0] -eq 'ci') { $client = New-Object Net.Sockets.TcpClient; $listening = $false; try { $client.Connect('127.0.0.1', [int]$env:PORT); $listening = $client.Connected } catch {} finally { $client.Dispose() }; if ($listening) { Write-Output '[test] npm blocked-by-running-server'; $global:LASTEXITCODE = 1; return }; Write-Output '[test] npm install-after-shutdown' }; Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }"
-    : options.simulateBindRace
-      ? "function global:npm { $global:npmCalls = 1 + [int]$global:npmCalls; if ($global:npmCalls -eq 1) { $global:bindRaceListener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, [int]$env:PORT); $global:bindRaceListener.Start(); $global:LASTEXITCODE = 1; return }; Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }"
-    : "function global:npm { Write-Output ('[test] npm data=' + [string]$env:CANAI_DATA_DIR); Write-Output ('[test] npm mock=' + [string]$env:CANAI_MOCK); Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }"
+    : options.failFirstCiAttempts !== undefined
+      ? `function global:npm { if ($args.Count -gt 0 -and [string]$args[0] -eq 'ci') { $global:npmCiCalls = 1 + [int]$global:npmCiCalls; if ($global:npmCiCalls -le ${options.failFirstCiAttempts}) { Write-Output '[test] npm ci-transient-eperm'; $global:LASTEXITCODE = 1; return }; Write-Output '[test] npm ci-retry-succeeded' }; Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }`
+      : options.failInstallWhilePidAlive !== undefined
+        ? `function global:npm { if ($args.Count -gt 0 -and [string]$args[0] -eq 'ci') { if ($null -ne (Get-Process -Id ${options.failInstallWhilePidAlive} -ErrorAction SilentlyContinue)) { Write-Output '[test] npm blocked-by-alive-pid'; $global:LASTEXITCODE = 1; return }; Write-Output '[test] npm install-after-pid-exit' }; Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }`
+        : options.simulateBindRace
+          ? "function global:npm { $global:npmCalls = 1 + [int]$global:npmCalls; if ($global:npmCalls -eq 1) { $global:bindRaceListener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, [int]$env:PORT); $global:bindRaceListener.Start(); $global:LASTEXITCODE = 1; return }; Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }"
+          : "function global:npm { Write-Output ('[test] npm data=' + [string]$env:CANAI_DATA_DIR); Write-Output ('[test] npm mock=' + [string]$env:CANAI_MOCK); Write-Output ('[test] npm node_env=' + [string]$env:NODE_ENV); Write-Output ('[test] npm PORT=' + [string]$env:PORT); Write-Output ('[test] npm REMOTE_PORT=' + [string]$env:CANAI_REMOTE_PORT); $global:LASTEXITCODE = 0 }"
   const command = [
     '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
     'function global:Start-Process { param([Parameter(ValueFromRemainingArguments=$true)] [object[]] $Ignored) }',
@@ -710,6 +716,7 @@ powershellTest('production-запуск очищает унаследованн�
   assert.equal(fake.server.listening, false)
   assert.match(result.stdout, /\[test\] npm mock=\r?\n/)
   assert.doesNotMatch(result.stdout, /\[test\] npm mock=1/)
+  assert.match(result.stdout, /\[test\] npm node_env=production\r?\n/)
 })
 
 powershellTest('несовпадающий control-файл не завершает mock CanAI', async (t) => {
@@ -999,4 +1006,143 @@ test('оба лаунчера просят Node оставить отчёт пр
     assert.match(source, /--report-on-fatalerror/u, `${name}: нужен отчёт при фатальной ошибке`)
     assert.match(source, /--report-directory/u, `${name}: отчёт должен лечь рядом с журналом`)
   }
+})
+
+powershellTest('Sync-CanAiDependencies повторяет npm ci при временной ошибке блокировки файла', async (t) => {
+  const dataDir = await makeTempDir(t)
+  const launcherRoot = await makePortableLauncherRoot(t)
+  markDependenciesAsSynchronized(launcherRoot)
+  const updatedLock = '{"lockfileVersion":3,"retry":true}'
+  await fs.writeFile(path.join(launcherRoot, 'server', 'package-lock.json'), updatedLock)
+  const expectedLockHash = createHash('sha256').update(updatedLock).digest('hex')
+  const fake = await startFakeCanAi(t, { serverFingerprint: 'old-server' })
+  await fs.writeFile(path.join(dataDir, 'runtime-control.json'), JSON.stringify({
+    version: 1,
+    port: fake.port,
+    pid: process.pid,
+    instanceId: fake.instanceId,
+    shutdownToken: fake.shutdownToken,
+  }))
+
+  const result = await runLauncher(fake.port, dataDir, launcherRoot, {
+    synchronizeDependencies: false,
+    failFirstCiAttempts: 1,
+  })
+
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /npm ci-transient-eperm/i)
+  assert.match(result.stdout, /Waiting .* for Windows file locks to release and retrying/i)
+  assert.match(result.stdout, /npm ci-retry-succeeded/i)
+  const marker = (await fs.readFile(path.join(launcherRoot, 'server', 'node_modules', '.canai-lock.sha256'), 'ascii')).trim()
+  assert.equal(marker, expectedLockHash)
+})
+
+powershellTest('Request-CanAiShutdown ждёт выхода процесса сервера, а не только освобождения порта', async (t) => {
+  const dataDir = await makeTempDir(t)
+  const launcherRoot = await makePortableLauncherRoot(t)
+  markDependenciesAsSynchronized(launcherRoot)
+  await fs.writeFile(
+    path.join(launcherRoot, 'server', 'package-lock.json'),
+    '{"lockfileVersion":3,"waitPid":true}',
+  )
+  const instanceId = randomUUID()
+  const shutdownToken = randomUUID()
+  const serverEntry = path.join(launcherRoot, 'server', 'src', 'index.ts')
+  await fs.writeFile(serverEntry, [
+    "const http = require('node:http');",
+    `const instanceId = ${JSON.stringify(instanceId)};`,
+    `const shutdownToken = ${JSON.stringify(shutdownToken)};`,
+    'const server = http.createServer((req, res) => {',
+    "  res.setHeader('connection', 'close');",
+    "  if (req.url === '/api/status') {",
+    "    res.setHeader('content-type', 'application/json');",
+    "    res.end(JSON.stringify({ falConfigured: true, mockMode: false, instanceId, shuttingDown: false, serverFingerprint: 'old-server' }));",
+    '    return;',
+    '  }',
+    "  if (req.url === '/api/lifecycle/shutdown' && req.method === 'POST') {",
+    "    if (String(req.headers['x-canai-shutdown-token'] || '') !== shutdownToken) {",
+    '      res.statusCode = 403;',
+    "      res.end('forbidden');",
+    '      return;',
+    '    }',
+    '    res.statusCode = 202;',
+    "    res.setHeader('content-type', 'application/json');",
+    '    res.end(\'{"shuttingDown":true}\', () => {',
+    '      server.close();',
+    '      if (typeof server.closeAllConnections === "function") server.closeAllConnections();',
+    '      setTimeout(() => process.exit(0), 900);',
+    '    });',
+    '    return;',
+    '  }',
+    '  res.statusCode = 404;',
+    '  res.end();',
+    '});',
+    "server.listen(0, '127.0.0.1', () => {",
+    '  const addr = server.address();',
+    '  process.stdout.write(`READY:${addr.port}\\n`);',
+    '});',
+  ].join('\n'))
+
+  const child = spawn(process.execPath, [serverEntry], {
+    cwd: launcherRoot,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(() => {
+    if (child.exitCode === null) child.kill()
+  })
+
+  let childStderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    childStderr += chunk.toString()
+  })
+
+  const childExit = new Promise<number | null>((resolve) => {
+    child.once('exit', (code) => resolve(code))
+  })
+
+  const childPort = await new Promise<number>((resolve, reject) => {
+    let buffer = ''
+    const timer = setTimeout(() => {
+      child.off('exit', onEarlyExit)
+      reject(new Error(`fake child did not start\n${buffer}\n${childStderr}`))
+    }, 10_000)
+    const onEarlyExit = (code: number | null) => {
+      clearTimeout(timer)
+      reject(new Error(`fake child exited early (${code})\n${buffer}\n${childStderr}`))
+    }
+    child.once('error', (error) => {
+      clearTimeout(timer)
+      child.off('exit', onEarlyExit)
+      reject(error)
+    })
+    child.once('exit', onEarlyExit)
+    child.stdout?.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString()
+      const match = /READY:(\d+)/.exec(buffer)
+      if (match) {
+        clearTimeout(timer)
+        child.off('exit', onEarlyExit)
+        resolve(Number(match[1]))
+      }
+    })
+  })
+
+  assert.ok(typeof child.pid === 'number' && child.pid > 0)
+  await fs.writeFile(path.join(dataDir, 'runtime-control.json'), JSON.stringify({
+    version: 1,
+    port: childPort,
+    pid: child.pid,
+    instanceId,
+    shutdownToken,
+  }))
+
+  const result = await runLauncher(childPort, dataDir, launcherRoot, {
+    synchronizeDependencies: false,
+    failInstallWhilePidAlive: child.pid,
+  })
+
+  assert.equal(result.status, 0, result.stdout + result.stderr)
+  assert.match(result.stdout, /npm install-after-pid-exit/i)
+  assert.doesNotMatch(result.stdout, /npm blocked-by-alive-pid/i)
+  assert.equal(await childExit, 0)
 })

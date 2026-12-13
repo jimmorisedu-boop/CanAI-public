@@ -127,7 +127,7 @@ test('one-line native controls share a vertical-centering contract', () => {
     assert.match(rule, /line-height:\s*1/)
   }
   assert.match(base, /--control-height:\s*var\(--control-h-standard\)/)
-  assert.match(base, /select:not\(\[multiple\]\)[\s\S]*?height:\s*var\(--control-height\)[\s\S]*?padding-block:\s*0[\s\S]*?line-height:\s*1/)
+  assert.match(base, /select:not\(\[multiple\]\)[\s\S]*?height:\s*var\(--control-height\)[\s\S]*?padding-block:\s*0[\s\S]*?line-height:\s*normal/)
   assert.match(base, /button:not\(\[data-control-layout='stack'\]\)\)\s*>\s*svg\s*\{[^}]*flex:\s*none/s)
 })
 

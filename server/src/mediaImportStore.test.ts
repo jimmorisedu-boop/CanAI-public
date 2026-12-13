@@ -56,3 +56,22 @@ test('writes atomically and keeps active tasks while pruning old terminal tasks'
     assert.deepEqual((await fs.readdir(path.dirname(file))).sort(), ['media-imports.json'])
   })
 })
+
+test('corrupt primary store recovers from .bak, renames corrupt file, and preserves .bak', async () => {
+  await tempStore(async (store, file) => {
+    await store.upsert(task('first'))
+    await store.upsert(task('second'))
+    const backupFile = `${file}.bak`
+    const backupBefore = await fs.readFile(backupFile, 'utf8')
+    await fs.writeFile(file, '{corrupt-primary', 'utf8')
+
+    const reloaded = new MediaImportStore(file)
+    const items = await reloaded.list()
+    assert.ok(items.some((item) => item.id === 'first'))
+    const entries = await fs.readdir(path.dirname(file))
+    const corruptName = entries.find((name) => name.startsWith('media-imports.json.corrupt-'))
+    assert.ok(corruptName, 'corrupt file should be renamed to .corrupt-*')
+    assert.equal(await fs.readFile(path.join(path.dirname(file), corruptName!), 'utf8'), '{corrupt-primary')
+    assert.equal(await fs.readFile(backupFile, 'utf8'), backupBefore)
+  })
+})

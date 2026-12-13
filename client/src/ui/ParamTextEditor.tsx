@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { IconClose } from './icons'
+import { useDialogFocus } from './dialogFocus'
 import { useT } from '../i18n/context.js'
 
 
@@ -26,7 +27,9 @@ export function ParamTextEditor({
   onClose(): void
 }) {
   const t = useT()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLTextAreaElement>(null)
+  useDialogFocus(dialogRef, onClose)
 
   useEffect(() => {
     const area = areaRef.current
@@ -57,8 +60,11 @@ export function ParamTextEditor({
     // понимают, что открыто модальное окно, и замолкают
     <div className="settings-backdrop param-editor-backdrop" onPointerDown={onClose}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="param-editor"
         role="dialog"
+        aria-modal="true"
         aria-label={label}
         onPointerDown={(event) => event.stopPropagation()}
       >

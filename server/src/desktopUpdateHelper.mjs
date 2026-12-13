@@ -40,17 +40,30 @@ function normalized(value) {
   return String(value ?? '').replaceAll('\\', '/')
 }
 
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu
+
 function safeRelative(value) {
   const name = normalized(value)
   if (!name || name.includes('\0') || name.startsWith('/') || /^[A-Za-z]:/u.test(name)) return false
-  return name.split('/').every((part) => part && part !== '.' && part !== '..')
+  return name.split('/').every((part) => (
+    part
+    && part !== '.'
+    && part !== '..'
+    && !part.includes(':')
+    && !/[. ]$/u.test(part)
+    && !WINDOWS_RESERVED_NAME.test(part)
+  ))
 }
 
 function protectedRelative(name, protectedPaths) {
-  const value = normalized(name)
+  const parts = normalized(name).split('/').map((part) => part.replace(/[. ]+$/u, '').toLowerCase())
+  const value = parts.join('/')
   const isProtectedEnvPart = (part) => part === '.env' || (part.startsWith('.env.') && part !== '.env.example')
-  if (isProtectedEnvPart(value) || value.split('/').some(isProtectedEnvPart)) return true
-  return protectedPaths.some((entry) => value === entry || value.startsWith(`${entry}/`))
+  if (isProtectedEnvPart(value) || parts.some(isProtectedEnvPart)) return true
+  return protectedPaths.some((entry) => {
+    const target = normalized(entry).replace(/\/+$/u, '').toLowerCase()
+    return value === target || value.startsWith(`${target}/`)
+  })
 }
 
 async function listFiles(root, protectedPaths, relative = '', output = []) {
@@ -210,19 +223,33 @@ async function writeBuildInfo(job) {
 function requestJson(url, options = {}) {
   const parsed = new URL(url)
   const transport = parsed.protocol === 'https:' ? https : http
+  const timeoutMs = options.timeoutMs ?? 5_000
   return new Promise((resolve, reject) => {
-    const req = transport.request(parsed, { method: options.method ?? 'GET', headers: options.headers ?? {}, timeout: 2_000 }, (res) => {
+    let settled = false
+    let wallTimer = null
+    const finish = (fn, value) => {
+      if (settled) return
+      settled = true
+      if (wallTimer) clearTimeout(wallTimer)
+      fn(value)
+    }
+    const req = transport.request(parsed, { method: options.method ?? 'GET', headers: options.headers ?? {}, timeout: timeoutMs }, (res) => {
       const chunks = []
       res.on('data', (chunk) => chunks.push(chunk))
       res.on('end', () => {
         const body = Buffer.concat(chunks).toString('utf8')
         let parsedBody = null
         try { parsedBody = body ? JSON.parse(body) : null } catch { /* status endpoint can still be judged by HTTP */ }
-        resolve({ statusCode: res.statusCode ?? 0, body: parsedBody })
+        finish(resolve, { statusCode: res.statusCode ?? 0, body: parsedBody })
       })
+      res.on('error', (error) => finish(reject, error))
     })
+    wallTimer = setTimeout(() => {
+      req.destroy(new Error('request timeout'))
+    }, timeoutMs)
+    wallTimer.unref?.()
     req.on('timeout', () => req.destroy(new Error('request timeout')))
-    req.on('error', reject)
+    req.on('error', (error) => finish(reject, error))
     req.end(options.body)
   })
 }
@@ -236,7 +263,7 @@ async function stopRuntime(job, deps) {
   const port = Number(control?.port ?? job.port)
   const token = typeof control?.shutdownToken === 'string' ? control.shutdownToken : null
   if (token) {
-    try { await deps.requestJson(`http://127.0.0.1:${port}/api/lifecycle/shutdown`, { method: 'POST', headers: { 'x-canai-shutdown-token': token } }) } catch { /* process may already be gone */ }
+    try { await deps.requestJson(`http://127.0.0.1:${port}/api/lifecycle/shutdown`, { method: 'POST', headers: { 'x-canai-shutdown-token': token }, timeoutMs: 5_000 }) } catch { /* process may already be gone */ }
   }
   // Never kill an arbitrary process just because a stale control file contains
   // its PID.  The lifecycle token is the identity check; absence of a token
@@ -278,12 +305,13 @@ async function waitHealthy(job, deps, expectedCommit, timeoutMs = DEFAULT_TIMEOU
       const controlChanged = Boolean(control && Number.isInteger(controlPort) && controlPort > 0 &&
         (!oldControl || control.instanceId !== oldControl.instanceId || control.pid !== oldControl.pid))
       if (controlChanged) probePort = controlPort
-      const result = await deps.requestJson(`http://127.0.0.1:${probePort}/api/status`)
+      const result = await deps.requestJson(`http://127.0.0.1:${probePort}/api/status`, { timeoutMs: 5_000 })
       const build = result.body?.build
       // If a control document is present, it must belong to the restarted
-      // process.  This prevents accepting an unrelated listener (or the old
-      // server) that happens to report the same build.
-      const identityReady = !control || (controlChanged && Number.isInteger(control.pid) && control.pid !== job.oldPid && typeof control.instanceId === 'string' && control.instanceId.length > 0)
+      // process.  If an old control file existed, wait for the new control file
+      // instead of trusting !control.
+      const freshControl = Boolean(control && controlChanged && Number.isInteger(control.pid) && control.pid !== job.oldPid && typeof control.instanceId === 'string' && control.instanceId.length > 0)
+      const identityReady = oldControl ? freshControl : (!control || freshControl)
       if (result.statusCode >= 200 && result.statusCode < 300 && build &&
         identityReady &&
         ((expectedCommit && typeof build.commit === 'string' && commitsEqual(build.commit, expectedCommit)) ||
@@ -306,8 +334,12 @@ async function openFallbackBrowser(job, port, deps) {
 async function writeState(statePath, record) {
   const temporary = `${statePath}.tmp-${process.pid}-${Date.now()}`
   await fsp.mkdir(path.dirname(statePath), { recursive: true })
-  await fsp.writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
-  await fsp.rename(temporary, statePath)
+  try {
+    await fsp.writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
+    await fsp.rename(temporary, statePath)
+  } finally {
+    await fsp.rm(temporary, { force: true }).catch(() => {})
+  }
 }
 
 /** Apply a prepared job. Dependencies make rollback/readiness deterministic in fixtures. */

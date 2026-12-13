@@ -14,8 +14,9 @@ test('fal key belongs to the combined generation section and saving it does not 
 
 test('opening the model wizard hides the surrounding key and default panels', () => {
   const section = readFileSync(new URL('./FalModelsSettingsSection.tsx', import.meta.url), 'utf8')
+  const wizard = readFileSync(new URL('./FalModelWizard.tsx', import.meta.url), 'utf8')
   assert.match(section, /!wizardOpen && <section className="settings-section fal-models-connection"/)
   assert.match(section, /!wizardOpen && library && <ModelDefaultsCard/)
   assert.match(section, /wizardOpen && !falKeySet/)
-  assert.match(section, /Close wizard/)
+  assert.match(wizard, /Close wizard/)
 })

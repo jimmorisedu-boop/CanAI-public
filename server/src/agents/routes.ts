@@ -5,6 +5,7 @@ import type { AgentPackageRegistry } from './packages.js'
 import { AgentPackageError } from './package-errors.js'
 import type { AgentPackageManager } from './package-manager.js'
 import { loadSettings } from '../settings.js'
+import { workspaceScenarioResult } from './workspace-scenario.js'
 
 function bodyOf(request: Request): Record<string, unknown> {
   return request.body && typeof request.body === 'object' && !Array.isArray(request.body)
@@ -73,7 +74,16 @@ function uploadProvenance(request: Request): unknown {
   catch { throw new AgentPackageError('SOURCE_INVALID', 'provenance header must be JSON', 400) }
 }
 
-export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistry, manager?: AgentPackageManager): Router {
+const FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID = 'canai.workspace-assistant'
+const WORKSPACE_ASSISTANT_DISABLED_ERROR = 'Project folder and workspace file agent are disabled. Connect an external AI client via Settings -> MCP for folder workflows.'
+
+export function createAgentRouter(
+  host: AgentHost,
+  packages: AgentPackageRegistry,
+  manager?: AgentPackageManager,
+  options: { workspaceAssistantEnabled?: boolean } = {},
+): Router {
+  const workspaceAssistantEnabled = options.workspaceAssistantEnabled !== false
   const router = Router()
 
   router.get('/agents/llm/catalog', (_request, response) => {
@@ -135,8 +145,18 @@ export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistr
 
   router.get('/agents/packages', async (_request, response) => {
     try {
-      if (manager) return response.json({ library: await manager.list() })
-      return response.json({ packages: packages.list().map((pkg) => packages.summary(pkg)) })
+      if (manager) {
+        const library = await manager.list()
+        return response.json({
+          library: workspaceAssistantEnabled
+            ? library
+            : { ...library, packages: library.packages.filter((pkg) => pkg.id !== FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID) },
+        })
+      }
+      const list = packages.list()
+        .map((pkg) => packages.summary(pkg))
+        .filter((pkg) => workspaceAssistantEnabled || pkg.id !== FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID)
+      return response.json({ packages: list })
     } catch (error) {
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
@@ -145,6 +165,9 @@ export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistr
 
   router.get('/agents/packages/:packageId', async (request, response) => {
     try {
+      if (!workspaceAssistantEnabled && request.params.packageId === FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID) {
+        return response.status(404).json({ error: 'Agent package was not found', code: 'PACKAGE_NOT_FOUND' })
+      }
       const library = manager ? await manager.list() : null
       const summary = (library?.packages ?? packages.list().map((pkg) => packages.summary(pkg))).find((candidate) => candidate.id === request.params.packageId)
       if (!summary) return response.status(404).json({ error: 'Agent package was not found', code: 'PACKAGE_NOT_FOUND' })
@@ -240,6 +263,12 @@ export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistr
 
   router.post('/agent-tasks', async (request, response) => {
     const body = bodyOf(request)
+    if (!workspaceAssistantEnabled && body.packageId === FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID) {
+      return response.status(503).json({
+        error: WORKSPACE_ASSISTANT_DISABLED_ERROR,
+        code: 'WORKSPACE_FOLDER_UNAVAILABLE',
+      })
+    }
     try {
       rejectRemoteCloudCreate(response, body)
       const llm = body.llm && typeof body.llm === 'object' && !Array.isArray(body.llm)
@@ -312,13 +341,30 @@ export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistr
       response.setHeader('content-type', 'text/event-stream; charset=utf-8')
       response.setHeader('cache-control', 'no-cache, no-transform')
       response.setHeader('connection', 'keep-alive')
+      let closed = false
+      let keepAlive: NodeJS.Timeout | undefined
+      let unsubscribe: (() => void) | undefined
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        if (keepAlive) {
+          clearInterval(keepAlive)
+          keepAlive = undefined
+        }
+        unsubscribe?.()
+        unsubscribe = undefined
+      }
+      request.on('close', cleanup)
+      response.on('close', cleanup)
       const write = (event: unknown) => {
+        if (closed || response.writableEnded || response.destroyed) return
         response.write(`event: agent\ndata: ${JSON.stringify(event)}\n\n`)
       }
       const after = queryNumber(request.query.after)
       let replaying = true
       const buffered: Array<{ cursor: number }> = []
-      const unsubscribe = host.subscribe(task.taskId, (event) => {
+      unsubscribe = host.subscribe(task.taskId, (event) => {
+        if (closed) return
         if (replaying) {
           buffered.push(event as { cursor: number })
           return
@@ -327,16 +373,23 @@ export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistr
       })
       try {
         const backlog = await host.events(task.taskId, after)
+        if (closed || request.destroyed || response.writableEnded) {
+          cleanup()
+          return undefined
+        }
         const seen = new Set<number>()
         for (const event of backlog) { seen.add(event.cursor); write(event) }
         replaying = false
         for (const event of buffered) if (event.cursor > after && !seen.has(event.cursor)) { seen.add(event.cursor); write(event) }
       } catch (error) {
-        unsubscribe()
+        cleanup()
         throw error
       }
-      const keepAlive = setInterval(() => response.write(': keep-alive\n\n'), 15_000)
-      request.on('close', () => { clearInterval(keepAlive); unsubscribe() })
+      keepAlive = setInterval(() => {
+        if (!closed && !response.writableEnded && !response.destroyed) response.write(': keep-alive\n\n')
+        else cleanup()
+      }, 15_000)
+      keepAlive.unref()
       return undefined
     } catch (error) {
       const failure = httpError(error)
@@ -349,6 +402,75 @@ export function createAgentRouter(host: AgentHost, packages: AgentPackageRegistr
       const task = await host.get(request.params.taskId)
       if (hiddenRemoteCloudTask(response, task)) return undefined
       return sendTask(host, response, task)
+    } catch (error) {
+      const failure = httpError(error)
+      return response.status(failure.status).json(failure.body)
+    }
+  })
+
+  /** Resolve Host-issued scenario image refs for the normal local generator. */
+  router.post('/agent-tasks/:taskId/reference-refs', async (request, response) => {
+    if (!workspaceAssistantEnabled) {
+      return response.status(503).json({
+        error: WORKSPACE_ASSISTANT_DISABLED_ERROR,
+        code: 'WORKSPACE_FOLDER_UNAVAILABLE',
+      })
+    }
+    try {
+      const task = await host.get(request.params.taskId)
+      if (!task) return response.status(404).json({ error: 'Agent task not found', code: 'TASK_NOT_FOUND' })
+      if (hiddenRemoteCloudTask(response, task)) return undefined
+      if (task.projectRef.source !== 'local' || task.taskType !== 'workspace-chat' || task.state !== 'succeeded') {
+        throw new AgentHostError('WORKSPACE_REF_HANDOFF_UNAVAILABLE', 'Scenario image refs are no longer available for this task', 409)
+      }
+      if (!task.workspaceBinding) throw new AgentHostError('WORKSPACE_REF_HANDOFF_UNAVAILABLE', 'The task has no bound local folder', 409)
+      const scenario = workspaceScenarioResult(task)
+      const available = scenario?.artifactRefs ?? []
+      const rawRefs = bodyOf(request).refs
+      if (!Array.isArray(rawRefs) || rawRefs.length < 1 || rawRefs.length > 4) {
+        throw new AgentHostError('WORKSPACE_REF_HANDOFF_INVALID', 'Provide one to four scenario image refs', 400)
+      }
+      const key = (ref: { artifactId: string; revision: number; checksum: string }) => `${ref.artifactId}\0${ref.revision}\0${ref.checksum}`
+      const availableKeys = new Set(available.map(key))
+      const requested = rawRefs.map((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AgentHostError('WORKSPACE_REF_HANDOFF_INVALID', 'Scenario image refs are invalid', 400)
+        const row = value as Record<string, unknown>
+        if (Object.keys(row).some(name => !['artifactId', 'revision', 'checksum'].includes(name))
+          || typeof row.artifactId !== 'string' || !Number.isSafeInteger(row.revision) || typeof row.checksum !== 'string') {
+          throw new AgentHostError('WORKSPACE_REF_HANDOFF_INVALID', 'Scenario image refs are invalid', 400)
+        }
+        return { artifactId: row.artifactId, revision: Number(row.revision), checksum: row.checksum }
+      })
+      if (available.length !== requested.length || requested.some((ref, index) => key(ref) !== key(available[index]!))) {
+        throw new AgentHostError('WORKSPACE_REF_NOT_APPROVED', 'The requested scenario image refs changed; review the scenario again', 409)
+      }
+      const seen = new Set<string>()
+      for (const ref of requested) {
+        const refKey = key(ref)
+        if (seen.has(refKey) || !availableKeys.has(refKey)) throw new AgentHostError('WORKSPACE_REF_NOT_APPROVED', 'The requested scenario image ref is not approved for this task', 409)
+        seen.add(refKey)
+      }
+      await host.assertWorkspaceBinding(task)
+      const artifacts = new Map(task.artifacts.map(artifact => [key(artifact), artifact]))
+      const refs = requested.map((ref) => {
+        const artifact = artifacts.get(key(ref))
+        if (!artifact || artifact.kind !== 'image' || artifact.provenance !== 'reference' || typeof artifact.mediaSrc !== 'string'
+          || !artifact.mediaSrc.startsWith('/media/') || artifact.mediaSrc.includes('..')) {
+          throw new AgentHostError('WORKSPACE_REF_NOT_AVAILABLE', 'The scenario image is no longer available', 409)
+        }
+        return {
+          shapeId: artifact.artifactId,
+          assetId: artifact.artifactId,
+          kind: 'image' as const,
+          label: artifact.caption,
+          src: artifact.mediaSrc,
+          mime: artifact.mimeType,
+          artifactId: artifact.artifactId,
+          revision: artifact.revision,
+          checksum: artifact.checksum,
+        }
+      })
+      return response.json({ refs, artifactRefs: requested })
     } catch (error) {
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)

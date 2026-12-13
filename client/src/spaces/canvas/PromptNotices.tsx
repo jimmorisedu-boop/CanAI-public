@@ -46,7 +46,7 @@ export function PromptNotices({
   const t = useT()
   return (
     <>
-      {projectSource !== 'cloud' && serverStatus && !serverStatus.falConfigured && (
+      {projectSource !== 'cloud' && serverStatus && !serverStatus.falConfigured && !serverStatus.mockMode && (
         <InlineNotice
           className="prompt-inline-notice"
           tone={serverStatus.mockMode ? 'warning' : 'error'}
@@ -116,7 +116,7 @@ export function PromptNotices({
         <InlineNotice
           className="prompt-inline-notice"
           tone="error"
-          detail={localError}
+          detail={t(localError)}
           onDismiss={onDismissLocalError}
         />
       )}

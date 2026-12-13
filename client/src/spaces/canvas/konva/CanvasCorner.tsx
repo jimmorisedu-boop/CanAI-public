@@ -23,12 +23,14 @@ export function CanvasCorner({
   viewport,
   showNavigator,
   dockBottomReserve = 0,
+  hideInk = false,
 }: {
   store: CanvasStore
   viewport: { w: number; h: number }
   showNavigator: boolean
   /** Measured viewport space occupied below the narrow corner by the dock. */
   dockBottomReserve?: number
+  hideInk?: boolean
 }) {
   const narrow = viewport.w < CORNER_NARROW_BELOW
   const tight = narrow && canvasCornerIsTight(viewport.h, dockBottomReserve)
@@ -37,7 +39,7 @@ export function CanvasCorner({
     : undefined
   return (
     <div className={`canvas-corner${narrow ? ' is-narrow' : ''}${tight ? ' is-tight' : ''}`} style={style}>
-      {showNavigator && <BoardNavigator store={store} viewport={viewport} />}
+      {showNavigator && <BoardNavigator store={store} viewport={viewport} hideInk={hideInk} />}
     </div>
   )
 }

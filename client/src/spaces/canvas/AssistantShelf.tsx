@@ -1,31 +1,32 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from 'react'
-import {
-  IconChats,
-  IconCopy,
-  IconEdit,
-  IconExact,
-  IconGenerate,
-  IconPlus,
-  IconRefresh,
-  IconToCanvas,
-} from '../../ui/icons'
+import { IconChats, IconPlus } from '../../ui/icons'
 import { InlineNotice } from '../../ui/InlineNotice'
-import { AssistantFileActivity } from './AssistantFileActivity'
 import { useWorkspaceCanvasDelivery } from './useWorkspaceCanvasDelivery'
 import type { CatalogModel } from '../../types'
-import {
-  requestGenerationComposerFill,
-} from './generationComposerBus'
 import type { CanvasStore } from './konva/canvasStore'
-import type { SelectionRef } from './konva/selection'
+import { itemToRef, type SelectionRef } from './konva/selection'
 import { detectGenerationIntent } from './assistantIntent'
+import type { StudioEntityTarget } from './assistantEntityChips'
+import { requestAssistantInvoke } from './assistantInvokeBus'
+import { requestGenerationFocus } from './generationFocusBus'
+import {
+  canRetryGeneration,
+  getGenerationTasks,
+  retryGeneration,
+  subscribeGenerationTasks,
+  type GenerationTask,
+} from './generationRegistry'
+import { requestPromptChatDrop } from './promptChatDropBus'
+import { useStudioKit } from './studioKitStore'
 import { BoardMemoryCache } from './boardMemoryCache'
 import { useContentVersion } from './konva/useStore'
 import { promptChatStore } from './promptChatStore'
@@ -34,22 +35,29 @@ import { planRefPick } from './assistantRefPick'
 import { requestAddPromptAsset } from './promptAssetBus'
 import { showToast } from './toastBus'
 import { PromptChatReferenceHistory } from './PromptChatReferenceHistory'
-import { refsForAssistantMessage, selectionFromAttachment } from './assistantAsk'
+import {
+  refsForAssistantMessage,
+  selectionFromAttachment,
+  type AssistantPlanExecutionContext,
+} from './assistantAsk'
+import { resolveScenarioGenerationRefs } from './scenarioGenerationRefs'
 import { AssistantProjectSources } from '../../projects/workspace/AssistantProjectSources'
-import { AssistantActionCards } from './AssistantActionCards'
+import { AssistantThreadSidebar } from './AssistantThreadSidebar'
 import { workingContext } from '../../../../packages/prompt-chat/continuity'
-import { isWorkspaceReport } from '../../../../packages/prompt-chat/fileTask'
+import { isWorkspaceScenarioMessage } from '../../../../packages/prompt-chat/scenarioGeneration'
 import { clampShelfHeight, resizeShelfHeight, SHELF_MIN_HEIGHT } from './assistantShelfHeight'
 import { assistantModelOptions, modelSelectHint } from './assistantModelHint'
 import { promptChatMemoryWarning } from './promptChatStatusModel'
 import { modelTransitionMarkers } from './promptChatViewModel'
-import { systemErrorMessage } from '../../ui/systemMessage'
-import type {
-  PromptChatMessage,
-  PromptChatSuggestion,
-} from './promptChatTypes'
-import { useT, type Translate } from '../../i18n/context.js'
+import type { AssistantCanvasPrompt, PromptChatMessage } from './promptChatTypes'
+import { characterStageForActions, type PrepareGenerationAction } from '../../../../packages/prompt-chat/actions.js'
+import { useT } from '../../i18n/context.js'
+import { AssistantMessage } from './AssistantMessageItem'
+import { renderMarkdown, type EntityRenderContext } from './assistantMarkdown'
+import { summarizeBoardGenerationTasks } from './assistantPlanEstimate'
 
+
+const EMPTY_GENERATION_TASKS: GenerationTask[] = []
 
 function usePromptChatSnapshot(projectId: string) {
   const subscribe = useCallback(
@@ -63,415 +71,6 @@ function usePromptChatSnapshot(projectId: string) {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
-function statusLabel(message: PromptChatMessage, elapsed: number, translate: Translate): string {
-  if (message.progressText && (message.status === 'queued' || message.status === 'running')) return translate(message.progressText)
-  if (message.status === 'submitting') return translate('Sending...')
-  if (message.status === 'queued') return translate('Queued…')
-  if (message.status === 'running') return translate('Writing prompt… · {0}s', { 0: elapsed })
-  if (message.status === 'cancelled') return translate('Stopped')
-  if (message.status === 'error') return systemErrorMessage(message.error, translate('Failed to get response'))
-  return ''
-}
-
-function useElapsed(active: boolean, createdAt: number): number {
-  const [elapsed, setElapsed] = useState(0)
-  useEffect(() => {
-    if (!active) {
-      setElapsed(0)
-      return
-    }
-    const update = () => {
-      setElapsed(Math.max(0, Math.floor((Date.now() - createdAt) / 1_000)))
-    }
-    update()
-    const timer = window.setInterval(update, 1_000)
-    return () => window.clearInterval(timer)
-  }, [active, createdAt])
-  return elapsed
-}
-
-function parseInlineFormatting(text: string): ReactNode[] {
-  const tokens = text.split(/(\*\*|__|\*|_|`)/g)
-  const result: ReactNode[] = []
-
-  let isBold = false
-  let isItalic = false
-  let isCode = false
-
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]
-    if (token === '**' || token === '__') {
-      isBold = !isBold
-    } else if (token === '*' || token === '_') {
-      isItalic = !isItalic
-    } else if (token === '`') {
-      isCode = !isCode
-    } else {
-      if (isCode) {
-        result.push(<code key={i} className="chat-inline-code">{token}</code>)
-      } else if (isBold && isItalic) {
-        result.push(<strong key={i}><em>{token}</em></strong>)
-      } else if (isBold) {
-        result.push(<strong key={i}>{token}</strong>)
-      } else if (isItalic) {
-        result.push(<em key={i}>{token}</em>)
-      } else {
-        result.push(token)
-      }
-    }
-  }
-
-  return result
-}
-
-function parseInlineMarkdown(text: string): ReactNode[] {
-  const linkRegex = /(\[[^\]]+\]\([^)]+\))/g
-  const parts = text.split(linkRegex)
-  const result: ReactNode[] = []
-
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]
-    if (i % 2 === 1) {
-      const match = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part)
-      if (match) {
-        const label = match[1]
-        const url = match[2]
-        result.push(
-          <a key={`link-${i}`} href={url} target="_blank" rel="noopener noreferrer" className="chat-link">
-            {label}
-          </a>
-        )
-      } else {
-        result.push(part)
-      }
-    } else {
-      result.push(...parseInlineFormatting(part))
-    }
-  }
-  return result
-}
-
-function renderMarkdown(
-  text: string,
-  store: CanvasStore,
-  refs: SelectionRef[],
-  onError: (message: string) => void,
-  translate: Translate,
-  onCanvasAction?: () => void,
-  allowPrompt = true,
-): ReactNode {
-  const parts = text.split(/```/g)
-  const elements: ReactNode[] = []
-
-  const copyCode = async (content: string) => {
-    try {
-      await navigator.clipboard.writeText(content)
-    } catch {
-      onError(translate('Failed to copy'))
-    }
-  }
-
-  const fillCode = (content: string) => {
-    if (!requestGenerationComposerFill({ prompt: content, refs })) {
-      onError(translate('Generation input is currently unavailable'))
-    }
-  }
-
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]
-    if (i % 2 === 1) {
-      const lines = part.split('\n')
-      const firstLine = lines[0].trim()
-      const hasLang = lines.length > 1 && /^[a-zA-Z0-9+#-]+$/.test(firstLine)
-      const lang = hasLang ? firstLine : ''
-      const code = hasLang ? lines.slice(1).join('\n') : part
-      const trimmedCode = code.trim()
-      elements.push(
-        <div key={`code-wrapper-${i}`} className="chat-code-block-wrapper">
-          <pre className={`chat-code-block ${lang ? `lang-${lang}` : ''}`}>
-            <code>{trimmedCode}</code>
-          </pre>
-          {/* Роль канона — та же тихая кнопка, что у готового промпта: своих
-              стилей у `.prompt-chat-action` больше нет (сведены в controls.css),
-              и без класса кнопка рисовалась браузерным прямоугольником. */}
-          <div className="chat-code-block-actions">
-            {allowPrompt && <button className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => fillCode(trimmedCode)}>
-              <IconEdit size={14} /> {translate('Use prompt')}
-            </button>}
-            <button className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => void copyCode(trimmedCode)}>
-              <IconCopy size={14} /> {translate('Copy')}
-            </button>
-            <button className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => { store.placeText(trimmedCode); onCanvasAction?.() }}>
-              <IconToCanvas size={14} /> {translate('Add to canvas')}
-            </button>
-          </div>
-        </div>
-      )
-    } else {
-      const rawBlocks = part.split(/\n\n+/g)
-      let subKey = 0
-      for (let j = 0; j < rawBlocks.length; j++) {
-        const block = rawBlocks[j].trim()
-        if (!block) continue
-
-        // Разбиваем смешанные блоки (например, абзац + список через одиночный \n)
-        const lines = block.split('\n')
-        let paraLines: string[] = []
-        let listLines: string[] = []
-        let listKind: 'ul' | 'ol' | null = null
-
-        const flushPara = () => {
-          if (!paraLines.length) return
-          const textBlock = paraLines.join('\n').trim()
-          paraLines = []
-          if (!textBlock) return
-          elements.push(
-            <p key={`p-${i}-${j}-${subKey++}`} className="chat-paragraph">
-              {parseInlineMarkdown(textBlock)}
-            </p>
-          )
-        }
-
-        const flushList = () => {
-          if (!listLines.length || !listKind) return
-          const items = listLines.map((line, idx) => {
-            const cleanLine = line.trim().replace(/^(?:[*-•]|\d+[.)])\s+/, '')
-            return <li key={idx}>{parseInlineMarkdown(cleanLine)}</li>
-          })
-          if (listKind === 'ul') {
-            elements.push(<ul key={`ul-${i}-${j}-${subKey++}`} className="chat-list">{items}</ul>)
-          } else {
-            elements.push(<ol key={`ol-${i}-${j}-${subKey++}`} className="chat-list">{items}</ol>)
-          }
-          listLines = []
-          listKind = null
-        }
-
-        for (const rawLine of lines) {
-          const trimmed = rawLine.trim()
-          if (!trimmed) continue
-          const headerMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed)
-          if (headerMatch) {
-            flushPara()
-            flushList()
-            const level = headerMatch[1].length
-            const titleText = headerMatch[2]
-            const HeaderTag = `h${level}` as keyof JSX.IntrinsicElements
-            elements.push(
-              <HeaderTag key={`h-${i}-${j}-${subKey++}`} className="chat-header">
-                {parseInlineMarkdown(titleText)}
-              </HeaderTag>
-            )
-            continue
-          }
-          const isUnordered = /^[*-•]\s+/.test(trimmed)
-          const isOrdered = /^\d+[.)]\s+/.test(trimmed)
-          if (isUnordered || isOrdered) {
-            flushPara()
-            const nextKind: 'ul' | 'ol' = isUnordered ? 'ul' : 'ol'
-            if (listKind && listKind !== nextKind) flushList()
-            listKind = nextKind
-            listLines.push(trimmed)
-            continue
-          }
-          flushList()
-          paraLines.push(rawLine)
-        }
-        flushPara()
-        flushList()
-      }
-    }
-  }
-
-  return <>{elements}</>
-}
-
-
-function PromptResult({
-  suggestion,
-  generationTarget,
-  refs,
-  store,
-  onGenerate,
-  onError,
-  onCanvasAction,
-}: {
-  suggestion: PromptChatSuggestion
-  generationTarget?: PromptChatMessage['generationTarget']
-  refs: SelectionRef[]
-  store: CanvasStore
-  onGenerate?(prompts: Array<{ title?: string; prompt: string }>): void
-  onError(message: string): void
-  onCanvasAction?(): void
-}) {
-  const t = useT()
-  async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(suggestion.prompt)
-    } catch {
-      onError(t('Failed to copy prompt'))
-    }
-  }
-
-  function fill(): void {
-    if (!requestGenerationComposerFill({ prompt: suggestion.prompt, refs, generationTarget })) {
-      onError(t('Generation input is currently unavailable'))
-    }
-  }
-
-  return (
-    <section className="prompt-chat-result" aria-label={suggestion.title}>
-      <div className="prompt-chat-result-title">{suggestion.title}</div>
-      <p>{suggestion.prompt}</p>
-      <div className="prompt-chat-result-actions">
-        <button className="prompt-chat-action icon-tab primary" onClick={fill}>
-          <IconEdit size={16} />  {t('Use prompt')}
-        </button>
-        <button className="prompt-chat-action icon-tab" onClick={() => void copy()}>
-          <IconCopy size={16} />  {t('Copy')}
-        </button>
-        <button
-          className="prompt-chat-action icon-tab"
-          onClick={() => { store.placeText(suggestion.prompt); onCanvasAction?.() }}
-          title={t('Add as text to canvas')}
-        >
-          <IconToCanvas size={16} />  {t('Add to canvas')}
-        </button>
-      </div>
-    </section>
-  )
-}
-
-function AssistantMessage({
-  message,
-  latest,
-  actionContext,
-  refs,
-  store,
-  dispatchedSlots,
-  preferredModelLabel,
-  onGenerate,
-  onFocusSlots,
-  onRetry,
-  onError,
-  onCanvasAction,
-}: {
-  message: PromptChatMessage
-  latest: boolean
-  actionContext?: { projectId: string; conversationId: string; models: CatalogModel[] }
-  // ⚠️ Референсы ВОПРОСА, а не ответа: у ответа вложений не бывает (см.
-  // refsForAssistantMessage). Считает их родитель — только он видит всю ленту.
-  refs: SelectionRef[]
-  store: CanvasStore
-  dispatchedSlots?: string[]
-  // Метка основной модели доски — считает родитель один раз по contentVersion,
-  // а не каждый ответ (память доски не должна пересчитываться на тик таймера).
-  preferredModelLabel?: string
-  onGenerate?(prompts: Array<{ title?: string; prompt: string }>): void
-  onFocusSlots?(slotIds: string[]): void
-  onRetry(message: PromptChatMessage): void
-  onError(message: string): void
-  onCanvasAction?(): void
-}) {
-  const t = useT()
-  const active =
-    message.workspaceTask?.state !== 'paused' && (message.status === 'submitting' ||
-    message.status === 'queued' ||
-    message.status === 'running')
-  const elapsed = useElapsed(active, message.createdAt)
-  const isDispatched = Boolean(dispatchedSlots && dispatchedSlots.length > 0)
-  const fileReport = isWorkspaceReport(message)
-  const prompts = fileReport ? [] : message.prompts ?? []
-
-  return (
-    <div className={`prompt-chat-message assistant ${message.status ?? ''}`}>
-      {message.reply && <div className="prompt-chat-reply">{renderMarkdown(message.reply, store, refs, onError, t, onCanvasAction, !fileReport)}</div>}
-      <AssistantFileActivity message={message} projectId={actionContext?.projectId} conversationId={actionContext?.conversationId} onRevealCanvasItems={ids => { store.revealItems(ids); onCanvasAction?.() }} />
-      {!fileReport && message.actions?.length && actionContext && message.status === 'done' ? <AssistantActionCards actions={message.actions} latest={latest}
-        {...actionContext} store={store} frozenAssets={refs.flatMap(ref => ref.assetId ? [ref.assetId] : [])} onShowBoard={onCanvasAction} sources={message.contextSources ?? []} generationTarget={message.generationTarget} /> : null}
-
-      {/* Панель запуска на холсте: статус запуска или кнопка пакетной генерации */}
-      {prompts.length > 0 && (
-        <div className="prompt-chat-batch-action-bar">
-          {isDispatched ? (
-            <div className="prompt-chat-dispatched-row">
-              <span className="prompt-chat-dispatched-badge">
-                <IconGenerate size={14} /> {t('Generation started on canvas ({0})', { 0: dispatchedSlots!.length })}
-              </span>
-              {onFocusSlots && (
-                <button
-                  type="button"
-                  className="ui-btn quiet prompt-chat-focus-btn"
-                  onClick={() => { onFocusSlots(dispatchedSlots!); onCanvasAction?.() }}
-                  title={t('Show generated results on the canvas')}
-                >
-                  <IconExact size={14} />  {t('Show on canvas')}
-                </button>
-              )}
-            </div>
-          ) : onGenerate ? (
-            <div className="prompt-chat-batch-pending-row">
-              <span className="prompt-chat-batch-title">
-                {prompts.length > 1
-                  ? t('Prepared {0} variants', { 0: prompts.length })
-                  : t('Ready to generate on canvas')}
-                {preferredModelLabel && (
-                  <span
-                    className="prompt-chat-board-memory-tag"
-                    title={t('Assistant uses {0} (the main model on this board)', { 0: preferredModelLabel })}
-                  >
-                    ★ {preferredModelLabel}
-                  </span>
-                )}
-              </span>
-              <button
-                type="button"
-                className="ui-btn primary prompt-chat-batch-btn"
-                onClick={() => onGenerate(prompts)}
-                title={t('Generate on canvas and focus the results')}
-              >
-                <IconGenerate size={14} />
-                {prompts.length > 1
-                  ? t('Generate all ({0})', { 0: prompts.length })
-                  : t('Generate on canvas')}
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-      )}
-
-      {prompts.map((suggestion, index) => (
-        <PromptResult
-          key={`${message.id}:${index}`}
-          suggestion={suggestion}
-          generationTarget={message.generationTarget}
-          refs={refs}
-          store={store}
-          onError={onError}
-          onCanvasAction={onCanvasAction}
-        />
-      ))}
-      {active && (
-        <div className="prompt-chat-progress" role="status">
-          <span className="prompt-chat-spinner" aria-hidden="true" />
-          <span>{statusLabel(message, elapsed, t)}</span>
-        </div>
-      )}
-      {(message.status === 'error' || message.status === 'cancelled') && (
-        <div className={`prompt-chat-message-state ${message.status}`} role="alert">
-          <span>{statusLabel(message, elapsed, t)}</span>
-          <button
-            className="prompt-chat-inline-action icon-tab"
-            onClick={() => onRetry(message)}
-          >
-            <IconRefresh size={14} />  {t('Retry')}
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
 
 export function collectHistoricalAssistantMessageIds(messages: PromptChatMessage[]): Set<string> {
   return new Set(
@@ -510,8 +109,9 @@ export function claimAssistantDispatch(
 }
 
 // Ручка живёт на верхней кромке промпт-бара, отдельно от ленты помощника.
-export function AssistantShelfResizeGrip({ height, onHeightChange }: {
+export function AssistantShelfResizeGrip({ height, shelfRef, onHeightChange }: {
   height: number
+  shelfRef: RefObject<HTMLElement>
   onHeightChange(height: number): void
 }) {
   const t = useT()
@@ -524,7 +124,7 @@ export function AssistantShelfResizeGrip({ height, onHeightChange }: {
     event.preventDefault()
     resizeCleanup.current?.()
     const startY = event.clientY
-    const startHeight = height
+    const startHeight = shelfRef.current?.getBoundingClientRect().height ?? height
     const pointerId = event.pointerId
     const handle = event.currentTarget
     try { handle.setPointerCapture(pointerId) } catch { /* window listeners still resize */ }
@@ -558,19 +158,16 @@ export function AssistantShelfResizeGrip({ height, onHeightChange }: {
       tabIndex={0}
       onPointerDown={startResize}
       onKeyDown={(event) => {
+        const currentHeight = shelfRef.current?.getBoundingClientRect().height ?? height
         // Стрелки ручки не должны двигать выделенные объекты на холсте.
-        if (event.key === 'ArrowUp') {
-          event.preventDefault()
-          onHeightChange(height + 24)
-        }
-        if (event.key === 'ArrowDown') {
-          event.preventDefault()
-          onHeightChange(height - 24)
-        }
-        if (event.key === 'Home') {
-          event.preventDefault()
-          onHeightChange(SHELF_MIN_HEIGHT)
-        }
+        const nextHeight = event.key === 'ArrowUp' ? currentHeight + 24
+          : event.key === 'ArrowDown' ? currentHeight - 24
+          : event.key === 'Home' ? SHELF_MIN_HEIGHT
+          : null
+        if (nextHeight === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        onHeightChange(clampShelfHeight(nextHeight, window.innerHeight))
       }}
     >
       <i aria-hidden="true" />
@@ -584,8 +181,16 @@ export function AssistantShelf({
   store,
   models,
   height,
+  shelfRef,
+  fitHistory = false,
   pause,
   hidden = false,
+  workbenchOpen = false,
+  folderName = null,
+  folderConnected = false,
+  onToggleWorkbench,
+  onRunPlan,
+  onRevisePlan,
   onGenerateOnCanvas,
   onFocusSlots,
   onCanvasAction,
@@ -594,18 +199,27 @@ export function AssistantShelf({
   store: CanvasStore
   models: CatalogModel[]
   height: number
+  shelfRef?: RefObject<HTMLElement>
+  fitHistory?: boolean
   // плашка активной паузы рисуется владельцем (PromptBar),
   // потому что ответ на паузу вводится в общее поле под лентой
   pause?: ReactNode
   // прячем стилем, а не размонтированием: окно всегда смонтировано, чтобы
   // scrollTop ленты не сбрасывался при переключении вкладок «Промпт ↔ Чат»
   hidden?: boolean
+  workbenchOpen?: boolean
+  folderName?: string | null
+  folderConnected?: boolean
+  onToggleWorkbench?(): void
+  onRunPlan?(context: AssistantPlanExecutionContext & { instruction?: string }): void
+  onRevisePlan?(context: AssistantPlanExecutionContext): void
   onGenerateOnCanvas?(
-    prompts: Array<{ title?: string; prompt: string }>,
+    prompts: AssistantCanvasPrompt[],
     mediaKind?: 'image' | 'video',
     refs?: SelectionRef[],
     boardMemoryEnabled?: boolean,
     generationTarget?: PromptChatMessage['generationTarget'],
+    onSlotsPlaced?: (slotIds: string[]) => void,
   ): Promise<string[]>
   onFocusSlots?(slotIds: string[]): void
   onCanvasAction?(): void
@@ -615,6 +229,7 @@ export function AssistantShelf({
   useWorkspaceCanvasDelivery(store, projectId)
   const [localError, setLocalError] = useState<string | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [threadSearch, setThreadSearch] = useState('')
   const [dispatchedMessages, setDispatchedMessages] = useState<Record<string, string[]>>({})
   const currentConversationId = snapshot.active?.meta.id ?? null
   const workspaceTaskId = snapshot.active?.messages.find(message => message.agentTaskId
@@ -649,6 +264,42 @@ export function AssistantShelf({
   const boardMemory = snapshot.boardMemoryEnabled
     ? boardMemoryCacheRef.current.get(store.getItems(), contentVersion)
     : null
+  const studioKit = useStudioKit(projectId)
+  const boardTasks = useSyncExternalStore(subscribeGenerationTasks, getGenerationTasks, () => EMPTY_GENERATION_TASKS)
+  const boardJobs = useMemo(
+    () => summarizeBoardGenerationTasks(boardTasks, projectId),
+    [boardTasks, projectId],
+  )
+  const retryableJobIds = useMemo(
+    () => boardJobs.failedJobIds.filter((id) => canRetryGeneration(id)),
+    [boardJobs.failedJobIds],
+  )
+  const entityCtx = useMemo<EntityRenderContext>(() => {
+    const kitAliasesByItem = new Map<string, string[]>()
+    for (const asset of studioKit) {
+      const list = kitAliasesByItem.get(asset.itemId) ?? []
+      list.push(asset.alias)
+      kitAliasesByItem.set(asset.itemId, list)
+    }
+    const items = store.getItems()
+    const entities: StudioEntityTarget[] = items.map((item) => ({
+      kind: 'board',
+      id: item.id,
+      label: item.name || item.text?.slice(0, 32) || item.id,
+      aliases: kitAliasesByItem.get(item.id),
+    }))
+    return {
+      entities,
+      onHoverBoard: (itemId) => store.focusOnboardingItem(itemId, 1600),
+      onRevealBoard: (itemId) => {
+        store.revealItems([itemId])
+        onCanvasAction?.()
+      },
+      onPickFile: (filePath) => {
+        requestPromptChatDrop({ kind: 'text', text: `@${filePath}`, deduplicate: true })
+      },
+    }
+  }, [store, contentVersion, studioKit, onCanvasAction])
 
   function requestBoardMemoryEnabled(message: PromptChatMessage): boolean {
     // Current board OFF is authoritative for late/manual clicks. A response
@@ -685,8 +336,16 @@ export function AssistantShelf({
 
     const lastMsg = msgs[msgs.length - 1]
     if (lastMsg.role !== 'assistant') return
+    if (lastMsg.assistantMode === 'plan') return
     if (lastMsg.status === 'running' || lastMsg.status === 'submitting' || lastMsg.status === 'queued') return
-    if (!lastMsg.prompts || lastMsg.prompts.length === 0) return
+    const scenarioPrompts = isWorkspaceScenarioMessage(lastMsg) ? lastMsg.scenarioGeneration.prompts : lastMsg.prompts ?? []
+    const stagedActions = (lastMsg.actions ?? []).filter((action): action is PrepareGenerationAction => action.kind === 'prepare-generation')
+    const stagedStages = characterStageForActions(stagedActions)
+    if (stagedActions.some(action => {
+      const stage = stagedStages.get(action)
+      return stage === 'portrait' || stage === 'uses-portrait'
+    })) return
+    if (scenarioPrompts.length === 0) return
     if (seenHistoricalIdsRef.current.has(lastMsg.id)) return
     if (inFlightDispatchesRef.current.has(lastMsg.id)) return
     if (dispatchedMessages[lastMsg.id]) return
@@ -699,10 +358,22 @@ export function AssistantShelf({
 
       void (async () => {
         try {
+          const sourceRefs = refsForAssistantMessage(msgs, lastMsg)
+          const resolvedRefs = await resolveScenarioGenerationRefs({
+            projectId,
+            conversationId: currentConversationId ?? '',
+            message: lastMsg,
+            refs: sourceRefs,
+          })
           const slots = await onGenerateOnCanvas(
-            lastMsg.prompts!,
-            intent.mediaKind,
-            refsForAssistantMessage(msgs, lastMsg),
+            scenarioPrompts,
+            // A saved target is an admission contract.  The intent detector
+            // only sees the user's prose and may infer "video" from words in
+            // a brief even when the assistant response was quoted for an
+            // image target.  Never let that heuristic override the frozen
+            // target carried by the response.
+            lastMsg.generationTarget?.kind ?? intent.mediaKind,
+            resolvedRefs,
             requestBoardMemoryEnabled(lastMsg),
             lastMsg.generationTarget,
           )
@@ -711,8 +382,8 @@ export function AssistantShelf({
           } else {
             inFlightDispatchesRef.current.delete(lastMsg.id)
           }
-        } catch {
-          // Ошибки запуска обрабатываются вызывающим
+        } catch (error) {
+          setLocalError(error instanceof Error ? error.message : t('Could not start generation'))
           inFlightDispatchesRef.current.delete(lastMsg.id)
         }
       })()
@@ -741,7 +412,30 @@ export function AssistantShelf({
   const [rebuildingContext, setRebuildingContext] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const followBottomRef = useRef(true)
+  const [awayFromLatest, setAwayFromLatest] = useState(false)
   const messages = snapshot.active?.messages ?? []
+  useEffect(() => {
+    followBottomRef.current = true
+    setAwayFromLatest(false)
+    const list = listRef.current
+    if (list) list.scrollTop = list.scrollHeight
+    if (!list || typeof ResizeObserver === 'undefined') return
+    // Width changes reflow a long answer. Keep the latest reply in view only
+    // while following it; resizing must not interrupt reading older messages.
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      if (frame) window.cancelAnimationFrame(frame)
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        if (followBottomRef.current) list.scrollTop = list.scrollHeight
+      })
+    })
+    observer.observe(list)
+    return () => {
+      observer.disconnect()
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [snapshot.activeId])
   const transitionMarkers = modelTransitionMarkers(messages)
   const memoryWarning = promptChatMemoryWarning(snapshot.active?.contextHealth ?? 'ready')
   const memoryUpdate = snapshot.active?.memoryUpdate
@@ -808,13 +502,8 @@ export function AssistantShelf({
     }
   }
 
-  return (
-    <section
-      className={`assistant-shelf ${collapsed ? 'is-collapsed' : ''}`}
-      style={{ maxHeight: height, display: hidden ? 'none' : 'flex' }}
-      aria-label={t('Assistant')}
-      aria-hidden={hidden}
-    >
+  const shelfBody = (
+    <>
       <header className="assistant-shelf-head">
         <button
           className="icon-btn"
@@ -824,10 +513,12 @@ export function AssistantShelf({
         >
           <IconChats size={18} />
         </button>
-        <strong title={snapshot.active?.meta.title}>
+        <strong title={snapshot.active?.meta.title === 'New chat' ? t('New chat') : snapshot.active?.meta.title}>
           {snapshot.active?.meta.title?.startsWith('[WORKING CONTEXT]')
             ? workingContext(snapshot.active.messages)?.stage || t('New chat')
-            : snapshot.active?.meta.title || t('New chat')}
+            : snapshot.active?.meta.title && snapshot.active.meta.title !== 'New chat'
+              ? snapshot.active.meta.title
+              : t('New chat')}
         </strong>
         <select
           aria-label={t('Chat model')}
@@ -851,6 +542,22 @@ export function AssistantShelf({
             </option>
           ))}
         </select>
+        {onToggleWorkbench && (
+          <button
+            type="button"
+            className={`icon-btn codex-workbench-toggle${workbenchOpen ? ' is-open' : ''}`}
+            aria-label={workbenchOpen ? t('Compact panel') : t('Expand workbench')}
+            aria-pressed={workbenchOpen}
+            title={workbenchOpen ? t('Compact panel') : t('Expand workbench')}
+            onClick={onToggleWorkbench}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              {workbenchOpen
+                ? <path d="M6 2.5H2.5V6M10 13.5h3.5V10M2.5 2.5L6.5 6.5M13.5 13.5L9.5 9.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                : <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
+            </svg>
+          </button>
+        )}
         <button
           className="icon-btn"
           aria-label={t('New chat')}
@@ -886,8 +593,9 @@ export function AssistantShelf({
           setLocalError(error instanceof Error ? error.message : "Failed to rename chat")
           })
         }}
-        onTrash={(id) => promptChatStore.trash(projectId, id).catch((error) => {
+        onTrash={(id) => promptChatStore.trash(projectId, id).then(() => true, (error) => {
           setLocalError(error instanceof Error ? error.message : "Failed to delete chat")
+          return false
         })}
         onRestore={(id) => promptChatStore.restore(projectId, id).catch((error) => {
           setLocalError(error instanceof Error ? error.message : "Failed to restore chat")
@@ -932,16 +640,78 @@ export function AssistantShelf({
         />
       )}
 
+      {(boardJobs.active > 0 || boardJobs.failed > 0 || (boardJobs.done > 0 && boardJobs.donePlaceholderIds.length > 0)) && !collapsed && (
+        <div className="codex-live-jobs-bar" role="status" aria-label={t('Board generation progress')}>
+          <span className="codex-live-jobs-summary">
+            {[
+              boardJobs.active > 0 ? t('{0} running', { 0: boardJobs.active }) : '',
+              boardJobs.done > 0 ? t('{0} ready', { 0: boardJobs.done }) : '',
+              boardJobs.failed > 0 ? t('{0} failed', { 0: boardJobs.failed }) : '',
+            ].filter(Boolean).join(' · ')}
+          </span>
+          <div className="codex-live-jobs-actions">
+            {(boardJobs.active > 0 || boardJobs.done > 0) && (
+              <button
+                type="button"
+                className="codex-queue-btn"
+                onClick={() => {
+                  requestGenerationFocus({ projectId, jobIds: [...boardJobs.activeJobIds, ...boardJobs.doneJobIds] })
+                  onCanvasAction?.()
+                }}
+              >
+                {t('Focus on board')}
+              </button>
+            )}
+            {retryableJobIds.length > 0 && (
+              <button
+                type="button"
+                className="codex-queue-btn"
+                onClick={() => {
+                  void Promise.allSettled(retryableJobIds.map((id) => retryGeneration(id)))
+                }}
+              >
+                {t('Retry failed')}
+              </button>
+            )}
+            {boardJobs.done > 0 && (
+              <button
+                type="button"
+                className="codex-queue-btn"
+                onClick={() => {
+                  const idSet = new Set(boardJobs.donePlaceholderIds)
+                  const refs = store.getItems()
+                    .filter((item) => idSet.has(item.id) || (item.sourceJobId ? boardJobs.doneJobIds.includes(item.sourceJobId) : false))
+                    .map((item) => itemToRef(item))
+                    .filter((ref): ref is SelectionRef => ref !== null && ref.kind === 'image')
+                    .slice(0, 6)
+                  requestAssistantInvoke({
+                    text: t('Review these attached results against the brief: highlight strengths, list defects, and suggest fixes.'),
+                    refs,
+                    assistantMode: 'act',
+                    autoSend: true,
+                  })
+                }}
+              >
+                {t('Check results against brief')}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div
         className="prompt-chat-messages"
         style={{ display: collapsed ? 'none' : undefined }}
         ref={listRef}
         role="log"
+        aria-label={t('Conversation')}
+        tabIndex={collapsed ? -1 : 0}
         aria-live="polite"
         onScroll={(event) => {
           const element = event.currentTarget
           followBottomRef.current =
             element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          setAwayFromLatest(!followBottomRef.current)
           if (element.scrollTop <= 24 && snapshot.active?.before && !loadingOlder) {
             void loadOlder()
           }
@@ -967,6 +737,13 @@ export function AssistantShelf({
           const isSystem = message.role === 'user' && message.text.startsWith('▶')
           return message.role === 'user' ? (
             <div key={message.id} className={`prompt-chat-message user ${isSystem ? 'system-action' : ''}`}>
+              {(message.assistantMode === 'plan' || (message.effort && message.effort !== 'medium')) && (
+                <div className="codex-user-pills">
+                  {message.assistantMode === 'plan' && <span className="codex-turn-pill is-plan">{t('Plan')}</span>}
+                  {message.effort === 'high' && <span className="codex-turn-pill">{t('Deep')}</span>}
+                  {message.effort === 'low' && <span className="codex-turn-pill">{t('Fast')}</span>}
+                </div>
+              )}
               {workingContext([message]) ? <p>{t('Conversation context')}: {workingContext([message])!.stage} · {workingContext([message])!.scope}</p> : isSystem ? <p>{message.text}</p> : renderMarkdown(message.text, store, [], setLocalError, t)}
               {message.attachments && message.attachments.length > 0 && (
                 <PromptChatReferenceHistory
@@ -988,25 +765,64 @@ export function AssistantShelf({
                 actionContext={currentConversationId ? { projectId, conversationId: currentConversationId, models } : undefined}
                 refs={refsForAssistantMessage(messages, message)}
                 store={store}
+                entityCtx={entityCtx}
                 dispatchedSlots={dispatchedMessages[message.id]}
                 preferredModelLabel={boardMemory?.preferredImageModel?.modelName}
-                onGenerate={onGenerateOnCanvas && !snapshot.boardMemorySaving ? (prompts) => {
-                  if (!claimAssistantDispatch(message.id, inFlightDispatchesRef.current, dispatchedMessages)) return
-                  void onGenerateOnCanvas(
-                    prompts,
-                    detectGenerationIntent(messages, messageIndex).mediaKind,
-                    refsForAssistantMessage(messages, message),
-                    requestBoardMemoryEnabled(message),
-                    message.generationTarget,
-                  ).then((slots) => {
-                    if (slots && slots.length > 0) {
+                onRunPlan={onRunPlan}
+                onRevisePlan={onRevisePlan}
+                onGenerate={onGenerateOnCanvas && !snapshot.boardMemorySaving && message.assistantMode !== 'plan' ? (prompts, requestedKind, onSlotsPlaced) => {
+                  // Staged character sets intentionally have two paid phases:
+                  // the portrait, then the shots after approval. Keep those
+                  // claims separate; ordinary assistant responses retain the
+                  // historical one-dispatch guard.
+                  const staged = prompts.find(prompt => prompt.portraitAction?.stage === 'portrait' || prompt.portraitAction?.stage === 'uses-portrait')?.portraitAction?.stage
+                  const dispatchKey = staged ? `${message.id}:${staged === 'portrait' ? 'portrait' : 'shots'}` : message.id
+                  if (!claimAssistantDispatch(dispatchKey, inFlightDispatchesRef.current, dispatchedMessages)) return Promise.resolve([])
+                  const sourceRefs = refsForAssistantMessage(messages, message)
+                  return (async () => {
+                    const resolvedRefs = await resolveScenarioGenerationRefs({
+                      projectId,
+                      conversationId: currentConversationId ?? '',
+                      message,
+                      refs: sourceRefs,
+                    })
+                    const hasPerCardKinds = prompts.some(prompt => prompt.mediaKind !== undefined)
+                    const frozenTarget = hasPerCardKinds && requestedKind && message.generationTarget?.kind !== requestedKind
+                      ? undefined
+                      : message.generationTarget
+                    return onGenerateOnCanvas(
+                      prompts,
+                      // Keep the response's frozen target authoritative.  A
+                      // textual "video" mention in the originating request
+                      // must not reject an admitted image batch.
+                      requestedKind ?? message.generationTarget?.kind ?? detectGenerationIntent(messages, messageIndex).mediaKind,
+                      resolvedRefs,
+                      requestBoardMemoryEnabled(message),
+                      frozenTarget,
+                      onSlotsPlaced,
+                    )
+                  })().then((slots) => {
+                    if (slots && slots.length > 0 && !staged) {
                       setDispatchedMessages((prev) => ({ ...prev, [message.id]: slots }))
                       onCanvasAction?.()
+                    } else if (slots && slots.length > 0 && staged === 'portrait') {
+                      // The card persists the exact slot/launch before this
+                      // promise resolves. Release only this phase's in-memory
+                      // claim so a failed portrait can be retried; its pending
+                      // launch record still blocks a duplicate while running.
+                      inFlightDispatchesRef.current.delete(dispatchKey)
+                    } else if (slots && slots.length > 0) {
+                      // Keep the stage-specific claim while allowing the next
+                      // staged phase to run from the same Assistant response.
+                      setDispatchedMessages((prev) => ({ ...prev, [dispatchKey]: slots }))
                     } else {
-                      inFlightDispatchesRef.current.delete(message.id)
+                      inFlightDispatchesRef.current.delete(dispatchKey)
                     }
-                  }).catch(() => {
-                    inFlightDispatchesRef.current.delete(message.id)
+                    return slots
+                  }).catch((error) => {
+                    setLocalError(error instanceof Error ? error.message : t('Could not start generation'))
+                    inFlightDispatchesRef.current.delete(dispatchKey)
+                    return []
                   })
                 } : undefined}
                 onFocusSlots={onFocusSlots}
@@ -1014,11 +830,18 @@ export function AssistantShelf({
                 onError={setLocalError}
                 onCanvasAction={onCanvasAction}
               />
-              <AssistantProjectSources projectId={projectId} message={message} />
+              <AssistantProjectSources projectId={projectId} message={message} previewFolderImages />
             </div>
           )
         })}
       </div>
+
+      {!collapsed && awayFromLatest && <button type="button" className="prompt-chat-latest ui-btn quiet" onClick={() => {
+        const list = listRef.current
+        if (list) list.scrollTop = list.scrollHeight
+        followBottomRef.current = true
+        setAwayFromLatest(false)
+      }}>{t('Back to latest reply')}</button>}
 
       {pause}
 
@@ -1031,6 +854,57 @@ export function AssistantShelf({
           onDismiss={localError ? () => setLocalError(null) : undefined}
         />
       )}
+    </>
+  )
+
+  return (
+    <section
+      ref={shelfRef}
+      className={`assistant-shelf${collapsed ? ' is-collapsed' : ''}${workbenchOpen ? ' is-workbench' : ''}${fitHistory ? ' fits-history' : ''}`}
+      style={{ height: fitHistory ? undefined : height, maxHeight: fitHistory ? height : undefined, display: hidden ? 'none' : 'flex' }}
+      aria-label={t('Assistant')}
+      aria-hidden={hidden}
+    >
+      {workbenchOpen && !hidden ? (
+        <div className="codex-workbench-shell">
+          <AssistantThreadSidebar
+            conversations={snapshot.list}
+            activeId={snapshot.activeId}
+            search={threadSearch}
+            onSearchChange={setThreadSearch}
+            onSelect={(id) => {
+              void promptChatStore.selectConversation(projectId, id).catch((error) => {
+                setLocalError(error instanceof Error ? error.message : 'Failed to open chat')
+              })
+            }}
+            onCreate={() => {
+              void promptChatStore.createConversation(projectId).catch((error) => {
+                setLocalError(error instanceof Error ? error.message : 'Failed to create chat')
+              })
+            }}
+            onTrash={(id) => {
+              void promptChatStore.trash(projectId, id).catch((error) => {
+                setLocalError(error instanceof Error ? error.message : 'Failed to delete chat')
+              })
+            }}
+            onOpenTrash={() => promptChatStore.setDrawerOpen(projectId, !snapshot.drawerOpen)}
+            projectId={projectId}
+            onAttachKitItem={(itemId) => {
+              const item = store.getItem(itemId)
+              const ref = item ? itemToRef(item) : null
+              if (ref) requestPromptChatDrop({ kind: 'reference', ref })
+              else showToast(t('Pinned card is no longer on the board'))
+            }}
+            onRevealKitItem={(itemId) => {
+              store.revealItems([itemId])
+              onCanvasAction?.()
+            }}
+            folderName={folderName}
+            folderConnected={folderConnected}
+          />
+          <div className="codex-workbench-main">{shelfBody}</div>
+        </div>
+      ) : shelfBody}
     </section>
   )
 }

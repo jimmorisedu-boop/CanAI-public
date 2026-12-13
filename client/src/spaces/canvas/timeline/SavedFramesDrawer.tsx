@@ -73,7 +73,7 @@ export function SavedFramesDrawer({
             key={record.id}
             className={`tl-shelf-card ${record.phase}`}
             role="listitem"
-            aria-label={t('Frame {0} s — {1}', { 0: record.requestedTime.toFixed(2), 1: STATUS_TEXT[record.phase] })}
+            aria-label={t('Frame {0} s — {1}', { 0: record.requestedTime.toFixed(2), 1: t(STATUS_TEXT[record.phase]) })}
           >
             <button
               type="button"
@@ -90,7 +90,7 @@ export function SavedFramesDrawer({
             </button>
             <div className="tl-shelf-meta">
               <span className="tl-shelf-time">{timecode(record.requestedTime)}</span>
-              <span className={`tl-shelf-status ${record.phase}`}>{STATUS_TEXT[record.phase]}</span>
+              <span className={`tl-shelf-status ${record.phase}`}>{t(STATUS_TEXT[record.phase])}</span>
             </div>
             <div className="tl-shelf-actions">
               {failed && (

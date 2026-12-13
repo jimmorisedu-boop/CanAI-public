@@ -37,7 +37,8 @@ import { notify } from './notifications'
 import { newId } from '../../ui/ids'
 import { useMacroClipboard } from './useMacroClipboard'
 import type { LibraryNotice } from './useMacroLibraryActions'
-import { useT } from '../../i18n/context.js'
+import { useLocale, useT } from '../../i18n/context.js'
+import { PLURAL_UNITS, formatCount } from '../../i18n/plural.js'
 
 
 // Макросы прямо в промпт-баре (иконочный ряд, в стиле переключателя типа):
@@ -62,6 +63,7 @@ export function PromptMacros({
   projectSource?: ProjectSource
 }) {
   const t = useT()
+  const locale = useLocale()
   const [macros, setMacros] = useState<Macro[]>([])
   const [runningCount, setRunningCount] = useState<Record<string, number>>({})
   const [libraryOpen, setLibraryOpen] = useState(false)
@@ -108,12 +110,12 @@ export function PromptMacros({
       notify({
         kind: 'success',
         message: t('Macro finished while the board was closed: {0} on canvas', {
-          0: `${waiting} ${t(waiting === 1 ? 'result' : 'results')}`,
+          0: formatCount(locale, waiting, PLURAL_UNITS.result),
         }),
       })
     }
     return stop
-  }, [projectId, store, t])
+  }, [locale, projectId, store, t])
 
   // Прогоны живут на локальном сервере и восстанавливаются при повторном входе.
   useEffect(() => {
@@ -183,7 +185,7 @@ export function PromptMacros({
       edges: storedGraph.edges ?? [],
     }
     const needsGeneration = graph.nodes.some((node) =>
-      ['text', 'image', 'video', 'other'].includes(node.data.kind),
+      ['text', 'image', 'video', 'audio', 'other'].includes(node.data.kind),
     )
     if (needsGeneration && !generationAvailable) {
       publishStatus(macro.id, 'error', t('{0}: generation not available - {1}', {
@@ -233,6 +235,17 @@ export function PromptMacros({
     })
     // токен этого прогона: выдаётся ровно когда preflight разрешил старт
     let launchToken = 0
+    // Прогоны живут на сервере: чтобы «Стоп» действительно останавливал, надо
+    // сказать об этом ему, а не только погасить ожидание во вкладке.
+    const serverRunIds: string[] = []
+    const cancelledServerRuns = new Set<string>()
+    const cancelServerRuns = () => {
+      for (const id of serverRunIds) {
+        if (cancelledServerRuns.has(id)) continue
+        cancelledServerRuns.add(id)
+        void api.cancelMacroRun(id).catch(() => {})
+      }
+    }
     const preflight = startAfterMacroPreflight(
       graph,
       inputResolution.runs,
@@ -244,7 +257,10 @@ export function PromptMacros({
           token: launchToken,
           macroId: macro.id,
           macroName: macro.name,
-          stop: () => launches.current.cancel(launchToken),
+          stop: () => {
+            launches.current.cancel(launchToken)
+            cancelServerRuns()
+          },
         })
         setRunningCount((prev) => ({ ...prev, [macro.id]: (prev[macro.id] ?? 0) + 1 }))
         publishStatus(macro.id, 'progress', t('{0}: starting…', { 0: macro.name }))
@@ -257,9 +273,6 @@ export function PromptMacros({
 
     let allPendingSlots: string[] = []
     let totalPlaced = 0
-    // Прогоны живут на сервере: чтобы «Стоп» действительно останавливал, надо
-    // сказать об этом ему, а не только погасить ожидание во вкладке.
-    const serverRunIds: string[] = []
 
     try {
       const edges = graph.edges ?? []
@@ -362,6 +375,7 @@ export function PromptMacros({
               placeholderIds: run.pendingSlots,
             }, localSource)
             serverRunIds.push(started.id)
+            if (launches.current.isCancelled(launchToken)) cancelServerRuns()
             const bound = new Set<string>()
             const finished = await watchMacroRun(started.id, projectId ?? '', {
               isStopped: () => launches.current.isCancelled(launchToken),
@@ -393,6 +407,11 @@ export function PromptMacros({
 
       const errors = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[]
       if (launches.current.isCancelled(launchToken)) {
+        cancelServerRuns()
+        for (const slotId of allPendingSlots) {
+          const pending = store.getPending().find((entry) => entry.id === slotId)
+          if (pending && !pending.jobId) store.dismissPendingById(slotId)
+        }
         publishStatus(macro.id, 'stopped', t('{0}: stopped', { 0: macro.name }))
       } else if (errors.length > 0) {
         if (errors.length === runs.length) {
@@ -415,10 +434,7 @@ export function PromptMacros({
         store.failPendingById(slotId, message)
       }
       const stopped = launches.current.isCancelled(launchToken)
-      if (stopped) for (const id of serverRunIds) {
-        const cancel = api.cancelMacroRun(id)
-        void cancel.catch(() => {})
-      }
+      if (stopped) cancelServerRuns()
       publishStatus(
         macro.id,
         stopped ? 'stopped' : 'error',
@@ -438,8 +454,35 @@ export function PromptMacros({
     }
   }
 
+function disambiguatedMacroLabels(macros: Macro[]): Map<string, string> {
+  const baseById = new Map(macros.map((m) => [m.id, macroShortLabel(m.name)]))
+  const counts = new Map<string, number>()
+  for (const label of baseById.values()) counts.set(label, (counts.get(label) ?? 0) + 1)
+  const used = new Set<string>()
+  const labels = new Map<string, string>()
+  for (const [index, m] of macros.entries()) {
+    const base = baseById.get(m.id) ?? 'Macro'
+    if ((counts.get(base) ?? 0) <= 1 && !used.has(base)) {
+      labels.set(m.id, base)
+      used.add(base)
+      continue
+    }
+    const words = m.name.trim().split(/[\s_-]+/).filter(Boolean)
+    const distinct = words.length >= 2
+      ? `${words[0]!.slice(0, 2)}${words[words.length - 1]!.slice(0, 3)}`
+      : m.name.trim().slice(0, 5)
+    let candidate = distinct || base
+    if (used.has(candidate)) candidate = `${candidate.slice(0, 3)}${index + 1}`
+    labels.set(m.id, candidate)
+    used.add(candidate)
+  }
+  return labels
+}
+
   // Остановка живёт в центре задач в шапке (macroRuns), а не у кнопки запуска:
   // по слоту жмут сериями, и разрушающая цель под тем же курсором — ловушка.
+
+  const slotLabels = disambiguatedMacroLabels(occupied)
 
   return (
     <div className="macros-inline" ref={rowRef}>
@@ -485,7 +528,7 @@ export function PromptMacros({
                 openEditor(m)
               }}
             >
-              <span className="macro-slot-name">{macroShortLabel(m.name)}</span>
+              <span className="macro-slot-name">{slotLabels.get(m.id) ?? macroShortLabel(m.name)}</span>
             </button>
           </div>
         )

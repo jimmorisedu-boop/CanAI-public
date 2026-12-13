@@ -255,7 +255,7 @@ export function isReviewableFileOperation(
   const running = message.status === 'submitting' || message.status === 'queued' || message.status === 'running'
   const terminal = message.status === 'done' || message.status === 'error' || message.status === 'cancelled'
   return Boolean(
-    projectId && !projectId.startsWith('cloud:') && conversationId && message.id && operation.changeId
+    projectId && conversationId && message.id && operation.changeId
       && ['workspace.write_text', 'workspace.patch_text', 'workspace.publish_output'].includes(operation.tool)
       && operation.status === 'done'
       && terminal

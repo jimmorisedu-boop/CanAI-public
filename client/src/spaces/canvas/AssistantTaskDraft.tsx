@@ -67,7 +67,6 @@ export function AssistantTaskDraft({ projectId, conversationId, messageId, task,
       try { setView(await read()) } catch { /* Keep the previous review and the actionable error. */ }
     } finally { setBusy(null) }
   }
-  if (projectId.startsWith('cloud:')) return null
   const status = view?.status ?? task.draft?.status ?? 'preparing'
   return <section className="assistant-task-draft" aria-label={t('Task draft')}>
     <p role="status">{t(status === 'applied' ? 'Draft applied' : status === 'discarded' ? 'Draft discarded' : terminal ? task.state === 'succeeded' ? 'Draft ready for review' : 'Draft stopped: review or discard' : 'Working in a private draft')}

@@ -127,3 +127,22 @@ for (const initialReadyState of [1, 2]) {
     }
   })
 }
+
+test('AbortSignal немедленно отменяет frameBlob и очищает video', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const video = new Video()
+  video.readyState = 0
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    createElement: () => video,
+  } })
+  try {
+    const controller = new AbortController()
+    const pending = frameBlob('/media/clip.mp4', 1, { timeoutMs: 500, signal: controller.signal })
+    controller.abort()
+    await assert.rejects(pending, /canceled/i)
+    assert.equal(video.pauses, 1)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else Reflect.deleteProperty(globalThis, 'document')
+  }
+})

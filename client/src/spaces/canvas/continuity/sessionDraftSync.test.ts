@@ -44,3 +44,35 @@ test('смена доски не теряет черновик, который c
     else Reflect.deleteProperty(globalThis, 'window')
   }
 })
+
+test('смена формата сразу сохраняет последний черновик вместе с референсами до закрытия вкладки', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const originalSave = api.saveSessionDraft
+  const calls: SessionDraft[] = []
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  } })
+  api.saveSessionDraft = async (_project, draft) => { calls.push(draft); return { ok: true } }
+  try {
+    resetSessionDraftMemory()
+    for (const name of ['aspect_ratio', 'aspect']) {
+      const old: SessionDraft = { kind: 'video', prompt: 'Бег → магазин', params: { [name]: 'auto' } }
+      const latest: SessionDraft = { ...old, params: { [name]: '16:9', duration: '5', generate_audio: false },
+        manualRefs: [{ id: 'run', kind: 'image', src: '/media/run.png' }, { id: 'mall', kind: 'image', src: '/media/mall.png' }] }
+      scheduleSessionDraftSave('aktibio', old, 'local', old)
+      scheduleSessionDraftSave('aktibio', latest, 'local', old)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      assert.deepEqual(calls.splice(0), [latest])
+    }
+    const imageBase: SessionDraft = { kind: 'image', modelId: 'flux', prompt: 'hero' }
+    const videoNext: SessionDraft = { kind: 'video', modelId: 'seedance-2', prompt: 'hero', params: { duration: '10' } }
+    scheduleSessionDraftSave('aktibio', videoNext, 'local', imageBase)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.deepEqual(calls.splice(0), [videoNext])
+  } finally {
+    api.saveSessionDraft = originalSave
+    resetSessionDraftMemory()
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})

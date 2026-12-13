@@ -16,6 +16,7 @@ import {
 import type { ArchivedItem } from '../konva/types'
 import { formatBytes } from './archiveSort'
 import { MediaPlaybackControls } from '../../../ui/MediaPlaybackControls'
+import { useDialogFocus } from '../../../ui/dialogFocus'
 import { useT } from '../../../i18n/context.js'
 
 
@@ -43,12 +44,15 @@ export function ArchivePreview({
 }) {
   const t = useT()
   const entry = entries[index]
+  const dialogRef = useRef<HTMLDivElement>(null)
   const mediaRef = useRef<HTMLVideoElement>(null)
   const fullscreenRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, onClose)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
         e.stopPropagation()
         onClose()
       } else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
@@ -64,12 +68,12 @@ export function ArchivePreview({
     archiveKindLabel(entry.kind),
     archiveResolution(entry),
     bytes != null ? formatBytes(bytes) : null,
-    `in Archive since ${formatArchiveDate(entry.archivedAt)}`,
+    t('in Archive since {0}', { 0: formatArchiveDate(entry.archivedAt) }),
   ].filter(Boolean)
 
   return (
-    <div className="archive-preview" role="dialog" aria-label={t('Archive preview')} onClick={onClose}>
-      <div className="archive-preview-body" onClick={(e) => e.stopPropagation()}>
+    <div className="archive-preview" role="dialog" aria-modal="true" aria-label={t('Archive preview')} onClick={onClose}>
+      <div ref={dialogRef} tabIndex={-1} className="archive-preview-body" onClick={(e) => e.stopPropagation()}>
         <header>
           <strong>{archiveTitle(entry)}</strong>
           <span className="archive-preview-counter">

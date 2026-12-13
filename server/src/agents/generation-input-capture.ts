@@ -10,6 +10,7 @@ import type {
 } from '../../../packages/agent-protocol/index.js'
 import { isCanvasSnapshot, isValidMediaSrc } from '../canvasSnapshot.js'
 import { loadProjectSnapshot } from '../projects.js'
+import {workspaceBoardPort} from '../workspaceBoardPort.js'
 import { mediaFileName, resolveMediaInAsync } from '../mediaLayout.js'
 import { mimeForExt } from '../mediaTypes.js'
 import { AgentHostError } from './host-shared.js'
@@ -18,6 +19,15 @@ const MAX_CAPTURE_BYTES = 512 * 1024 * 1024
 const MEDIA_KIND = new Set<AgentArtifact['kind']>(['image', 'video', 'audio'])
 const CHECKSUM = /^[a-f0-9]{64}$/u
 const SAFE_ITEM_ID = /^[A-Za-z0-9_-]{1,100}$/u
+
+function validCaptureSnapshot(value:unknown,selectedIds:readonly string[]):boolean {
+  if(!workspaceBoardPort())return isCanvasSnapshot(value)
+  // The network port supplies authorized canonical metadata and hydrates only
+  // attached media. Other cards may still have authenticated Cloud URLs.
+  if(!value||typeof value!=='object'||!Array.isArray((value as {items?:unknown}).items))return false
+  const row=value as {version:unknown;camera:unknown;items:Array<Record<string,unknown>>},selected=new Set(selectedIds)
+  return isCanvasSnapshot({version:row.version,camera:row.camera,items:row.items.filter(item=>selected.has(String(item.id)))})
+}
 
 function rootChild(root: string, value: string, label: string): string {
   const resolvedRoot = path.resolve(root)
@@ -137,7 +147,7 @@ export async function validateCapturedArtifacts(
   const root = path.resolve(mediaDir)
   if (!projectId) throw new AgentHostError('CAPTURE_INVALID', 'Native artifact receipt is not linked to the local board', 409)
   const snapshot = await loadProjectSnapshot(projectId)
-  if (!snapshot || !isCanvasSnapshot(snapshot.snapshot)) throw new AgentHostError('CAPTURE_SOURCE_NOT_FOUND', 'Local board was not found or changed', 409)
+  if (!snapshot || !validCaptureSnapshot(snapshot.snapshot,values.map(row=>row.itemId))) throw new AgentHostError('CAPTURE_SOURCE_NOT_FOUND', 'Local board was not found or changed', 409)
   const items = (snapshot.snapshot as { items: Array<Record<string, unknown>> }).items
   for (const receipt of values) {
     const artifact = receipt?.artifact
@@ -172,7 +182,7 @@ export async function captureGenerationInputs(
   if (!Array.isArray(request.inputs) || request.inputs.length > 100) throw captureError('Too many media inputs for capture')
   const seen = new Set<string>()
   const snapshot = await loadProjectSnapshot(request.projectRef.id)
-  if (!snapshot || !isCanvasSnapshot(snapshot.snapshot)) throw new AgentHostError('CAPTURE_SOURCE_NOT_FOUND', 'Local board was not found or is not saved yet', 409)
+  if (!snapshot || !validCaptureSnapshot(snapshot.snapshot,request.inputs.map(row=>row.itemId))) throw new AgentHostError('CAPTURE_SOURCE_NOT_FOUND', 'Local board was not found or is not saved yet', 409)
   if (request.projectRevision !== undefined && request.projectRevision !== snapshot.revision) {
     throw new AgentHostError('CAPTURE_SOURCE_NOT_FOUND', 'Board changed before media capture; save it and approve again', 409)
   }

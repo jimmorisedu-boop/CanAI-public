@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runMacroGraph, type MacroRunContext } from './macroEngine.js'
 import {
-  collectInputs, emptyInputSnapshot, ownEntry,
+  buildMacroInputSnapshot, collectInputs, emptyInputSnapshot, ownEntry,
   type MacroGraph, type MacroInputSnapshot, type MacroNode, type MacroResult,
 } from './macroGraph.js'
 
@@ -126,4 +126,54 @@ test('результат ноды без своей заглушки кладё�
     assert.deepEqual(owned.outputs, [], `${id}: своя заглушка — результат поставит задача`)
     assert.deepEqual(owned.placeholders, ['slot-1'], id)
   }
+})
+
+test('buildMacroInputSnapshot resolves dynamic inputs, ref ordinals, and fixed asset slots', () => {
+  const singleGraph: MacroGraph = {
+    nodes: [
+      { id: 'in', data: { kind: 'input' }, position: { x: 0, y: 0 } },
+      { id: 'slotIn', data: { kind: 'input', assetSlot: 2 } },
+      { id: 'img', data: { kind: 'image', prompt: 'draw' } },
+      { id: 'out', data: { kind: 'output' } },
+    ],
+    edges: [
+      { id: 'e-text', source: 'in', target: 'img', sourceHandle: 'text', targetHandle: 'ctx' },
+      { id: 'e-imgs', source: 'in', target: 'img', sourceHandle: 'images', targetHandle: 'ref1' },
+      { id: 'e-pin', source: 'slotIn', target: 'img', sourceHandle: 'images', targetHandle: 'ref2' },
+    ],
+  }
+  const snap = buildMacroInputSnapshot(
+    singleGraph,
+    [
+      { kind: 'text', text: 'noir scene' },
+      { kind: 'image', src: '/media/a.png' },
+      { kind: 'image', src: '/media/b.png' },
+    ],
+    [{ slot: 2, kind: 'image', src: '/media/pin2.png' }],
+  )
+  assert.deepEqual(snap.refsByEdge['e-text'], [{ kind: 'text', text: 'noir scene' }])
+  assert.deepEqual(snap.refsByEdge['e-imgs'], [
+    { kind: 'image', src: '/media/a.png' },
+    { kind: 'image', src: '/media/b.png' },
+  ])
+  assert.deepEqual(snap.refsByEdge['e-pin'], [{ kind: 'image', src: '/media/pin2.png' }])
+  assert.equal(snap.assetsBySlot['2']?.src, '/media/pin2.png')
+
+  const multiGraph: MacroGraph = {
+    nodes: [
+      { id: 'inB', data: { kind: 'input' }, position: { x: 0, y: 200 } },
+      { id: 'inA', data: { kind: 'input' }, position: { x: 0, y: 20 } },
+      { id: 'img', data: { kind: 'image', prompt: 'combine' } },
+    ],
+    edges: [
+      { id: 'eA', source: 'inA', target: 'img', sourceHandle: 'images', targetHandle: 'ref1' },
+      { id: 'eB', source: 'inB', target: 'img', sourceHandle: 'images', targetHandle: 'ref2' },
+    ],
+  }
+  const multiSnap = buildMacroInputSnapshot(multiGraph, [
+    { kind: 'image', src: '/media/first.png' },
+    { kind: 'image', src: '/media/second.png' },
+  ])
+  assert.deepEqual(multiSnap.refsByEdge.eA, [{ kind: 'image', src: '/media/first.png' }])
+  assert.deepEqual(multiSnap.refsByEdge.eB, [{ kind: 'image', src: '/media/second.png' }])
 })

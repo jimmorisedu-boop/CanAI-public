@@ -18,6 +18,7 @@ import { InlineNotice } from '../ui/InlineNotice.js'
 import { formatExactUsd } from '../ui/money.js'
 import { quoteConfirmationRequest } from '../ui/quotePresentation.js'
 import { newId } from '../ui/ids.js'
+import { safeExternalHttpUrl } from '../ui/safeUrl'
 import { MediaPlaybackControls } from '../ui/MediaPlaybackControls.js'
 import { catalogLibraryClient } from './catalogLibraryClient.js'
 import { useT } from '../i18n/context.js'
@@ -788,7 +789,16 @@ export function FalModelWizard({
                 <summary>{t('Estimate details')}</summary>
                 <p className="settings-note">{state.setup.pricing.note}</p>
               </details>}
-            {!!state.setup.pricing.sourceUrl && <a className="fal-wizard-source-link" href={state.draft.endpoint ? `https://fal.ai/models/${state.draft.endpoint}` : state.setup.pricing.sourceUrl} target="_blank" rel="noreferrer">{t('Open fal.ai pricing page')}</a>}
+            {(() => {
+              const pricingHref = state.setup.pricing.sourceUrl
+                ? safeExternalHttpUrl(
+                    state.draft.endpoint ? `https://fal.ai/models/${state.draft.endpoint}` : state.setup.pricing.sourceUrl,
+                  )
+                : null
+              return pricingHref ? (
+                <a className="fal-wizard-source-link" href={pricingHref} target="_blank" rel="noreferrer">{t('Open fal.ai pricing page')}</a>
+              ) : null
+            })()}
               {!setupTariffIsReady && <>
                 <InlineNotice tone="warning" title={t('Price received but not saved for quoting')} detail={t('Prepare the test again; the run is blocked until the server confirms the tariff.')} />
                 <button type="button" className="editor-close" disabled={busy} onClick={() => void run(retrySetup)}>{t('Prepare again')}</button>

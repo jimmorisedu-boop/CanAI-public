@@ -34,7 +34,7 @@ export interface PromptChatDrawerProps {
   onCreate(): void | Promise<void>
   onSelect(id: string): void | Promise<void>
   onRename(id: string, title: string): void | Promise<void>
-  onTrash(id: string): void | Promise<void>
+  onTrash(id: string): void | boolean | Promise<void | boolean>
   onRestore(id: string): void | Promise<void>
   onPermanentDelete(id: string): void | Promise<void>
 }
@@ -178,8 +178,12 @@ export function PromptChatDrawer({
 
   async function moveToTrash(item: PromptChatSummary): Promise<void> {
     setMenuId(null)
-    await onTrash(item.id)
-    setUndo({ id: item.id, title: item.title })
+    try {
+      const ok = await onTrash(item.id)
+      if (ok !== false) setUndo({ id: item.id, title: item.title })
+    } catch {
+      // Отмена не показывается, если удаление завершилось ошибкой.
+    }
   }
 
   return (
@@ -230,6 +234,7 @@ export function PromptChatDrawer({
           {visible.map((item) => {
             const indicator = conversationStatus(item)
             const editing = renameId === item.id
+            const displayTitle = item.title === 'New chat' ? t('New chat') : item.title
             return (
               <article
                 key={item.id}
@@ -240,7 +245,7 @@ export function PromptChatDrawer({
                 {editing ? (
                   <input
                     className="prompt-chat-rename"
-                    aria-label={t('New chat name “{0}”', { 0: item.title })}
+                    aria-label={t('New chat name “{0}”', { 0: displayTitle })}
                     autoFocus
                     value={renameValue}
                     onChange={(event) => setRenameValue(event.target.value)}
@@ -269,7 +274,7 @@ export function PromptChatDrawer({
                     }}
                   >
                     <span className="prompt-chat-conversation-copy">
-                      <strong>{item.title}</strong>
+                      <strong>{displayTitle}</strong>
                       <small>{item.preview || t('Empty chat')}</small>
                     </span>
                     <span className="prompt-chat-conversation-meta">
@@ -284,7 +289,7 @@ export function PromptChatDrawer({
                 )}
                 <button
                   className="prompt-chat-row-menu icon-btn"
-                  aria-label={t('Chat actions “{0}”', { 0: item.title })}
+                  aria-label={t('Chat actions “{0}”', { 0: displayTitle })}
                   aria-expanded={menuId === item.id}
                   onClick={() => setMenuId(menuId === item.id ? null : item.id)}
                 >
@@ -308,25 +313,28 @@ export function PromptChatDrawer({
         {trash.length > 0 && (
           <details className="prompt-chat-deleted">
             <summary>{t('Trash · {0}', { 0: trash.length })}</summary>
-            {trash.map((item) => (
+            {trash.map((item) => {
+              const displayTitle = item.title === 'New chat' ? t('New chat') : item.title
+              return (
               <article key={item.id}>
-                <span title={item.title}>{item.title}</span>
+                <span title={displayTitle}>{displayTitle}</span>
                 <button
                   className="icon-btn"
-                  aria-label={t('Restore chat “{0}”', { 0: item.title })}
+                  aria-label={t('Restore chat “{0}”', { 0: displayTitle })}
                   onClick={() => onRestore(item.id)}
                 >
                   <IconRestore size={14} />
                 </button>
                 <button
                   className="icon-btn danger"
-                  aria-label={t('Delete the “{0}” chat permanently', { 0: item.title })}
+                  aria-label={t('Delete the “{0}” chat permanently', { 0: displayTitle })}
                   onClick={() => setPermanent(item)}
                 >
                   <IconTrash size={14} />
                 </button>
               </article>
-            ))}
+              )
+            })}
           </details>
         )}
 

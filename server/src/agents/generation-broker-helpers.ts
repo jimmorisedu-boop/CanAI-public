@@ -11,7 +11,8 @@ import { mediaLaunchUsd, type CostInputs } from '../../../packages/model-catalog
 import type { AgentTaskRecord } from './types.js'
 import { AgentToolError } from './tool-shared.js'
 
-export const MAX_REFS = 16
+// The largest bundled multimodal contract is Seedance 2.5 (50 references).
+export const MAX_REFS = 50
 export const MAX_PARAMS_BYTES = 32_000
 
 export interface AgentGenerationCatalogSource {

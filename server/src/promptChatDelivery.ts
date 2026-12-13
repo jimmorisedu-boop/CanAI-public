@@ -16,26 +16,41 @@ import {
 import { loadBoardMemoryForProject, formatBoardMemoryForContext } from './boardMemory.js'
 import { parsePromptChatResponse } from './promptChatResponse.js'
 import { isWorkspaceReport } from '../../packages/prompt-chat/fileTask.js'
+import { parseWorkspaceScenarioGeneration } from '../../packages/prompt-chat/scenarioGeneration.js'
+import { characterStageForActions, isBoardReference, parseAssistantActions, type AssistantAction } from '../../packages/prompt-chat/actions.js'
 import { PromptChatRepository } from './promptChatStorage.js'
 import { readAssistantRules } from '../../packages/assistant-rules/readRules.js'
-import { ASSISTANT_MAX_OUTPUT_TOKENS } from '../../packages/assistant-rules/contract.js'
+import { assistantMaxOutputTokens } from '../../packages/assistant-rules/contract.js'
 import type { Job, JobTarget } from './jobs.js'
 import type { IncomingRef } from './refs.js'
 import { activeAssistantContext } from './assistants.js'
-import { loadProjectContext, loadFolderContext, projectSourcesAvailable } from './projectContext.js'
+import { loadProjectContext, projectSourcesAvailable } from './projectContext.js'
 import { CHAT_PREPARATION, ChatPreparationError, resolveChatPreparation, saveChatPreparation, type WithChatPreparation } from './promptChatPreparation.js'
 import { personalMemory } from './personalMemory.js'
 import { rememberProjectTurn } from './projectMemory.js'
 import { projectMemoryInstruction } from '../../packages/project-memory/contract.js'
 import { buildAssistantKnowledge } from '../../packages/assistant-knowledge/retrieval.js'
+import { resolveActivePromptBaseSnapshot, type LivePromptBaseSnapshot } from '../../packages/assistant-knowledge/livePromptBase.js'
 import { generationTarget, generationGuide, GenerationContractError } from '../../packages/assistant-generation/contract.js'
 import { effectiveCatalogPreset } from './modelRefLimits.js'
 import { validateModelParams } from './modelParams.js'
 import { logError, logNote } from './log.js'
 import { CHAT_MEMORY_MAX_OUTPUT_TOKENS } from '../../packages/prompt-chat/memory.js'
-import { MEDIA_ANALYSIS_MAX_TOKENS, planMediaReview, mediaReviewSummary, mediaReportsReserve, reuseMediaObservations } from '../../packages/project-context/media.js'
+import { MEDIA_ANALYSIS_MAX_TOKENS, TEXT_REVIEW_CHARS, planMediaReview, mediaReviewSummary, mediaReportsReserve, reuseMediaObservations, type MediaBatch } from '../../packages/project-context/media.js'
+import {
+  asksForPaidMediaReview,
+  hasExplicitOriginalConflict,
+  isOriginalPreparationTurn,
+  isProductGenerationAction,
+  resolveOriginalAssets,
+  toOriginalActionSelection,
+  withOriginalSelection,
+  type OriginalSelection,
+} from '../../packages/project-context/originals.js'
 import { withBoardContext } from '../../packages/project-context/board.js'
 import type {
+  AssistantEffort,
+  AssistantMode,
   PromptChatAttachment,
   PromptChatEstimate,
   PromptChatMessageV2,
@@ -45,11 +60,43 @@ export function promptChatInstructions(): string {
   return readAssistantRules()
 }
 
+function applyModeAndEffortRules(
+  baseRules: string,
+  assistantMode: AssistantMode | undefined,
+  effort: AssistantEffort | undefined,
+  variant: 'chat' | 'workspace',
+): string {
+  let result = baseRules
+  if (variant === 'chat') {
+    if (assistantMode === 'plan') {
+      result += '\n[COLLABORATION MODE: PLAN — READ-ONLY] Provide a structured plan and clear next-step recommendations only; do not emit generation-launching prompts.'
+    }
+    if (effort === 'low') {
+      result += '\n[DEPTH PREFERENCE: FAST] Keep the answer concise and directly actionable.'
+    } else if (effort === 'high') {
+      result += '\n[DEPTH PREFERENCE: DEEP] Analyze thoroughly across context before answering.'
+    }
+    return result
+  }
+  if (assistantMode === 'plan') {
+    result += '\n\n[COLLABORATION MODE: PLAN — READ-ONLY] Inspect only, outline a step-by-step plan, and include a reply action {"kind":"reply","title":"Run this plan","text":"Run this plan.","mode":"send"}.'
+  }
+  if (effort === 'low') {
+    result += '\n\n[DEPTH PREFERENCE: FAST] Keep inspection bounded and reply concisely.'
+  } else if (effort === 'high') {
+    result += '\n\n[DEPTH PREFERENCE: DEEP] Inspect thoroughly across folder sources, board cards, and models before finalizing.'
+  }
+  return result
+}
+
 const defaultRootDir = path.join(path.dirname(config.projectFile), 'prompt-chats')
 export const promptChatRepository = new PromptChatRepository({
   rootDir: defaultRootDir,
   now: Date.now,
   id: randomUUID,
+  // Loaded lazily to avoid the runner -> delivery -> jobs initialization
+  // cycle.  The repository uses this only to repair stale activeJobIds.
+  jobExists: async id => Boolean((await import('./jobs.js')).jobs.get(id)),
 })
 
 function requireChatTarget(job: Job): Extract<JobTarget, { kind: 'prompt-chat' }> {
@@ -69,7 +116,7 @@ function attachmentRefs(attachments: PromptChatAttachment[]): IncomingRef[] {
     if (attachment.kind === 'text' && attachment.text?.trim()) {
       return [{ kind: 'text', text: attachment.text.trim() }]
     }
-    if ((attachment.kind === 'image' || attachment.kind === 'video') && attachment.src) {
+    if ((attachment.kind === 'image' || attachment.kind === 'video' || attachment.kind === 'audio') && attachment.src) {
       return [{
         kind: attachment.kind,
         src: attachment.src,
@@ -87,11 +134,82 @@ function textModel(modelId: string) {
   return model
 }
 
-function promptKnowledge(text: string, attachments: PromptChatAttachment[], model: ReturnType<typeof textModel>, mandatory: string): string {
+function estimatedMediaBatchInputTokens(batch: MediaBatch, analyzer: ReturnType<typeof textModel>): number {
+  const overheadTokens = 2_500
+  let estimated = overheadTokens
+  if (batch.kind === 'text') {
+    estimated += Math.ceil(Math.max(0, (batch.textEnd ?? TEXT_REVIEW_CHARS) - (batch.textStart ?? 0)) * 0.6)
+  } else if (batch.kind === 'image') {
+    estimated += batch.files.length * 2_000
+  } else if (batch.kind === 'video') {
+    const totalBytes = batch.files.reduce((sum, file) => sum + file.bytes, 0)
+    estimated += Math.min(80_000, Math.max(16_000, Math.ceil((totalBytes / 1_024) * 1.5)))
+  } else if (batch.kind === 'audio') {
+    const totalBytes = batch.files.reduce((sum, file) => sum + file.bytes, 0)
+    estimated += Math.min(32_000, Math.max(4_000, Math.ceil(totalBytes / 1_024)))
+  }
+  return Math.min(analyzer.contextWindowTokens ?? 1_000_000, estimated)
+}
+
+function promptKnowledge(
+  text: string,
+  attachments: PromptChatAttachment[],
+  model: ReturnType<typeof textModel>,
+  mandatory: string,
+  options?: { modelId?: string; liveSnapshot?: LivePromptBaseSnapshot | null },
+): string {
   const remainingTokens = Math.max(0, (model.contextWindowTokens ?? 20_000)
-    - ASSISTANT_MAX_OUTPUT_TOKENS - estimateChatTokens(mandatory) - 1_000)
-  return buildAssistantKnowledge(text, { imageReferenceCount: attachments.filter(ref => ref.kind === 'image').length,
-    maxChars: remainingTokens }).text // one character per remaining token is a conservative optional-advice budget
+    - assistantMaxOutputTokens(model) - estimateChatTokens(mandatory) - 1_000)
+  const live = options?.liveSnapshot !== undefined ? options.liveSnapshot : (resolveActivePromptBaseSnapshot()?.snapshot ?? null)
+  return buildAssistantKnowledge(text, {
+    imageReferenceCount: attachments.filter(ref => ref.kind === 'image').length,
+    maxChars: remainingTokens,
+    ...(options?.modelId ? { modelId: options.modelId } : {}),
+    ...(live ? { liveCards: live.cards, liveRevision: live.revision } : {}),
+  }).text // one character per remaining token is a conservative optional-advice budget
+}
+
+/** Attach the server-resolved product original only to cards that actually
+ * request that product.  Heroine/location/keyframe cards stay untouched.  A
+ * selected product card receives the exact immutable folder path; ambiguous
+ * and not-found cards retain a visible status/question but lose arbitrary
+ * folder refs so they cannot launch with a guessed package. */
+function attachOriginalSelectionToActions(actions: AssistantAction[], selection: OriginalSelection): AssistantAction[] {
+  const original = toOriginalActionSelection(selection)
+  return actions.map(action => {
+    if (action.kind !== 'prepare-generation') return action
+    // Video cards animating an existing board frame must not force-inject a
+    // packaging original unless the card explicitly names a folder reference.
+    if (action.mediaKind === 'video' && action.references.some(isBoardReference) && !action.references.some(reference => !isBoardReference(reference))) {
+      return action
+    }
+    if (!isProductGenerationAction(action, selection)) return action
+    if (selection.status !== 'selected' || !selection.selected) {
+      return {
+        ...action,
+        references: action.references.filter(reference => isBoardReference(reference)),
+        original,
+      }
+    }
+    const selected = selection.selected
+    const hasExactReference = action.references.some(reference => !isBoardReference(reference) && reference.path === selected.path)
+    const references = hasExactReference
+      ? action.references
+      : [...action.references, { path: selected.path, kind: 'image' as const, role: 'verified product original' }]
+    return { ...action, references, original }
+  })
+}
+
+function originalSelectionStillInFolder(selection: OriginalSelection, media: readonly {
+  path: string
+  checksum: string
+  kind: string
+  provenance?: { type?: string }
+}[]): boolean {
+  if (selection.status === 'not-found') return false
+  const candidates = selection.status === 'selected' && selection.selected ? [selection.selected] : selection.candidates
+  return candidates.length > 0 && candidates.every(asset => media.some(file => file.kind === 'image'
+    && file.provenance?.type === 'pptx-embedded' && file.path === asset.path && file.checksum === asset.checksum))
 }
 
 export async function preparePromptChatJob(
@@ -124,13 +242,17 @@ export async function preparePromptChatJob(
     model,
     boardMemory: boardMemoryText,
   })
-  const rules = promptChatInstructions()
-  const knowledge = promptKnowledge(request.text, request.attachments ?? [], model, rules + built.prompt)
+  const systemPrompt = typeof job.params?.system_prompt === 'string' ? job.params.system_prompt : ''
+  const baseRules = promptChatInstructions()
+  const rules = applyModeAndEffortRules(baseRules, request.assistantMode, request.effort, 'chat')
+  const knowledge = promptKnowledge(request.text, request.attachments ?? [], model, rules + built.prompt + systemPrompt, {
+    modelId: request.generationTarget?.modelId,
+  })
   const prompt = `${rules}\n${knowledge}\n\n${built.prompt}`
   return {
     prompt,
     refs: attachmentRefs(request.attachments ?? []),
-    estimatedInputTokens: estimateChatTokens(prompt),
+    estimatedInputTokens: estimateChatTokens(systemPrompt ? `${systemPrompt}\n${prompt}` : prompt),
   }
 }
 
@@ -143,11 +265,12 @@ export async function preparePromptChatJob(
 export async function prepareWorkspacePromptChatInstruction(
   repository: PromptChatRepository,
   input: Pick<Extract<JobTarget, { kind: 'prompt-chat' }>, 'projectId' | 'conversationId' | 'requestMessageId'> & { modelId: string },
+  profileLoader = activeAssistantContext,
 ): Promise<string> {
   const [messages, context, active] = await Promise.all([
     repository.loadAll(input.projectId, input.conversationId),
     repository.loadContext(input.projectId, input.conversationId),
-    activeAssistantContext().catch(() => null),
+    profileLoader().catch(() => null),
   ])
   const request = messages.find((message) => message.id === input.requestMessageId)
   if (!request || request.role !== 'user') throw new Error('prompt-chat: original workspace request was not found')
@@ -169,7 +292,19 @@ export async function prepareWorkspacePromptChatInstruction(
   const profile = rawProfile
     ? `\n\nActive assistant profile:\n${rawProfile.slice(0, 3_000)}${rawProfile.length > 3_000 ? '\n[Profile truncated.]' : ''}`
     : ''
-  const prefix = `${rules}${profile}\n\n`
+  // The bundled workspace package receives this instruction as its user-turn
+  // context. Keep the completion contract here as well as in the shared rules:
+  // this bounded reminder survives rule truncation and reinforces the bundle's
+  // final-envelope contract for text-only folder answers.
+  const workspaceCompletionGuidance = [
+    'Workspace completion guidance: answer with the concrete result first and one explicit recommended next step when a useful follow-up remains.',
+    'For a completed turn, optionally include 2–3 contextual reply actions in the final JSON; the first is the recommendation and each text must be a complete user message that can be sent as-is. Omit actions when there is no useful follow-up or the user explicitly closed the task. Reply actions are suggestions only: text-only permission never authorizes generation, spending or publication.',
+    'For file-report tasks, actions must be kind reply only; never emit prepare-generation, import-folder or inspect-board actions. Use short paragraphs or lists, one timestamp/event per line, and backticks around filenames, paths and commands; do not bold or italicize a whole paragraph.',
+    'Only say that a draft is ready for Apply, or that files/canvas changed, after a corresponding write, patch, staged operation or canvas result actually succeeded. A text-only answer or read/check task has no draft to apply; do not repeat draft boilerplate.',
+    'Final JSON may use this shape: {"answer":"...","actions":[{"kind":"reply","title":"...","text":"...","mode":"send"}],"toolCalls":[]}. Keep actions bounded and omit the field when not useful.',
+  ].join(' ')
+  const modeNote = applyModeAndEffortRules('', request.assistantMode, request.effort, 'workspace')
+  const prefix = `${rules}${profile}\n\n${workspaceCompletionGuidance}${modeNote}\n\n`
   // AgentHost bounds task instructions at 16k chars.  Keep the rules/profile
   // and the newest conversation tail, with an explicit marker when older
   // messages were dropped.  This avoids a whole-folder scan while preserving
@@ -193,19 +328,26 @@ export async function estimatePromptChatTurn(
   boardMemoryLoader: typeof loadBoardMemoryForProject = loadBoardMemoryForProject,
   options: {
     enabled?: boolean
+    folderContextEnabled?: boolean
     projectMemoryEnabled?: boolean
     contextHash?: string
     projectLoader?: typeof loadProjectContext
     profileLoader?: typeof activeAssistantContext
     sourcesAvailable?: typeof projectSourcesAvailable
     generationTarget?: unknown
+    assistantMode?: AssistantMode
+    effort?: AssistantEffort
+    promptBaseDir?: string
   } = {},
 ): Promise<PromptChatEstimate & WithChatPreparation> {
   const projectContextEnabled = options.enabled === true
+  const folderContextEnabled = options.folderContextEnabled !== false
   const projectMemoryEnabled = projectContextEnabled && boardMemoryEnabled && options.projectMemoryEnabled === true
   const contextHash = options.contextHash
+  const assistantMode: AssistantMode = options.assistantMode === 'plan' ? 'plan' : 'act'
+  const effort: AssistantEffort = options.effort === 'low' || options.effort === 'high' ? options.effort : 'medium'
   const projectContextLoader = options.projectLoader ?? loadProjectContext
-  const active = projectContextEnabled ? await (options.profileLoader ?? activeAssistantContext)() : null
+  const active = await (options.profileLoader ?? activeAssistantContext)()
   const profile = JSON.stringify(active)
   let selectedGeneration: ReturnType<typeof generationTarget>
   let modelGuide = ''
@@ -219,17 +361,49 @@ export async function estimatePromptChatTurn(
       const refs = attachmentRefs(attachments)
       const resolved = effectiveCatalogPreset(selected.id, selectedGeneration.kind, refs) ?? selected
       if (!validateModelParams(selected.id, selectedGeneration.kind, refs, selectedGeneration.params)) throw Error('Generation settings do not match the selected model. Review its settings.')
-      modelGuide = generationGuide(selectedGeneration, { ...resolved, params: resolved.params ?? [] }, attachments.map(ref => ref.kind))
+      const imagePairId = resolved.pairId ?? selected.pairId
+      const videoPairId = resolved.videoPairId ?? selected.videoPairId
+      const imagePair = imagePairId && imagePairId !== resolved.id
+        ? CATALOG.find(item => item.id === imagePairId && item.kind === resolved.kind)
+        : undefined
+      const videoPair = videoPairId && videoPairId !== resolved.id
+        ? CATALOG.find(item => item.id === videoPairId && item.kind === resolved.kind)
+        : undefined
+      modelGuide = generationGuide(
+        selectedGeneration,
+        { ...resolved, params: resolved.params ?? [] },
+        attachments.map(ref => ref.kind),
+        {
+          ...(imagePair ? { imagePair: { ...imagePair, params: imagePair.params ?? [] } } : {}),
+          ...(videoPair ? { videoPair: { ...videoPair, params: videoPair.params ?? [] } } : {}),
+        },
+      )
     }
   } catch (error) { throw new GenerationContractError((error as Error).message) }
-  const binding = { projectId, conversationId, modelId, text, attachments, boardMemoryEnabled, projectContextEnabled, ...(projectMemoryEnabled ? { projectMemoryEnabled: true } : {}), ...(selectedGeneration ? { generationTarget: selectedGeneration, generationContract: modelGuide } : {}) }
+  const livePromptBase = resolveActivePromptBaseSnapshot(options.promptBaseDir)?.snapshot ?? null
+  const binding = {
+    projectId,
+    conversationId,
+    modelId,
+    text,
+    attachments,
+    boardMemoryEnabled,
+    projectContextEnabled,
+    ...(folderContextEnabled === false ? { folderContextEnabled: false } : {}),
+    ...(projectMemoryEnabled ? { projectMemoryEnabled: true } : {}),
+    ...(assistantMode === 'plan' ? { assistantMode: 'plan' as const } : {}),
+    ...(effort !== 'medium' ? { effort } : {}),
+    ...(selectedGeneration ? { generationTarget: selectedGeneration, generationContract: modelGuide } : {}),
+    ...(livePromptBase ? { promptBaseRevision: livePromptBase.revision } : {}),
+  }
   if (contextHash && projectContextEnabled) {
     const prepared = resolveChatPreparation(contextHash, binding, profile)
     if (!await (options.sourcesAvailable ?? projectSourcesAvailable)(projectId, prepared.sources)) throw new ChatPreparationError()
     const model = textModel(prepared.modelId)
+    const outputTokens = assistantMaxOutputTokens(model)
     return {
-      modelId: prepared.modelId, inputTokens: prepared.estimatedInputTokens, outputTokens: ASSISTANT_MAX_OUTPUT_TOKENS,
-      costUsd: prepared.mediaCostUsd ?? estimateChatRequestCost(model, prepared.estimatedInputTokens, ASSISTANT_MAX_OUTPUT_TOKENS), requiresConfirmation: Boolean(prepared.mediaReview),
+      modelId: prepared.modelId, inputTokens: prepared.estimatedInputTokens, outputTokens,
+      costUsd: prepared.mediaCostUsd ?? estimateChatRequestCost(model, prepared.estimatedInputTokens, outputTokens), requiresConfirmation: Boolean(prepared.mediaReview),
       ...(prepared.mediaReview ? { mediaReview: mediaReviewSummary(prepared.mediaReview, CATALOG) } : {}),
       contextHealth: 'ready', boardMemoryEnabled, contextHash: prepared.contextHash,
       contextSources: prepared.sources, [CHAT_PREPARATION]: prepared,
@@ -241,22 +415,71 @@ export async function estimatePromptChatTurn(
     boardMemoryEnabled === false
       ? Promise.resolve(null)
       : boardMemoryLoader(projectId).catch(() => null),
-    projectContextEnabled && boardMemoryEnabled ? projectContextLoader(projectId, text)
-      : projectContextEnabled && projectContextLoader === loadProjectContext ? loadFolderContext(projectId, text) : Promise.resolve({ text: '', sources: [] }),
+    projectContextEnabled && boardMemoryEnabled
+      ? projectContextLoader(projectId, text, undefined, undefined, { includeFolder: folderContextEnabled })
+      : Promise.resolve({ text: '', sources: [] }),
   ])
   let projectContext = loadedProjectContext
-  if ('folderMedia' in projectContext && projectContext.folderMedia?.length) {
+  if (!folderContextEnabled) {
+    const nonFolderSources = projectContext.sources.filter(source => source.scope !== 'folder')
+    if (nonFolderSources.length !== projectContext.sources.length || ('folderMedia' in projectContext && projectContext.folderMedia?.length)) {
+      projectContext = {
+        ...projectContext,
+        sources: nonFolderSources,
+        ...('folderMedia' in projectContext ? { folderMedia: [] } : {}),
+      }
+    }
+  }
+  // Embedded PPTX originals are source bytes, not media-review inputs. Resolve
+  // their immutable candidates before report reuse so a normal brief/video
+  // turn can name exact files without triggering paid visual analysis.
+  const loadedOriginalMedia = folderContextEnabled && 'folderMedia' in projectContext ? projectContext.folderMedia ?? [] : []
+  let originalSelection: OriginalSelection | undefined = projectContextEnabled && boardMemoryEnabled && folderContextEnabled
+    && isOriginalPreparationTurn(text) && loadedOriginalMedia.length > 0
+    ? resolveOriginalAssets(loadedOriginalMedia, text)
+    : undefined
+  if (folderContextEnabled && 'folderMedia' in projectContext && projectContext.folderMedia?.length) {
     const finished = (history: PromptChatMessageV2[]) => history.filter(message => message.role === 'assistant' && message.status === 'done' && message.contextSources?.length).reverse().map(message => message.contextSources!)
     const snapshots = finished(messages)
-    projectContext = reuseMediaObservations(loadedProjectContext, snapshots, text)
+    projectContext = reuseMediaObservations(projectContext, snapshots, text)
     if (projectContext.folderMedia?.length && boardMemoryEnabled) {
       const index = await repository.list(projectId)
       for (const chat of [...index.conversations].sort((a, b) => b.updatedAt - a.updatedAt).filter(chat => chat.id !== conversationId).slice(0, 8)) {
         snapshots.push(...finished(await repository.loadAll(projectId, chat.id).catch(() => [])))
       }
-      projectContext = reuseMediaObservations(loadedProjectContext, snapshots, text)
+      projectContext = reuseMediaObservations(projectContext, snapshots, text)
     }
   }
+  // A short approval follows the previous assistant's source-only proposal.
+  // Reuse only that persisted verified selection; a new descriptive request is
+  // always resolved afresh and never inherits an unrelated image.
+  const isShortApproval = /^(?:да|давай|yes|ok|okay|ок|бер[её]м|подходит|подтверждаю|делаем|дальше)(?:[\s,!.]*$)/iu.test(text.trim())
+  let inheritedOriginalSelection = false
+  if (!originalSelection && projectContextEnabled && boardMemoryEnabled && folderContextEnabled && isShortApproval) {
+    // Inspect only the latest assistant turn. If it is unrelated (or lacks a
+    // persisted selection), do not walk farther back into stale choices.
+    const latestAssistantIndex = messages.map(message => message.role).lastIndexOf('assistant')
+    const message = latestAssistantIndex >= 0 ? messages[latestAssistantIndex] : undefined
+    const prior = latestAssistantIndex >= 0 ? messages.slice(0, latestAssistantIndex).reverse().find(item => item.role === 'user') : undefined
+    if (message?.originalSelection && prior && isOriginalPreparationTurn(prior.text)) {
+      originalSelection = message.originalSelection
+      inheritedOriginalSelection = true
+    }
+  } else if (originalSelection?.status === 'ambiguous' && projectContextEnabled && boardMemoryEnabled) {
+    const latestOriginalTurn = [...messages].reverse().find(message => message.role === 'assistant' && message.originalSelection !== undefined)
+    const priorSelection = latestOriginalTurn?.originalSelection
+    if (priorSelection?.status === 'selected' && priorSelection.selected
+      && originalSelectionStillInFolder(priorSelection, loadedOriginalMedia)
+      && !hasExplicitOriginalConflict(text, priorSelection.selected, originalSelection.candidates)) {
+      originalSelection = { ...priorSelection, query: text.trim().slice(0, 500) }
+      inheritedOriginalSelection = true
+    }
+  }
+  if (inheritedOriginalSelection && originalSelection && !originalSelectionStillInFolder(originalSelection, loadedOriginalMedia)) {
+    originalSelection = undefined
+    inheritedOriginalSelection = false
+  }
+  if (originalSelection) projectContext = withOriginalSelection(projectContext, originalSelection)
   const current: PromptChatMessageV2 = {
     id: 'estimate-current',
     role: 'user',
@@ -278,20 +501,50 @@ export async function estimatePromptChatTurn(
     model,
     boardMemory: boardMemoryText,
   })
-  const rules = `${promptChatInstructions()}\n${projectMemoryInstruction(projectMemoryEnabled)}\n${modelGuide}`
-  const knowledge = promptKnowledge(text, attachments, model, rules + built.prompt + (active?.systemPrompt ?? ''))
+  const baseRules = `${promptChatInstructions()}\n${projectMemoryInstruction(projectMemoryEnabled)}\n${modelGuide}`
+  const rules = applyModeAndEffortRules(baseRules, assistantMode, effort, 'chat')
+  const knowledge = promptKnowledge(text, attachments, model, rules + built.prompt + (active?.systemPrompt ?? ''), {
+    modelId: selectedGeneration?.modelId,
+    liveSnapshot: livePromptBase,
+  })
   const prompt = `${rules}\n${knowledge}\n\n${built.prompt}`
   const inputTokens = estimateChatTokens(active?.systemPrompt ? `${active.systemPrompt}\n${prompt}` : prompt)
-  const outputTokens = ASSISTANT_MAX_OUTPUT_TOKENS
-  const mediaReview = planMediaReview('folderMedia' in projectContext ? projectContext.folderMedia ?? [] : [], model.id, CATALOG)
+  const outputTokens = assistantMaxOutputTokens(model)
+  // Preparation/generation from exact originals is free.  Keep the existing
+  // paid review path for folders without verified originals and explicit
+  // visual-analysis requests.
+  const folderMedia = folderContextEnabled && 'folderMedia' in projectContext ? projectContext.folderMedia ?? [] : []
+  const hasVerifiedPptxOriginal = loadedOriginalMedia.some(file => file.kind === 'image' && file.provenance?.type === 'pptx-embedded')
+  const isStaleShortApproval = isShortApproval && !inheritedOriginalSelection
+  // Non-visual studio/audio/text questions inside a PPTX folder must stay free
+  // unless an explicit paid visual review was requested or a stale short
+  // approval lacks an active original proposal.
+  const freeOriginalPreparation = hasVerifiedPptxOriginal
+    && !asksForPaidMediaReview(text)
+    && !isStaleShortApproval
+  const mediaReview = freeOriginalPreparation
+    ? undefined
+    : planMediaReview(folderMedia, model.id, CATALOG)
   if (mediaReview && 'reusedReports' in projectContext) mediaReview.reused = projectContext.reusedReports
   if (mediaReview && 'folderTotalFiles' in projectContext) mediaReview.coverage = { totalFiles: projectContext.folderTotalFiles ?? 0, unprocessedFiles: projectContext.folderUnprocessedFiles ?? 0 }
-  const finalInputTokens = inputTokens + (mediaReview ? estimateChatTokens('я'.repeat(mediaReportsReserve(mediaReview))) + 2000 : 0)
-    + attachments.filter(ref => ref.kind === 'image').length * 16_384
-  if (finalInputTokens + outputTokens > (model.contextWindowTokens ?? 20_000)) throw new Error('Project media reports exceed the selected model context. Choose a larger-context model or a smaller folder.')
+  const mediaTokens = attachments.reduce((sum, ref) => (
+    sum + (ref.kind === 'video' ? 32_768 : ref.kind === 'image' ? 16_384 : ref.kind === 'audio' ? 8_192 : 0)
+  ), 0)
+  const finalInputTokens = inputTokens
+    + (mediaReview ? estimateChatTokens('я'.repeat(mediaReportsReserve(mediaReview))) + 2000 : 0)
+    + mediaTokens
+  if (finalInputTokens + outputTokens > (model.contextWindowTokens ?? 20_000)) {
+    if (!mediaReview && mediaTokens > 0) {
+      const hasNonImageMedia = attachments.some((ref) => ref.kind === 'video' || ref.kind === 'audio')
+      throw new Error(hasNonImageMedia
+        ? 'Attached media exceeds the selected model context. Remove some attachments or choose a larger-context model.'
+        : 'Attached images exceed the selected model context. Remove some attachments or choose a larger-context model.')
+    }
+    throw new Error('Project media reports exceed the selected model context. Choose a larger-context model or a smaller folder.')
+  }
   const mediaCostUsd = mediaReview ? mediaReview.batches.reduce((cost, batch) => {
     const analyzer = textModel(batch.modelId)
-    const value = estimateChatRequestCost(analyzer, analyzer.contextWindowTokens ?? 1_000_000, MEDIA_ANALYSIS_MAX_TOKENS)
+    const value = estimateChatRequestCost(analyzer, estimatedMediaBatchInputTokens(batch, analyzer), MEDIA_ANALYSIS_MAX_TOKENS)
     if (value === null) throw new Error('Project media analysis price is unavailable')
     return cost + value
   }, estimateChatRequestCost(model, finalInputTokens, outputTokens) ?? 0) : undefined
@@ -300,13 +553,14 @@ export async function estimatePromptChatTurn(
     ...(active?.systemPrompt ? { systemPrompt: active.systemPrompt } : {}), estimatedInputTokens: inputTokens, sources: projectContext.sources,
     personalMemoryEnabled: 'personalMemoryEnabled' in projectContext && projectContext.personalMemoryEnabled === true,
     projectMemoryEnabled,
+    ...(originalSelection ? { originalSelection } : {}),
     ...(mediaReview ? { mediaReview, mediaCostUsd } : {}),
   }) : null
   return {
     modelId: model.id,
     inputTokens,
     outputTokens,
-    costUsd: mediaCostUsd ?? estimateChatRequestCost(model, inputTokens, outputTokens),
+    costUsd: mediaCostUsd ?? estimateChatRequestCost(model, inputTokens + mediaTokens, outputTokens),
     requiresConfirmation: Boolean(mediaReview),
     ...(mediaReview ? { mediaReview: mediaReviewSummary(mediaReview, CATALOG) } : {}),
     contextHealth: built.contextHealth,
@@ -333,21 +587,63 @@ export async function finalizePromptChatJob(
   if (job.status === 'done' && typeof job.result?.text === 'string') {
     const parsed = parsePromptChatResponse(job.result.text, (requestMessage.attachments?.length ?? 0) > 0)
     const fileReport = isWorkspaceReport(responseMessage) || Boolean(job.workspaceAgentTaskId || target.workspaceAgentTaskId)
+    const planModeOnly = requestMessage.assistantMode === 'plan' || responseMessage.assistantMode === 'plan'
+    const scenarioGeneration = (job.workspaceAgentTaskId || target.workspaceAgentTaskId)
+      ? parseWorkspaceScenarioGeneration(job.result.scenarioGeneration, responseMessage.generationTarget)
+      : undefined
+    const durableActions = parseAssistantActions(job.result?.actions)
+    const workspaceActions = durableActions
+      .filter((action) => action.kind === 'reply')
+      .slice(0, 3)
+    const parsedPlanActions = (parsed.actions ?? [])
+      .filter((action) => action.kind === 'reply')
+      .slice(0, 3)
+    const actions = fileReport
+      ? workspaceActions
+      : planModeOnly
+        ? parsedPlanActions
+        : parsed.actions ?? []
+    // Keep the source-only choice attached to the persisted assistant turn so
+    // a short follow-up can reuse the exact candidate.  Product generation
+    // cards get the compact action-level wire; independent creative cards do
+    // not inherit packaging references.
+    const originalSelection = target.preparation?.originalSelection
+    const actionsWithOriginal = originalSelection
+      ? attachOriginalSelectionToActions(actions, originalSelection)
+      : actions
+    // A character-led multi-shot response is staged behind a real portrait.
+    // Older model responses may also include unstructured `prompts`; keeping
+    // those alongside staged cards would let a legacy launch path bypass the
+    // portrait approval.  Suppress only the proven portrait+dependent shape;
+    // ordinary one-off prompts, plans, files and workspace scenarios retain
+    // their historical wire.
+    const characterStages = characterStageForActions(actionsWithOriginal)
+    const hasPortraitWorkflow = !fileReport && !planModeOnly
+      && !scenarioGeneration
+      && [...characterStages.values()].includes('portrait')
+      && [...characterStages.values()].includes('uses-portrait')
+    const persistedPrompts = hasPortraitWorkflow ? [] : parsed.prompts
     replacement = {
       ...responseMessage,
       status: 'done',
+      completedAt: Date.now(),
       progressText: undefined,
       error: undefined,
       projectMemoryFailed: undefined,
       reply: parsed.reply,
-      prompts: fileReport ? [] : parsed.prompts,
+      ...(parsed.truncated ? { truncated: true } : {}),
+      prompts: planModeOnly ? [] : (scenarioGeneration?.prompts ?? (fileReport ? [] : persistedPrompts)),
+      scenarioGeneration: planModeOnly ? undefined : scenarioGeneration,
+      ...(scenarioGeneration && !planModeOnly ? { generationTarget: scenarioGeneration.generationTarget } : {}),
       referenceNotes: parsed.referenceNotes,
-      ...(fileReport ? { actions: [] } : parsed.actions?.length ? { actions: parsed.actions } : {}),
+      actions: actionsWithOriginal.length ? actionsWithOriginal : undefined,
+      ...(originalSelection ? { originalSelection } : {}),
       ...(target.preparation?.mediaReview ? { contextSources: target.preparation.sources } : {}),
       modelId: job.model ?? responseMessage.modelId ?? null,
       ...(job.workspaceAgentTaskId ? {
         workspaceAgent: true,
         agentTaskId: job.workspaceAgentTaskId,
+        ...(responseMessage.workspaceTask ? { workspaceTask: { ...responseMessage.workspaceTask, state: 'succeeded' as const, canPause: false, canResume: false, canCancel: false, finishedAt: responseMessage.workspaceTask.finishedAt ?? Date.now() } } : {}),
         ...(Array.isArray(job.result.workspaceOperations) ? { workspaceOperations: job.result.workspaceOperations as PromptChatMessageV2['workspaceOperations'] } : {}),
       } : {}),
     }
@@ -355,6 +651,7 @@ export async function finalizePromptChatJob(
     replacement = {
       ...responseMessage,
       status: job.cancelled || job.error === 'Cancelled' || job.error === 'отменено' ? 'cancelled' : 'error',
+      completedAt: Date.now(),
       progressText: undefined,
       error: job.error || 'Response not received',
       ...(job.workspaceAgentTaskId ? {

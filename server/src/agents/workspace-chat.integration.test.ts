@@ -27,17 +27,47 @@ import {
   type AgentLlmProviderResult,
 } from './llm-broker.js'
 import type { CatalogModel } from '../../../packages/model-catalog/catalog.js'
-import { WorkspaceChatAgent, WORKSPACE_AGENT_MAX_CALLS, WORKSPACE_AGENT_DEFAULT_CALLS, workspaceStepAllowance } from './workspace-chat.js'
+import { WorkspaceChatAgent, WORKSPACE_AGENT_MAX_CALLS, WORKSPACE_AGENT_DEFAULT_CALLS, workspaceReplyActions, workspaceStepAllowance } from './workspace-chat.js'
+import type { AgentTaskRecord } from './types.js'
 import { PromptChatCommands } from '../promptChatCommands.js'
 import { PromptChatRepository } from '../promptChatStorage.js'
 import { finalizePromptChatJob, prepareWorkspacePromptChatInstruction } from '../promptChatDelivery.js'
 import type { Job } from '../jobs.js'
 import { PromptChatFileChanges } from '../promptChatFileChanges.js'
 import { PromptChatTaskChanges } from '../promptChatTaskChanges.js'
-import { PromptChatWorkspaceTasks } from '../promptChatWorkspaceTasks.js'
+import { PromptChatWorkspaceTasks, workspaceChatTaskView } from '../promptChatWorkspaceTasks.js'
 
 const TMP_ROOT = path.resolve(serverRootDir, '../artifacts/.tmp')
 const bundledRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'bundled')
+
+test('workspace reply suggestions survive durable reload while generation actions are rejected', () => {
+  const saved = {
+    output: {
+      actions: [
+        { kind: 'reply', title: 'Review', text: 'Review `report.md` and confirm the wording.', mode: 'send' },
+        { kind: 'prepare-generation', title: 'Generate', mediaKind: 'image', prompt: 'A poster', references: [] },
+        { kind: 'reply', title: 'Malformed', text: '' },
+      ],
+    },
+  } as unknown as AgentTaskRecord
+  assert.deepEqual(workspaceReplyActions(saved), [{
+    kind: 'reply', title: 'Review', text: 'Review `report.md` and confirm the wording.', mode: 'send',
+  }])
+
+  // Legacy journals may have only provider receipts. Intermediate/provider
+  // receipts are not a durable final answer and must not become stale actions.
+  const legacy = {
+    output: { reply: 'Done.' },
+    llmOperations: [{ status: 'succeeded', result: { text: JSON.stringify({
+      reply: 'Done.',
+      actions: [
+        { kind: 'reply', title: 'Next', text: 'Open the changed file and approve it.' },
+        { kind: 'import-folder', title: 'Import', references: [{ path: 'image.png', kind: 'image', role: 'reference' }] },
+      ],
+    }) } }],
+  } as unknown as AgentTaskRecord
+  assert.deepEqual(workspaceReplyActions(legacy), [])
+})
 
 test('stage5 real project commands expose a failing test, repair source, then verify tests and build', async t => {
   let calls=0
@@ -193,6 +223,13 @@ const model: CatalogModel = {
   contextWindowTokens: 20_000,
 }
 
+const visionModel: CatalogModel = {
+  ...model,
+  inputModalities: ['text', 'image'],
+  maxImageRefs: 4,
+  maxTotalRefs: 4,
+}
+
 function catalog(state: { model?: CatalogModel; revision?: number } = {}): AgentLlmCatalogSource {
   return {
     models: () => [state.model ?? model],
@@ -203,6 +240,7 @@ function catalog(state: { model?: CatalogModel; revision?: number } = {}): Agent
 
 class FakeWorkspaceProvider implements AgentLlmProvider {
   calls = 0
+  constructor(private readonly includeReplyActions = false) {}
 
   async submit(
     _model: CatalogModel,
@@ -222,7 +260,11 @@ class FakeWorkspaceProvider implements AgentLlmProvider {
             { tool: 'workspace.create_directory', arguments: { path: 'output' } },
             { tool: 'workspace.write_text', arguments: { path: 'output/result.txt', text: 'workspace result' } },
           ], answer: '' })
-        : JSON.stringify({ toolCalls: [], answer: 'I created output/result.txt after reading input.txt.' })
+        : JSON.stringify({ toolCalls: [], answer: 'I created output/result.txt after reading input.txt.', ...(this.includeReplyActions ? { actions: [
+          { kind: 'reply', title: 'Verify result', text: 'Review `output/result.txt` and confirm the final wording.', mode: 'send' },
+          { kind: 'reply', title: 'Summarize', text: 'Summarize the checks that passed for `output/result.txt`.', mode: 'send' },
+          { kind: 'prepare-generation', title: 'Generate cover', mediaKind: 'image', prompt: 'A report cover', references: [] },
+        ] } : {}) })
     return { text, usage: { inputTokens: 300, outputTokens: 40, costMicros: 1_000 } }
   }
 
@@ -328,7 +370,7 @@ async function waitForTask(host: AgentHost, taskId: string, terminalStates: read
   throw new Error(`workspace task timed out: ${last?.state ?? 'missing'} ${last?.error?.message ?? ''}`)
 }
 
-async function fixture(options: { provider?: AgentLlmProvider; checksEnabled?: boolean; commandsEnabled?: boolean; paths?: boolean } = {}) {
+async function fixture(options: { provider?: AgentLlmProvider; checksEnabled?: boolean; commandsEnabled?: boolean; paths?: boolean; model?: CatalogModel; uploadImage?: (bytes: Buffer, mime: string) => Promise<string> } = {}) {
   await fs.mkdir(TMP_ROOT, { recursive: true })
   const root = await fs.mkdtemp(path.join(TMP_ROOT, 'workspace-chat-agent-'))
   const dataRoot = path.join(root, 'portable-data')
@@ -352,12 +394,12 @@ async function fixture(options: { provider?: AgentLlmProvider; checksEnabled?: b
   if (selection.cancelled) throw new Error('workspace folder selection unexpectedly cancelled')
   await folderService.bind(projectId, selection.selectionId)
 
-  const catalogState: { model?: CatalogModel; revision?: number } = { model, revision: 17 }
+  const catalogState: { model?: CatalogModel; revision?: number } = { model: options.model ?? model, revision: 17 }
   const packageRegistry = new AgentPackageRegistry(new AgentProtocolValidator(path.resolve(serverRootDir, '..', 'docs', 'agents')), bundledRoot)
   await packageRegistry.loadBundled()
   const journal = new AgentTaskJournal(path.join(root, 'agent-tasks.json'), { workspaceRoot: work, checkpointRoot: path.join(root, 'checkpoints') })
   const provider = options.provider ?? new FakeWorkspaceProvider()
-  const llm = new AgentLlmBroker({ journal, catalog: catalog(catalogState), provider, connectionReady: () => true, mockMode: false })
+  const llm = new AgentLlmBroker({ journal, catalog: catalog(catalogState), provider, mediaDir: path.join(root, 'media'), uploadImage: options.uploadImage, connectionReady: () => true, mockMode: false })
   const bindings = options.paths ? new WorkspaceDraftBindings(folderService, journal, work) : folderService
   const files = new WorkspaceFileTools({ folderService: bindings, receiptRoot: path.join(root, 'receipts'), syncAfterWrite: false })
   const projectContext = new WorkspaceProjectContext({ folderService: bindings })
@@ -370,6 +412,49 @@ async function fixture(options: { provider?: AgentLlmProvider; checksEnabled?: b
   const workspaceAgent = new WorkspaceChatAgent(host, folderService, Date.now, execution, drafts)
   return { root, folderRoot, projectId, repository, folderService, host, workspaceAgent, provider, broker, files, checks, execution, journal, packages: packageRegistry, catalogState, work, projectContext,checkChildrenClosed:()=>checkChildren.size===0, setPickedFolder: (folder: string) => { pickedFolder = folder } }
 }
+
+test('sole bound-folder image is quoted, captured, and transmitted to the selected vision model', async t => {
+  const imageBytes = Buffer.from('folder image bytes')
+  let calls = 0
+  let observedImageUrls: string[] = []
+  const provider: AgentLlmProvider = {
+    submit: async (_model, _messages, _tokens, enqueued, imageUrls = []) => {
+      const call = calls++
+      observedImageUrls = imageUrls
+      await enqueued(`folder-image-provider-${call}`, 'fake-folder-image-provider')
+      const response = call === 0
+        ? { toolCalls: [{ tool: 'workspace.capture_image', arguments: { path: 'photo.jpg' } }], answer: '' }
+        : { toolCalls: [], answer: 'The selected folder image was inspected.' }
+      return { text: JSON.stringify(response), usage: { inputTokens: 100, outputTokens: 40, costMicros: 1_000 } }
+    },
+    resume: async () => { throw new Error('Folder image provider should not resume a completed request') },
+    cancel: async () => {},
+  }
+  const value = await fixture({
+    provider,
+    model: visionModel,
+    uploadImage: async (bytes, mime) => {
+      assert.deepEqual(bytes, imageBytes)
+      assert.equal(mime, 'image/jpeg')
+      return 'https://fal.example/folder-photo.jpg'
+    },
+  })
+  t.after(async () => { await value.host.close(); value.folderService.dispose(); await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }) })
+  await fs.writeFile(path.join(value.folderRoot, 'photo.jpg'), imageBytes)
+  const requestText = 'Describe the folder image background, clothing, and held object.'
+  const quote = await value.workspaceAgent.estimate({ projectId: value.projectId, conversationId: 'folder-image-chat', modelId: visionModel.id, text: requestText, attachments: [] })
+  assert.equal(quote.folderImageSelection, 'sole')
+  assert.deepEqual(quote.folderImages?.map(row => row.path), ['photo.jpg'])
+  const admitted = await value.workspaceAgent.createTask({ requestId: 'folder-image-request', projectId: value.projectId, conversationId: 'folder-image-chat', instruction: requestText, requestText, modelId: visionModel.id, quoteId: quote.quoteId, budget: quote, attachments: [] })
+  await value.host.start(admitted.task.taskId)
+  const task = await waitForTask(value.host, admitted.task.taskId)
+  assert.equal(task.state, 'succeeded', task.error?.message)
+  assert.equal(calls, 2)
+  assert.deepEqual(observedImageUrls, ['https://fal.example/folder-photo.jpg'])
+  assert.equal(task.receipts.filter(row => row.tool === 'workspace.capture_image' && row.status === 'succeeded').length, 1)
+  assert.equal(task.artifacts.filter(artifact => artifact.provenance === 'reference' && artifact.kind === 'image').length, 1)
+  assert.equal(task.llmBudget?.artifactRefs?.length, 1)
+})
 
 test('stage7 main-chat package reads real isolated failure, patches script and publishes passing output', { skip: process.platform !== 'win32', timeout: 30000 }, async t => {
   let calls = 0
@@ -404,7 +489,7 @@ test('stage7 main-chat package reads real isolated failure, patches script and p
   assert.ok(task.receipts.some(row => row.tool === 'workspace.publish_output' && row.result?.changeId))
 })
 
-test('stage6 Host pauses at the quoted cap, extends durably, and resumes the same task past eight turns', async (t) => {
+for (const catalogRevision of [0, 17]) test(`stage6 Host pauses, extends durably and resumes with catalog revision ${catalogRevision}`, async (t) => {
   let calls = 0
   const provider: AgentLlmProvider = {
     submit: async (_model, _messages, _tokens, enqueued) => {
@@ -424,6 +509,7 @@ test('stage6 Host pauses at the quoted cap, extends durably, and resumes the sam
     value.folderService.dispose()
     await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
   })
+  value.catalogState.revision = catalogRevision
   const instruction = 'Plan the workspace task, inspect the project context, and continue until the work is complete.'
   const quote = await value.workspaceAgent.estimate({ projectId: value.projectId, conversationId: 'stage6-budget-chat', modelId: model.id, text: instruction, attachments: [] })
   assert.equal(quote.maxCalls, 24)
@@ -437,6 +523,7 @@ test('stage6 Host pauses at the quoted cap, extends durably, and resumes the sam
   const paused = await waitForTask(value.host, admitted.task.taskId, ['paused'])
   assert.equal(paused.state, 'paused')
   assert.equal(paused.llmBudget?.calls, 24)
+  assert.equal(paused.llmBudget?.catalogRevision, catalogRevision)
   assert.equal(calls, 24, 'the initial quoted allowance must be consumed exactly once')
 
   const workspaceTasks = new PromptChatWorkspaceTasks({
@@ -481,8 +568,8 @@ test('stage6 Host pauses at the quoted cap, extends durably, and resumes the sam
   assert.equal(completed.receipts.filter((receipt) => receipt.tool === 'llm.request' && receipt.status === 'succeeded').length, 25)
 })
 
-test('main workspace chat runs the real AgentHost package and returns file operations in the same task', async (t) => {
-  const value = await fixture()
+test('main workspace chat runs the real AgentHost package and returns file operations and safe reply actions', async (t) => {
+  const value = await fixture({ provider: new FakeWorkspaceProvider(true) })
   t.after(async () => {
     await value.host.close()
     value.folderService.dispose()
@@ -516,6 +603,10 @@ test('main workspace chat runs the real AgentHost package and returns file opera
   assert.equal(task.state, 'succeeded', task.error?.message)
   assert.equal((value.provider as FakeWorkspaceProvider).calls, 3)
   assert.equal(task.output?.reply, 'I created output/result.txt after reading input.txt.')
+  assert.deepEqual(task.output?.actions, [
+    { kind: 'reply', title: 'Verify result', text: 'Review `output/result.txt` and confirm the final wording.', mode: 'send' },
+    { kind: 'reply', title: 'Summarize', text: 'Summarize the checks that passed for `output/result.txt`.', mode: 'send' },
+  ])
   const operations = task.output?.workspaceOperations as Array<Record<string, unknown>>
   assert.deepEqual(operations.map((operation) => operation.tool), [
     'workspace.list', 'workspace.read_text', 'workspace.create_directory', 'workspace.write_text',
@@ -523,6 +614,293 @@ test('main workspace chat runs the real AgentHost package and returns file opera
   assert.equal(await fs.readFile(path.join(value.folderRoot, 'output', 'result.txt'), 'utf8'), 'workspace result')
   assert.ok(task.receipts.some((receipt) => receipt.tool === 'workspace.read_text' && receipt.status === 'succeeded'))
   assert.ok(task.receipts.some((receipt) => receipt.tool === 'workspace.write_text' && receipt.status === 'succeeded'))
+})
+
+test('reading a project with a large video needs no draft and can recover from an incomplete copy', { timeout: 30000 }, async (t) => {
+  let calls = 0
+  const brief = 'Prepare a vertical product teaser for the launch.'
+  const provider: AgentLlmProvider = {
+    submit: async (_model, messages, _tokens, enqueued) => {
+      const turn = calls++
+      await enqueued(`folder-read-${turn}`, 'fake-folder-reader')
+      if (turn % 2 === 0) {
+        return { text: JSON.stringify({ toolCalls: [
+          { tool: 'workspace.list', arguments: {} },
+          { tool: 'workspace.read_text', arguments: { path: 'brief.md' } },
+        ] }), usage: { inputTokens: 100, outputTokens: 50, costMicros: 1000 } }
+      }
+      const sources = messages.map(message => message.text).join('\n')
+      assert.match(sources, /2\.mp4/u)
+      assert.ok(sources.includes(brief))
+      return { text: JSON.stringify({ toolCalls: [], answer: brief }), usage: { inputTokens: 100, outputTokens: 50, costMicros: 1000 } }
+    },
+    resume: async () => { throw new Error('Completed reads must not replay a paid call') },
+    cancel: async () => {},
+  }
+  const value = await fixture({ provider, paths: true })
+  t.after(async () => {
+    await value.host.close()
+    value.folderService.dispose()
+    await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  await fs.writeFile(path.join(value.folderRoot, 'brief.md'), brief)
+  const video = path.join(value.folderRoot, '2.mp4')
+  const videoSize = 65 * 1024 * 1024
+  await fs.writeFile(video, '')
+  await fs.truncate(video, videoSize)
+  const request = { projectId: value.projectId, conversationId: 'folder-read-chat', modelId: model.id, text: 'изучи что в папке проекта и расскажи какая задача', attachments: [] }
+  const readFolder = async (requestId: string) => {
+    const quote = await value.workspaceAgent.estimate(request)
+    const admitted = await value.workspaceAgent.createTask({ ...request, requestId, instruction: request.text, requestText: request.text, quoteId: quote.quoteId })
+    await value.host.start(admitted.task.taskId)
+    const task = await waitForTask(value.host, admitted.task.taskId)
+    assert.equal(task.state, 'succeeded', task.error?.message)
+    assert.equal(task.output?.reply, brief)
+    assert.equal(workspaceChatTaskView(task).draft, undefined)
+    return task
+  }
+
+  const first = await readFolder('folder-read-first')
+  assert.equal(first.workspaceDraft, undefined)
+  assert.ok(first.receipts.some(receipt => receipt.tool === 'workspace.project_context' && receipt.status === 'succeeded'))
+
+  // An interrupted preparation may already exist in a task saved by an older Host.
+  await assert.rejects(value.broker.execute(first, 'workspace.write_text', { path: 'new.md', text: 'new file' }),
+    (error: unknown) => error instanceof WorkspaceError && error.code === 'WORKSPACE_DRAFT_LIMIT')
+  assert.equal((await value.host.get(first.taskId))?.workspaceDraft?.status, 'preparing')
+  const recovered = await readFolder('folder-read-recovered')
+  assert.equal(recovered.taskId, first.taskId)
+  assert.equal(recovered.workspaceDraft?.status, 'preparing', 'A successful read must not mark a partial copy ready')
+  assert.equal(await fs.readFile(path.join(value.folderRoot, 'brief.md'), 'utf8'), brief)
+  assert.equal((await fs.stat(video)).size, videoSize)
+  await assert.rejects(fs.stat(path.join(value.folderRoot, 'new.md')), { code: 'ENOENT' })
+})
+
+test('same workspace draft task consumes only its residue on a fresh turn', { timeout: 30000 }, async (t) => {
+  let calls = 0
+  const provider: AgentLlmProvider = {
+    submit: async (_model, messages, _tokens, enqueued) => {
+      const turn = calls++
+      await enqueued(`continuation-provider-${turn}`, 'fake-continuation-provider')
+      if (turn === 0) {
+        return {
+          text: JSON.stringify({ toolCalls: [{ tool: 'workspace.write_text', arguments: { path: 'draft-note.txt', text: 'private draft result' } }] }),
+          usage: { inputTokens: 100, outputTokens: 50, costMicros: 1_000 },
+        }
+      }
+      if (turn === 1) {
+        return {
+          text: JSON.stringify({ toolCalls: [], answer: 'The private draft is ready for review.' }),
+          usage: { inputTokens: 100, outputTokens: 50, costMicros: 1_000 },
+        }
+      }
+      if (turn === 2) {
+        return {
+          text: JSON.stringify({ toolCalls: [{ tool: 'workspace.read_text', arguments: { path: 'draft-note.txt' } }] }),
+          usage: { inputTokens: 100, outputTokens: 50, costMicros: 1_000 },
+        }
+      }
+      const readLine = messages.flatMap(message => message.text.split('\n')).find(row => row.startsWith('workspace.read_text: '))
+      assert.ok(readLine && /private draft result/u.test(readLine), 'the follow-up must see the existing private draft')
+      return {
+        text: JSON.stringify({ toolCalls: [], answer: 'The follow-up sees the existing draft.' }),
+        usage: { inputTokens: 100, outputTokens: 50, costMicros: 1_000 },
+      }
+    },
+    resume: async () => { throw new Error('A completed continuation request must not be replayed') },
+    cancel: async () => {},
+  }
+  const value = await fixture({ provider, paths: true })
+  t.after(async () => {
+    await value.host.close()
+    value.folderService.dispose()
+    await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  const firstText = 'Create a private draft note for this task.'
+  const firstQuote = await value.workspaceAgent.estimate({ projectId: value.projectId, conversationId: 'continuation-chat', modelId: model.id, text: firstText, attachments: [] })
+  assert.equal(firstQuote.maxCalls, 4)
+  const first = await value.workspaceAgent.createTask({
+    requestId: 'continuation-first', projectId: value.projectId, conversationId: 'continuation-chat', responseMessageId: 'continuation-first-message',
+    instruction: firstText, modelId: model.id, budget: firstQuote, quoteId: firstQuote.quoteId, requestText: firstText, attachments: [],
+  })
+  await value.host.start(first.task.taskId)
+  const completedFirst = await waitForTask(value.host, first.task.taskId)
+  assert.equal(completedFirst.state, 'succeeded', completedFirst.error?.message)
+  assert.equal(completedFirst.llmBudget?.calls, 2)
+  assert.equal(completedFirst.llmBudget?.maxCalls, 4)
+  assert.equal(completedFirst.workspaceDraft?.status, 'ready')
+  assert.equal(await fs.readFile(path.join(value.folderRoot, 'input.txt'), 'utf8'), 'input from the connected folder')
+  assert.equal(await fs.readFile(path.join(completedFirst.workspaceDraft!.root, 'draft-note.txt'), 'utf8'), 'private draft result')
+  // Simulate a task admitted by the previous server version.  Its durable
+  // model/folder/cost pins are enough for the narrow Stage9 migration, but no
+  // continuation marker exists yet.
+  await value.journal.mutate(first.task.taskId, (entry) => {
+    delete (entry.workspaceBinding as (typeof entry.workspaceBinding & { continuation?: unknown }) | undefined)?.continuation
+  })
+
+  const followText = 'Review the existing draft note and tell me what it contains.'
+  const followQuote = await value.workspaceAgent.estimate({ projectId: value.projectId, conversationId: 'continuation-chat', modelId: model.id, text: followText, attachments: [] })
+  assert.equal(followQuote.continuation?.approved, true)
+  assert.equal(followQuote.continuation?.taskId, first.task.taskId)
+  assert.equal(followQuote.continuation?.remainingCalls, 2)
+  assert.equal(followQuote.maxCalls, 2)
+  const follow = await value.workspaceAgent.createTask({
+    requestId: 'continuation-follow', projectId: value.projectId, conversationId: 'continuation-chat', responseMessageId: 'continuation-follow-message',
+    instruction: followText, modelId: model.id, budget: followQuote, quoteId: followQuote.quoteId, requestText: followText, attachments: [],
+  })
+  assert.equal(follow.task.taskId, first.task.taskId, 'continuation must reuse the durable task and draft root')
+  assert.equal(follow.task.workspaceDraft?.root, completedFirst.workspaceDraft?.root)
+  assert.equal(follow.task.llmBudget?.maxCalls, 4)
+  assert.equal(follow.task.input.workspaceTurnId, 'turn-continuation-follow')
+  await value.host.start(follow.task.taskId)
+  const completedFollow = await waitForTask(value.host, follow.task.taskId)
+  assert.equal(completedFollow.state, 'succeeded', completedFollow.error?.message)
+  assert.equal(completedFollow.llmBudget?.calls, 4)
+  assert.equal(completedFollow.llmBudget?.maxCalls, 4)
+  assert.equal(completedFollow.workspaceDraft?.root, completedFirst.workspaceDraft?.root)
+  assert.equal(completedFollow.output?.reply, 'The follow-up sees the existing draft.')
+  assert.equal(calls, 4)
+  const operationIds = completedFollow.llmOperations!.map(operation => operation.operationId)
+  assert.equal(new Set(operationIds).size, 4)
+  assert.ok(operationIds.some(operationId => operationId.includes('turn-continuation-first')))
+  assert.ok(operationIds.some(operationId => operationId.includes('turn-continuation-follow')))
+})
+
+test('workspace checkpoints accept UUID turn IDs after multiple file tools', { timeout: 30000 }, async t => {
+  const value = await fixture()
+  t.after(async () => {
+    await value.host.close()
+    value.folderService.dispose()
+    await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  const request = { projectId: value.projectId, conversationId: 'uuid-chat', modelId: model.id, text: 'Read input.txt and save the result.', attachments: [] }
+  const quote = await value.workspaceAgent.estimate(request)
+  const admitted = await value.workspaceAgent.createTask({ ...request, requestId: crypto.randomUUID(), instruction: request.text, requestText: request.text, budget: quote, quoteId: quote.quoteId })
+  await value.host.start(admitted.task.taskId)
+  const completed = await waitForTask(value.host, admitted.task.taskId)
+  assert.equal(completed.state, 'succeeded', completed.error?.message)
+  assert.equal(await fs.readFile(path.join(value.folderRoot, 'output/result.txt'), 'utf8'), 'workspace result')
+  assert.equal((value.provider as FakeWorkspaceProvider).calls, 3)
+})
+
+test('workspace chat starts a fresh task after a bundled package update and preserves the old task', { timeout: 30000 }, async t => {
+  let calls = 0
+  const provider: AgentLlmProvider = {
+    submit: async (_model, _messages, _tokens, enqueued) => {
+      const turn = calls++
+      await enqueued(`package-update-provider-${turn}`, 'fake-package-update')
+      return { text: JSON.stringify({ toolCalls: [], answer: 'Message accepted.', ...(turn === 0 ? { actions: [
+        { kind: 'reply', title: 'Review', text: 'Review the saved report and confirm it.', mode: 'send' },
+      ] } : {}) }), usage: { inputTokens: 100, outputTokens: 50, costMicros: 1_000 } }
+    },
+    resume: async () => { throw new Error('Completed requests must not replay') },
+    cancel: async () => {},
+  }
+  const value = await fixture({ provider, paths: true })
+  t.after(async () => {
+    await value.host.close()
+    value.folderService.dispose()
+    await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  const request = { projectId: value.projectId, conversationId: 'package-update-chat', modelId: model.id, text: 'Read the reference in the folder.', attachments: [] }
+  const firstQuote = await value.workspaceAgent.estimate(request)
+  const first = await value.workspaceAgent.createTask({ ...request, requestId: 'package-update-first', instruction: request.text, requestText: request.text, budget: firstQuote, quoteId: firstQuote.quoteId })
+  await value.host.start(first.task.taskId)
+  const saved = await waitForTask(value.host, first.task.taskId)
+  assert.equal(saved.state, 'succeeded', saved.error?.message)
+  assert.deepEqual(saved.output?.actions, [{ kind: 'reply', title: 'Review', text: 'Review the saved report and confirm it.', mode: 'send' }])
+  const followRequest = { ...request, text: 'There is only one reference image in the folder.' }
+  const staleQuote = await value.workspaceAgent.estimate(followRequest)
+  // A restart loads the updated bundle; the completed task keeps its old SHA.
+  value.packages.get('canai.workspace-assistant').packageSha = 'f'.repeat(64)
+  await assert.rejects(value.workspaceAgent.createTask({ ...followRequest, requestId: 'package-update-stale', instruction: followRequest.text, requestText: followRequest.text, budget: staleQuote, quoteId: staleQuote.quoteId }), /Pinned agent package version/u)
+  assert.deepEqual(await value.host.get(saved.taskId), saved, 'stale admission must fail before changing the old task')
+  const followQuote = await value.workspaceAgent.estimate(followRequest)
+  assert.equal(followQuote.continuation, undefined, 'an unavailable old bundle must not be quoted as a runnable continuation')
+  const follow = await value.workspaceAgent.createTask({ ...followRequest, requestId: 'package-update-follow', instruction: followRequest.text, requestText: followRequest.text, budget: followQuote, quoteId: followQuote.quoteId })
+  assert.notEqual(follow.task.taskId, first.task.taskId)
+  assert.equal(follow.task.packageSha, 'f'.repeat(64))
+  await value.host.start(follow.task.taskId)
+  const completedFollow = await waitForTask(value.host, follow.task.taskId)
+  assert.equal(completedFollow.state, 'succeeded')
+  assert.equal(completedFollow.output?.actions, undefined, 'new package task must not inherit prior turn reply actions')
+  assert.deepEqual(await value.host.get(saved.taskId), saved)
+  assert.equal(calls, 2)
+
+  // A missing package must not turn an uncertain paid request into a fresh call.
+  const uncertain = await value.journal.mutate(follow.task.taskId, entry => {
+    entry.llmOperations![0].status = 'uncertain'
+  })
+  value.packages.get('canai.workspace-assistant').packageSha = 'e'.repeat(64)
+  await assert.rejects(value.workspaceAgent.estimate(followRequest), /unknown outcome/u)
+  assert.deepEqual(await value.host.get(uncertain.taskId), uncertain)
+  assert.equal(calls, 2)
+})
+
+test('scenario workspace admission pins the target and reuses LLM residue for the next prompt batch', { timeout: 30000 }, async (t) => {
+  let calls = 0
+  const target = { kind: 'video' as const, modelId: 'video-model', params: { duration: 5, aspect_ratio: '16:9' } }
+  const provider: AgentLlmProvider = {
+    submit: async (_model, _messages, _tokens, enqueued) => {
+      const turn = calls++
+      await enqueued(`scenario-provider-${turn}`, 'fake-scenario-provider')
+      return {
+        text: JSON.stringify({
+          scenarioGeneration: { version: 1, kind: 'video', prompts: [{ title: `Shot ${turn + 1}`, prompt: 'A concise cinematic establishing shot.' }] },
+          answer: `Scenario batch ${turn + 1} is ready for review.`,
+          toolCalls: [],
+        }),
+        usage: { inputTokens: 120, outputTokens: 60, costMicros: 1_000 },
+      }
+    },
+    resume: async () => { throw new Error('A completed scenario request must not be replayed') },
+    cancel: async () => {},
+  }
+  const value = await fixture({ provider })
+  t.after(async () => {
+    await value.host.close()
+    value.folderService.dispose()
+    await fs.rm(value.root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+  })
+  const firstText = 'генери по сценарию'
+  const firstRequest = { projectId: value.projectId, conversationId: 'scenario-admission-chat', modelId: model.id, text: firstText, attachments: [], generationTarget: target }
+  const planRequest = { ...firstRequest, assistantMode: 'plan' as const, generationTarget: undefined }
+  const planQuote = await value.workspaceAgent.estimate(planRequest)
+  assert.equal(planQuote.workspaceScenarioGeneration, undefined)
+  const planned = await value.workspaceAgent.resolveQuote({ ...planRequest, quoteId: planQuote.quoteId })
+  assert.equal(planned.workspaceScenarioGeneration, undefined)
+  await assert.rejects(value.workspaceAgent.estimate({ ...firstRequest, generationTarget: undefined }), /choose an image or video target/i)
+  const firstQuote = await value.workspaceAgent.estimate(firstRequest)
+  assert.deepEqual(firstQuote.workspaceScenarioGeneration?.target, target)
+  const resolved = await value.workspaceAgent.resolveQuote({ ...firstRequest, quoteId: firstQuote.quoteId })
+  assert.deepEqual(resolved.workspaceScenarioGeneration?.target, target)
+  const first = await value.workspaceAgent.createTask({
+    requestId: 'scenario-admission-first', projectId: value.projectId, conversationId: firstRequest.conversationId, responseMessageId: 'scenario-admission-first-message',
+    instruction: firstText, modelId: model.id, budget: firstQuote, quoteId: firstQuote.quoteId, requestText: firstText, attachments: [], generationTarget: target,
+  })
+  assert.deepEqual(first.task.input.workspaceScenarioGeneration, { version: 1, kind: 'video', target })
+  await value.host.start(first.task.taskId)
+  const completedFirst = await waitForTask(value.host, first.task.taskId)
+  assert.equal(completedFirst.state, 'succeeded', completedFirst.error?.message)
+  assert.deepEqual((completedFirst.output?.scenarioGeneration as { generationTarget?: unknown })?.generationTarget, target)
+  assert.equal(completedFirst.llmBudget?.calls, 1)
+
+  const followText = 'генери ещё один кадр по сценарию'
+  const followQuote = await value.workspaceAgent.estimate({ ...firstRequest, text: followText })
+  assert.equal(followQuote.continuation?.approved, true)
+  assert.equal(followQuote.continuation?.taskId, first.task.taskId)
+  assert.equal(followQuote.continuation?.remainingCalls, 3)
+  const follow = await value.workspaceAgent.createTask({
+    requestId: 'scenario-admission-follow', projectId: value.projectId, conversationId: firstRequest.conversationId, responseMessageId: 'scenario-admission-follow-message',
+    instruction: followText, modelId: model.id, budget: followQuote, quoteId: followQuote.quoteId, requestText: followText, attachments: [], generationTarget: target,
+  })
+  assert.equal(follow.task.taskId, first.task.taskId)
+  await value.host.start(follow.task.taskId)
+  const completedFollow = await waitForTask(value.host, follow.task.taskId)
+  assert.equal(completedFollow.state, 'succeeded', completedFollow.error?.message)
+  assert.deepEqual((completedFollow.output?.scenarioGeneration as { generationTarget?: unknown })?.generationTarget, target)
+  assert.equal(completedFollow.llmBudget?.calls, 2)
+  assert.equal(calls, 2)
 })
 
 test('stage3 Host restart resumes the enqueued provider request and writes one durable file', async (t) => {
@@ -915,8 +1293,8 @@ test('workspace quote rejects folder rebind and physical replacement', async (t)
   const physicalQuote = await value.workspaceAgent.estimate(request)
   const moved = path.join(value.root, 'physical-old')
   await fs.rename(value.folderRoot, moved)
-  await fs.mkdir(value.folderRoot)
-  await fs.copyFile(path.join(moved, '.canai-project-folder.json'), path.join(value.folderRoot, '.canai-project-folder.json'))
+  await fs.mkdir(path.join(value.folderRoot, 'CanAI'), { recursive: true })
+  await fs.copyFile(path.join(moved, 'CanAI', '.canai-project-folder.json'), path.join(value.folderRoot, 'CanAI', '.canai-project-folder.json'))
   await assert.rejects(value.workspaceAgent.resolveQuote({ ...request, quoteId: physicalQuote.quoteId }), (error: unknown) => (
     (error as { code?: string }).code === 'WORKSPACE_FOLDER_REBOUND'
   ))

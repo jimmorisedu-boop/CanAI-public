@@ -29,6 +29,8 @@ Review the fresh estimate before confirming another paid generation.
 - A saved provider result can finish after a restart without a duplicate submission. A manual Retry is a new attempt.
 - Task cards, tooltips, and progress messages use English, including errors saved by an older server. Diagnostics retain the original response.
 - System labels follow the selected interface language; saved results and task state remain unchanged.
+- Cached team settings and advisory prompt guides reload automatically after restart and clear cleanly on sign-out.
+- Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed.
 
 ## Related topics
 

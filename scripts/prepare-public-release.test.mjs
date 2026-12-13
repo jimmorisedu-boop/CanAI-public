@@ -189,6 +189,68 @@ test('legacy updater and Cloud entries are accepted only for migration and remov
   await assert.rejects(assertPublicCheckout(privateRoot), /invalid path: server\/\.env/u)
 })
 
+test('previous local-edition checkout with retired helper scripts migrates cleanly', async (t) => {
+  const parent = await tempRoot(t)
+  const publicRoot = path.join(parent, 'public-local-retired')
+  const candidateRoot = path.join(parent, 'candidate-local-retired')
+  const exportRoot = path.join(parent, 'export-local-retired')
+  const retiredFiles = {
+    LICENSE: 'CanAI Community License 1.0\n',
+    'scripts/assistant-knowledge-sources.mjs': 'export const knowledge = true\n',
+    'scripts/check-web-demo.mjs': 'export const demo = true\n',
+    'scripts/document-analysis-sync.mjs': 'export const docs = true\n',
+    'client/src/spaces/canvas/konva/media.ts': [
+      'function isCloudImageUrl(url: string): boolean {',
+      '  return /^(?:https?:\\/\\/[^/]+)?\\/api\\/cloud-assets\\//u.test(url)',
+      '}',
+      'const retryable = /^\\/(?:api\\/cloud-assets\\/|media\\/)/u.test(src)',
+      '',
+    ].join('\n'),
+  }
+  const oldManifest = manifestFor(retiredFiles)
+  oldManifest.edition = 'local'
+  await initRepo(publicRoot, {
+    ...retiredFiles,
+    [PUBLIC_MANIFEST_NAME]: `${JSON.stringify(oldManifest, null, 2)}\n`,
+    [PUBLIC_REVISION_NAME]: `${oldManifest.sourceRevision}\n`,
+  })
+  const publicInfo = await assertPublicCheckout(publicRoot)
+  assert.equal(publicInfo.exists, true)
+
+  const dirtyMediaRoot = path.join(parent, 'public-local-real-cloud-media')
+  const dirtyFiles = {
+    LICENSE: retiredFiles.LICENSE,
+    'client/src/spaces/canvas/konva/media.ts': "export async function leak() { return fetch('/api/cloud-account') }\n",
+  }
+  const dirtyManifest = manifestFor(dirtyFiles)
+  dirtyManifest.edition = 'local'
+  await initRepo(dirtyMediaRoot, {
+    ...dirtyFiles,
+    [PUBLIC_MANIFEST_NAME]: `${JSON.stringify(dirtyManifest, null, 2)}\n`,
+    [PUBLIC_REVISION_NAME]: `${dirtyManifest.sourceRevision}\n`,
+  })
+  await assert.rejects(assertPublicCheckout(dirtyMediaRoot), /Cloud endpoint/u)
+
+  const nextFiles = { LICENSE: 'CanAI Community License 1.0 updated\n' }
+  const nextManifest = manifestFor(nextFiles)
+  nextManifest.sourceRevision = 'd'.repeat(40)
+  await write(exportRoot, 'LICENSE', nextFiles.LICENSE)
+  await write(exportRoot, PUBLIC_MANIFEST_NAME, `${JSON.stringify(nextManifest, null, 2)}\n`)
+  await write(exportRoot, PUBLIC_REVISION_NAME, `${nextManifest.sourceRevision}\n`)
+
+  await createCandidate({ publicRoot, candidateRoot, publicInfo })
+  const candidate = await syncCandidate({ exportRoot, candidateRoot })
+  for (const retired of ['scripts/assistant-knowledge-sources.mjs', 'scripts/check-web-demo.mjs', 'scripts/document-analysis-sync.mjs']) {
+    assert.equal(git(candidateRoot, ['ls-files', '--', retired]), '')
+  }
+  await publishCandidate({ candidateRoot, publicRoot, publicInfo, commit: candidate.commit })
+  for (const retired of ['scripts/assistant-knowledge-sources.mjs', 'scripts/check-web-demo.mjs', 'scripts/document-analysis-sync.mjs']) {
+    assert.equal(git(publicRoot, ['ls-files', '--', retired]), '')
+  }
+  assert.equal(git(publicRoot, ['show', `HEAD:${PUBLIC_REVISION_NAME}`]), nextManifest.sourceRevision)
+  await assertPublicCheckout(publicRoot)
+})
+
 test('source-only preparation runs injected gates and publishes an immutable artifact pointer', async (t) => {
   const parent = await tempRoot(t)
   const sourceRoot = path.join(parent, 'authoring')

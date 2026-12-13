@@ -30,9 +30,9 @@
   box-sizing: border-box;
 }
 .agent-panel-collapsed.agent-panel-collapsed--compact {
-  top: var(--agent-panel-compact-top);
+  top: var(--agent-panel-compact-top, 16px);
   right: auto;
-  left: var(--agent-panel-compact-left);
+  left: var(--agent-panel-compact-left, auto);
   width: 48px;
   height: 48px;
 }

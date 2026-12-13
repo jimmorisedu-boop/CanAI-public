@@ -122,12 +122,16 @@ test('не та папка — отказ словами, в новой верс
 
 test('прежняя версия не останавливается — перенос не начинается', windowsOnly, async (t) => {
   const { oldRoot, newRoot, run } = await fixture(t, {
-    // stop.ps1 прежней версии отвечает «не смог»: сервер жив и пишет доску.
-    oldFiles: { 'stop.ps1': "﻿Write-Host '[CanAI] Ничего не было остановлено.'\nexit 1\n" },
-    newFiles: { 'server/data/projects.json': '[]' },
+    // Чужой stop.ps1 прежней папки НЕ должен выполняться; отказ проверяем через свой $ownStopScript.
+    oldFiles: { 'stop.ps1': "﻿Set-Content -LiteralPath (Join-Path $PSScriptRoot 'old-stop-ran.txt') -Value '1'\nexit 0\n" },
+    newFiles: {
+      'server/data/projects.json': '[]',
+      'stop.ps1': "﻿Write-Host '[CanAI] Ничего не было остановлено.'\nexit 1\n",
+    },
   })
   const result = await run(oldRoot)
   assert.equal(result.code, 1, result.out)
   assert.match(result.out, /could not be stopped/)
+  assert.equal(await exists(path.join(oldRoot, 'old-stop-ran.txt')), false, 'чужой stop.ps1 не запускается')
   assert.deepEqual(await fs.readdir(path.join(newRoot, 'server')), ['data'], 'пока прежняя жива, новая не тронута')
 })

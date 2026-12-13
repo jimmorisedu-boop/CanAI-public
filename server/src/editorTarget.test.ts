@@ -121,7 +121,21 @@ test('файл без права на исполнение не выдаётся
     await fs.chmod(file, 0o644)
     await assert.rejects(
       () => resolveEditorTarget(file, { platform: 'darwin' }),
-      (error: unknown) => error instanceof EditorPathError && /права на исполнение/.test(error.message),
+      (error: unknown) => error instanceof EditorPathError && /lacks execute permission/.test(error.message),
     )
+  })
+})
+
+test('ignores traversed CFBundleExecutable pointing outside Contents/MacOS', async () => {
+  await withTempDir(async (dir) => {
+    const outsideExe = path.join(dir, 'outside-evil')
+    await fs.writeFile(outsideExe, '#!/bin/sh\n')
+    await fs.chmod(outsideExe, 0o755)
+    const bundle = await makeBundle(dir, 'SafeBundle', ['real-app'])
+    const target = await resolveEditorTarget(bundle, {
+      platform: 'darwin',
+      bundleExecutable: async () => path.join('..', '..', '..', 'outside-evil'),
+    })
+    assert.equal(target.executable, path.join(bundle, 'Contents', 'MacOS', 'real-app'))
   })
 })

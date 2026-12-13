@@ -274,3 +274,53 @@ test('local action preparation accepts 0 image refs', async () => {
     assert.equal(createdJob?.prompt, 'нарисуй пейзаж на закате')
   })
 })
+
+test('remoteTablet rejects cloud canvas actions and enforces tablet daily generation limit', async () => {
+  let remaining = 1
+  const jobs: Job[] = []
+  const app = express()
+  app.use(express.json())
+  app.use('/api', (_req, res, next) => {
+    res.locals.remoteTablet = true
+    next()
+  }, createCanvasActionRouter({
+    jobStore: fakeStore(jobs),
+    resolveLocalProfile: async () => null,
+    loadAppSettings: async () => ({ assistantModelId: 'gemini', tabletDailyGenerationLimit: 1 } as never),
+    chooseRoute: () => 'local',
+    isLocalConfigured: () => true,
+    takeTabletDaily: async () => {
+      if (remaining <= 0) return false
+      remaining -= 1
+      return true
+    },
+    enqueue: async () => {},
+  }))
+  const server = http.createServer(app)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}`
+  try {
+
+    const firstLocal = await jsonRequest(base, '/api/canvas/actions/prepare', {
+      projectRef: { source: 'local', id: 'local-board' },
+      prompt: 'test 1',
+      refs: [],
+      idempotencyKey: 'tablet-local-1',
+    })
+    assert.equal(firstLocal.status, 202)
+
+    const secondLocal = await jsonRequest(base, '/api/canvas/actions/prepare', {
+      projectRef: { source: 'local', id: 'local-board' },
+      prompt: 'test 2',
+      refs: [],
+      idempotencyKey: 'tablet-local-2',
+    })
+    assert.equal(secondLocal.status, 429)
+    assert.equal(secondLocal.body.code, 'TABLET_DAILY_LIMIT')
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})

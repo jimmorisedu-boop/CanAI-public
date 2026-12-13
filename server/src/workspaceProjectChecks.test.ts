@@ -157,20 +157,22 @@ test('times out and cancels only active children; enforces durable run limit', a
 
 test('blocks new checks while a bounded interruption has not confirmed process closure', async () => {
   const children: ChildProcess[] = []
+  let directKills = 0
   // A real child holds the event loop open. This EventEmitter seam must do
   // the same while the production timeout is deliberately unref'ed.
   const childHandle = setInterval(() => {}, 1000)
   const fx = await fixture({ test: 'node test.mjs', build: 'node build.mjs' }, { runnerOptions: {
     spawnProcess: (() => {
-      const child = Object.assign(new EventEmitter(), { kill: () => true }) as unknown as ChildProcess
+      const child = Object.assign(new EventEmitter(), { kill: () => { directKills++; return true } }) as unknown as ChildProcess
       children.push(child)
       return child
     }) as typeof spawn,
-    terminateProcessTree: async () => {},
+    terminateProcessTree: async child => { await new Promise(resolve => child.once('close', resolve)) },
   } })
   try {
     const timed = await fx.checks.execute(fx.task, 'workspace.run_check', { check: 'test', timeoutMs: 10 }, 'unconfirmed')
     assert.equal(timed.status, 'timed_out')
+    assert.equal(directKills, 0, 'keep the parent alive until tree termination has collected its descendants')
     assert.match(String(timed.error), /termination was not confirmed/u)
     await assert.rejects(() => fx.checks.execute(fx.task, 'workspace.run_check', { check: 'build' }, 'blocked'), { code: 'WORKSPACE_CHECK_PROCESS_UNCERTAIN' })
     children[0]!.emit('close', null, 'SIGTERM')

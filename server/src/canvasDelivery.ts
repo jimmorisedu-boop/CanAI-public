@@ -24,6 +24,8 @@ export interface CanvasJobTarget {
   placeholderId: string
   /** Нет у старых jobs.json и означает local. */
   source?: 'local'
+  /** Distinguish MCP-queued generations so stale browser saves auto-rebase instead of creating conflict copies. */
+  origin?: 'mcp'
 }
 
 export function isCanvasTarget(target: Job['target']): target is CanvasJobTarget {
@@ -49,7 +51,7 @@ function shortName(prompt: string): string {
 }
 
 /** Натуральный размер результата или null, если измерить нечем. */
-async function naturalSize(
+export async function probeCanvasResultSize(
   url: string,
   result: { width?: number; height?: number },
 ): Promise<{ width: number; height: number } | null> {
@@ -60,7 +62,13 @@ async function naturalSize(
   try {
     const file = await mediaFilePathAsync(path.basename(url.split('?')[0]))
     const meta = await sharp(file).metadata()
-    if (meta.width && meta.height) return { width: meta.width, height: meta.height }
+    if (meta.width && meta.height) {
+      const rotated = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
+      return {
+        width: rotated ? meta.height : meta.width,
+        height: rotated ? meta.width : meta.height,
+      }
+    }
   } catch {
     // не картинка или файл недоступен
   }
@@ -83,21 +91,21 @@ interface SnapshotShape {
 export async function deliverCanvasJob(job: Job, target: CanvasJobTarget): Promise<boolean> {
   if (job.status !== 'done' || (!job.result?.url && !job.result?.text)) return false
 
-  if (presenceWarmingUp()) throw new BoardBusyError(null)
+  if (target.origin !== 'mcp' && presenceWarmingUp()) throw new BoardBusyError(null)
 
   // Занята — значит доска где-то открыта, пусть даже в свёрнутой вкладке:
   // такой клиент по-прежнему сохраняет холст, и запись под ним отправила бы
   // его в конфликтную копию.
-  if (boardBusy(target.projectId)) {
+  if (target.origin !== 'mcp' && boardBusy(target.projectId)) {
     throw new BoardBusyError(boardHolder(target.projectId)?.device ?? 'another device')
   }
 
   // Размер читаем ДО замка: чтение файла с диска может занять заметное время,
   // а держать на нём критическую секцию доски незачем.
-  const size = job.result.url ? await naturalSize(job.result.url, job.result) : null
+  const size = job.result.url ? await probeCanvasResultSize(job.result.url, job.result) : null
 
   const outcome = await mutateProjectSnapshot(target.projectId, (raw) => {
-    if (boardBusy(target.projectId)) {
+    if (target.origin !== 'mcp' && boardBusy(target.projectId)) {
       throw new BoardBusyError(boardHolder(target.projectId)?.device ?? 'another device')
     }
     const snapshot = (raw ?? {}) as SnapshotShape
@@ -114,13 +122,13 @@ export async function deliverCanvasJob(job: Job, target: CanvasJobTarget): Promi
     // спиннер (поймано живым прогоном: макрос доработал, а встать было некуда).
     // Кладём рядом с тем, что уже есть: место хуже, чем задумывалось, всё
     // равно лучше исчезнувшей картинки.
-    const box = slot ?? freeSpotFor(items, size)
+    const box = slot ?? freeSpotFor([...items, ...pending], size)
     return {
       ...snapshot,
       items: [...items, placedItem(job, box, size)],
       pending: slot ? pending.filter((entry) => entry !== slot) : pending,
     }
-  })
+  }, target.origin === 'mcp' ? 'mcp' : 'server')
   if (outcome === 'not-found') throw new Error('Board unavailable for result delivery')
   return outcome === 'saved'
 }
@@ -129,6 +137,33 @@ export async function deliverCanvasJob(job: Job, target: CanvasJobTarget): Promi
 const FALLBACK_WIDTH = 440
 const GAP = 60
 
+function itemRightAndTop(item: { x?: unknown; y?: unknown; w?: unknown; h?: unknown; rotation?: unknown }): { right: number; top: number } | null {
+  const x = Number(item.x)
+  const y = Number(item.y)
+  const w = Number(item.w)
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w)) return null
+  const h = Number(item.h)
+  const rotation = Number(item.rotation) || 0
+  if (rotation === 0 || !Number.isFinite(h)) {
+    return { right: x + w, top: y }
+  }
+  const safeW = Math.max(1, w)
+  const safeH = Math.max(1, h)
+  const angle = (rotation * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const pts = [
+    [0, 0],
+    [safeW, 0],
+    [safeW, safeH],
+    [0, safeH],
+  ].map(([dx, dy]) => ({ x: x + dx * cos - dy * sin, y: y + dx * sin + dy * cos }))
+  return {
+    right: Math.max(...pts.map((p) => p.x)),
+    top: Math.min(...pts.map((p) => p.y)),
+  }
+}
+
 /**
  * Куда положить результат, если заглушки не нашлось.
  *
@@ -136,7 +171,7 @@ const GAP = 60
  * ни на что не наедет и его видно рядом с остальным материалом.
  */
 export function freeSpotFor(
-  items: Array<Record<string, unknown>>,
+  items: ReadonlyArray<{ x?: unknown; y?: unknown; w?: unknown; h?: unknown; rotation?: unknown }>,
   size: { width: number; height: number } | null,
 ): Record<string, unknown> {
   const ratio = size && size.width > 0 ? size.height / size.width : 1
@@ -146,12 +181,10 @@ export function freeSpotFor(
   let top = 0
   let found = false
   for (const item of items) {
-    const x = Number(item.x)
-    const y = Number(item.y)
-    const w = Number(item.w)
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w)) continue
-    right = found ? Math.max(right, x + w) : x + w
-    top = found ? Math.min(top, y) : y
+    const bounds = itemRightAndTop(item)
+    if (!bounds) continue
+    right = found ? Math.max(right, bounds.right) : bounds.right
+    top = found ? Math.min(top, bounds.top) : bounds.top
     found = true
   }
   return { x: found ? right + GAP : 0, y: found ? top : 0, w: width, h: height }
@@ -172,7 +205,7 @@ export function placedItem(
   const isVideo = mime.startsWith('video/')
   const isAudio = mime.startsWith('audio/')
   const common = {
-    id: randomUUID(),
+    id: typeof slot.id === 'string' && slot.id.trim() ? slot.id.trim() : randomUUID(),
     src: job.result?.url,
     mime,
     name: shortName(job.prompt),

@@ -80,6 +80,7 @@ export function createCanvasActionRouter(overrides: CanvasActionRouteDeps = {}):
         let model: string
         let executionPrompt: string
         let params: Record<string, unknown>
+        let loadedSettings: Awaited<ReturnType<typeof deps.loadAppSettings>> | null = null
         {
           try {
             profile = await deps.resolveLocalProfile(input.assistantId)
@@ -89,8 +90,8 @@ export function createCanvasActionRouter(overrides: CanvasActionRouteDeps = {}):
           if (input.assistantId !== undefined && input.assistantId !== null && !profile) {
             throw new CanvasActionRequestError(404, 'Selected assistant not found', 'CANVAS_ACTION_PROFILE_NOT_FOUND')
           }
-          const settings = await deps.loadAppSettings()
-          model = profile?.modelId || settings.assistantModelId || 'gemini'
+          loadedSettings = await deps.loadAppSettings()
+          model = profile?.modelId || loadedSettings.assistantModelId || 'gemini'
           params = {
             system_prompt: profile?.systemPrompt
               ?? buildLocalCanvasActionSystemPrompt(),
@@ -114,6 +115,18 @@ export function createCanvasActionRouter(overrides: CanvasActionRouteDeps = {}):
             throw new CanvasActionRequestError(status, error.message, error.code)
           }
           throw error
+        }
+
+        const tabletDailyLimit = loadedSettings?.tabletDailyGenerationLimit ?? 0
+        if (res.locals.remoteTablet === true && generationRoute === 'local' && tabletDailyLimit > 0) {
+          const allowed = await deps.takeTabletDaily(tabletDailyLimit)
+          if (!allowed) {
+            throw new CanvasActionRequestError(
+              429,
+              `Daily tablet generation limit used (${tabletDailyLimit}) — counter resets after midnight`,
+              'TABLET_DAILY_LIMIT',
+            )
+          }
         }
 
         const target = {

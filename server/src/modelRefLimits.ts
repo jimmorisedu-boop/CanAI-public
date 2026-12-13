@@ -31,14 +31,13 @@ export function effectiveCatalogPreset(
 ): CatalogModel | undefined {
   const resolved = resolveForRefs(modelId, fallbackKind, refs)
   const resolvedModelId = resolved.defaults.model
-  return CATALOG.find(
-    (model) =>
-      model.kind === resolved.kind &&
-      model.endpoint === resolved.endpoint &&
-      // Imported variants (e.g. Krea berry/jam) keep their default in the
-      // parameter spec. Compare the same resolved defaults on both sides.
-      (resolvedModelId == null || resolveCatalogPreset(model).defaults.model === resolvedModelId),
+  const matches = (model: CatalogModel) => (
+    model.kind === resolved.kind
+    && model.endpoint === resolved.endpoint
+    && (resolvedModelId == null || resolveCatalogPreset(model).defaults.model === resolvedModelId)
   )
+  return (modelId ? CATALOG.find((model) => model.id === modelId && matches(model)) : undefined)
+    ?? CATALOG.find(matches)
 }
 
 export function validateModelRefs(

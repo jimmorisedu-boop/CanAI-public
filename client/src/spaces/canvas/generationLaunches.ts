@@ -8,6 +8,17 @@ export interface GenerationCanvasTarget {
   placeholderId: string
 }
 
+/**
+ * Exact assistant action that introduced a staged portrait launch.  Keeping
+ * this immutable origin on the canvas launch lets another browser recover the
+ * right result without guessing from recency or from a neighbouring card.
+ */
+export interface PortraitLaunchOrigin {
+  conversationId: string
+  messageId: string
+  actionIndex: number
+}
+
 export function createGenerationTarget(
   projectRef: ProjectRef,
   placeholderId: string,
@@ -26,6 +37,8 @@ export interface GenerationLaunchMeta {
   modelName: string
   estimatedTotalCostUsd?: number
   createdAt: number
+  /** Present only for the initial portrait in a staged character set. */
+  portraitOrigin?: PortraitLaunchOrigin
 }
 
 export type GenerationLaunchBase = Omit<GenerationLaunchMeta, 'variantIndex'>

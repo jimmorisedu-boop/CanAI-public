@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { loadProjectContext, ProjectContextError } from './projectContext.js'
+import { WorkspaceFolderService } from './workspaceFolder.js'
 import type { WorkspaceManifest, WorkspaceMaterial } from './projectWorkspace.js'
 import { estimateChatTokens } from './promptChatContext.js'
 import { CHAT_PREPARATION, ChatPreparationError } from './promptChatPreparation.js'
@@ -129,7 +130,7 @@ test('preflight, cost retry and restarted execution use exactly the frozen sourc
   }
   const estimate = await estimatePromptChatTurn(repo, 'p1', 'c1', 'claude', 'Help', [], true, async () => null, options)
   assert.ok(estimate.contextHash)
-  assert.equal(estimate.outputTokens, 4_096)
+  assert.equal(estimate.outputTokens, 16_384)
   assert.doesNotMatch(JSON.stringify(estimate), /FROZEN_SOURCE/)
   text = 'CHANGED_SOURCE'
   const retry = await estimatePromptChatTurn(repo, 'p1', 'c1', 'claude', 'Help', [], true, async () => null, { ...options, contextHash: estimate.contextHash })
@@ -165,5 +166,105 @@ test('board memory off never loads project materials; old clients retain the old
   assert.deepEqual(estimate.contextSources, [])
   const legacy = await estimatePromptChatTurn(repo, 'p1', 'c1', 'claude', 'Help', [], false)
   assert.equal(legacy.contextHash, undefined)
-  assert.equal(legacy.outputTokens, 4_096, 'legacy estimates must cover the same output cap as actual chat jobs')
+  assert.equal(legacy.outputTokens, 16_384, 'legacy estimates must cover the same output cap as actual chat jobs')
+})
+
+test('board memory off skips the default folder loader but keeps the frozen handshake and refs', async t => {
+  const parent = path.resolve(serverRootDir, '../artifacts/.tmp')
+  await fs.mkdir(parent, { recursive: true })
+  const rootDir = await fs.mkdtemp(path.join(parent, 'context-default-off-test-'))
+  t.after(() => fs.rm(rootDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }))
+  const repo = new PromptChatRepository({ rootDir, now: () => 1, id: () => 'c1' })
+  await repo.createOrReuseEmpty('p1', 'gemini')
+  await repo.appendMessages('p1', 'c1', [{ id: 'prior', role: 'user', text: 'HISTORY_SENTINEL', createdAt: 1 }])
+
+  const marker = 'DEFAULT_FOLDER_SENTINEL'
+  const folderModule = await import('./workspaceFolder.js')
+  const prototype = WorkspaceFolderService.prototype as any
+  const original = prototype.readContext
+  let reads = 0
+  prototype.readContext = async () => {
+    reads += 1
+    return {
+      version: 1,
+      totalFiles: 1,
+      indexedFiles: 1,
+      truncated: false,
+      files: [{ path: 'secret.txt', kind: 'text', state: 'indexed', bytes: marker.length }],
+      chunks: [{ id: `file_${'0'.repeat(40)}`, path: 'secret.txt', checksum: 'a'.repeat(64), revision: 1, start: 0, text: marker }],
+    }
+  }
+  try {
+    const audio = { shapeId: 'audio-1', kind: 'audio' as const, label: 'Voice', src: '/media/voice.mp3' }
+    const off = await estimatePromptChatTurn(repo, 'p1', 'c1', 'gemini', 'Explain the refs', [audio], false, async () => {
+      assert.fail('board memory loader must stay off')
+    }, { enabled: true, profileLoader: async () => null })
+    assert.equal(reads, 0, 'the default loader branch must not read the selected folder')
+    assert.ok(off.contextHash)
+    assert.deepEqual(off.contextSources, [])
+    assert.match(off[CHAT_PREPARATION]!.prompt, /HISTORY_SENTINEL/u)
+    assert.doesNotMatch(off[CHAT_PREPARATION]!.prompt, /DEFAULT_FOLDER_SENTINEL/u)
+    assert.deepEqual(off[CHAT_PREPARATION]!.refs, [{ kind: 'audio', src: '/media/voice.mp3' }])
+
+    const enabled = await estimatePromptChatTurn(repo, 'p1', 'c1', 'gemini', 'Explain the refs', [], true, async () => null, {
+      enabled: true,
+      profileLoader: async () => null,
+      projectLoader: async () => ({ text: marker, sources: [] }),
+    })
+    assert.match(enabled[CHAT_PREPARATION]!.prompt, /DEFAULT_FOLDER_SENTINEL/u)
+
+    await assert.rejects(
+      estimatePromptChatTurn(repo, 'p1', 'c1', 'gemini', 'Explain the refs', [audio], false, async () => null, {
+        enabled: true,
+        profileLoader: async () => null,
+        contextHash: enabled.contextHash,
+      }),
+      ChatPreparationError,
+      'an ON preparation must not be reused after memory is turned OFF',
+    )
+    const replay = await estimatePromptChatTurn(repo, 'p1', 'c1', 'gemini', 'Explain the refs', [audio], false, async () => {
+      assert.fail('replaying a frozen OFF preparation must not reread the folder')
+    }, {
+      enabled: true,
+      profileLoader: async () => null,
+      contextHash: off.contextHash,
+    })
+    assert.equal(replay[CHAT_PREPARATION]!.prompt, off[CHAT_PREPARATION]!.prompt)
+    assert.equal(reads, 0)
+  } finally {
+    prototype.readContext = original
+  }
+})
+
+test('reasoning models receive the expanded output token cap while standard models keep 4096', async t => {
+  const rootDir = await fs.mkdtemp(path.resolve(serverRootDir, '../artifacts/.tmp/output-cap-test-'))
+  t.after(() => fs.rm(rootDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }))
+  let next = 0
+  const repo = new PromptChatRepository({ rootDir, now: () => Date.now(), id: () => `chat${++next}` })
+  const conversation = await repo.createOrReuseEmpty('cap-project', 'chatgpt')
+  const options = { enabled: true, profileLoader: async () => null, projectLoader: async () => ({ text: '', sources: [] }) }
+
+  const standard = await estimatePromptChatTurn(repo, 'cap-project', conversation.id, 'chatgpt', 'Hello', [], false, async () => null, options)
+  assert.equal(standard.outputTokens, 4_096)
+
+  const reasoning = await estimatePromptChatTurn(repo, 'cap-project', conversation.id, 'gemini', 'Hello', [], false, async () => null, options)
+  assert.equal(reasoning.outputTokens, 16_384)
+})
+
+test('loadProjectContext skips device folder scanning unless includeFolder is explicitly true', async () => {
+  const prototype = WorkspaceFolderService.prototype as any
+  const original = prototype.readContext
+  let calls = 0
+  prototype.readContext = async () => {
+    calls += 1
+    throw new Error('folder reading must remain opt-in')
+  }
+  try {
+    const context = await loadProjectContext('non-existent-board-for-default-skip', 'any query')
+    assert.equal(calls, 0)
+    assert.equal(context.text, '')
+    assert.deepEqual(context.sources, [])
+  } finally {
+    prototype.readContext = original
+  }
 })

@@ -16,7 +16,21 @@ import {
 import { pickWorkspaceFolder } from './workspaceFolderPicker.js'
 import { subscribeWorkspaceSources } from './workspaceSourceEvents.js'
 import { renameWorkspaceFile } from './workspaceFileRename.js'
+import { abortable, isAbortError } from './workspaceFolderSources.js'
 import { ProjectFolderReader } from './projectFolderReader.js'
+import { downloadExternalLinksToFolder, type FolderExternalLinkDownloadResult } from './folderExternalLinks.js'
+import {
+  assertSafeCanaiDir,
+  CANAI_EXTERNAL_REL_DIR,
+  CANAI_FOLDER_DIR,
+  CANAI_MANIFEST_NAME,
+  CANAI_MANIFEST_REL,
+  CANAI_MATERIALS_REL_DIR,
+  CANAI_SENTINEL_NAME,
+  CANAI_SENTINEL_REL,
+  isCanaiMetadataRel,
+  isCanaiRootEntry,
+} from './workspaceFolderLayout.js'
 import type { FolderReadProgress } from '../../packages/project-context/folder.js'
 
 export type WorkspaceFolderState = 'unselected' | 'ready' | 'missing' | 'error'
@@ -77,6 +91,7 @@ export interface WorkspaceFolderRootIdentity {
 type FolderRepository = Pick<ProjectWorkspaceRepository, 'get' | 'create'> & {
   patch(...args: Parameters<ProjectWorkspaceRepository['patch']>): Promise<WorkspaceMutation & { pending?: boolean }>
   subscribe(projectId: string, listener: () => void): () => void
+  subscribePeriodic?(projectId: string, listener: () => void): () => void
   acknowledged?(projectId: string): Promise<FolderAcknowledgment[]>
   syncStatus?(projectId: string): Promise<{ syncEdits: boolean; pendingEdits: number; offline: boolean }>
   syncSetting?(projectId: string, enabled: boolean): Promise<void>
@@ -94,7 +109,7 @@ export interface WorkspaceFolderServiceOptions {
   now?: () => number
   id?: () => string
   tokenTtlMs?: number
-  exportSources?: (projectId: string, folder: string) => Promise<void>
+  exportSources?: (projectId: string, folder: string, signal?: AbortSignal) => Promise<void>
   importDocuments?: (projectId: string, folder: string) => Promise<void>
 }
 
@@ -146,7 +161,6 @@ interface StableTextFile {
 }
 
 const REGISTRY_VERSION = 1
-const SENTINEL = '.canai-project-folder.json'
 const MAX_TITLE = 200
 const MAX_TEXT_CHARS = 1_000_000
 const MAX_FILE_BYTES = MAX_TEXT_CHARS * 4
@@ -221,7 +235,7 @@ function ignoredName(name: string): boolean {
 function safeRelative(value: string): string | null {
   if (!value || path.isAbsolute(value)) return null
   const normalizedPath = path.normalize(value)
-  if (normalizedPath === SENTINEL || normalizedPath.split(/[\\/]/u).some((part) => part === '..' || part.startsWith('.'))) return null
+  if (isCanaiMetadataRel(normalizedPath) || normalizedPath.split(/[\\/]/u).some((part) => part === '..' || part.startsWith('.'))) return null
   return normalizedPath
 }
 
@@ -240,12 +254,13 @@ export class WorkspaceFolderService {
   private readonly now: () => number
   private readonly id: () => string
   private readonly tokenTtlMs: number
-  private readonly exportSources?: (projectId: string, folder: string) => Promise<void>
+  private readonly exportSources?: (projectId: string, folder: string, signal?: AbortSignal) => Promise<void>
   private readonly importDocuments?: (projectId: string, folder: string) => Promise<void>
   private readonly tokens = new Map<string, FolderToken>()
   private readonly locks = new Map<string, Promise<void>>()
+  private readonly bindingLocks = new Map<string, Promise<void>>()
   private registryLock: Promise<void> = Promise.resolve()
-  private bindingLock: Promise<void> = Promise.resolve()
+  private ownershipLock: Promise<void> = Promise.resolve()
   private started = false
   private startPromise: Promise<void> | null = null
   private stopSources: (() => void) | null = null
@@ -253,6 +268,7 @@ export class WorkspaceFolderService {
   private readonly watchers = new Map<string, FSWatcher>()
   private readonly timers = new Map<string, NodeJS.Timeout>()
   private readonly backgroundSyncs = new Map<string, Promise<void>>()
+  private readonly syncAborts = new Map<string, AbortController>()
   private readonly syncRequested = new Set<string>()
   private folderReader?: ProjectFolderReader
 
@@ -279,18 +295,21 @@ export class WorkspaceFolderService {
     for (const stop of this.subscriptions.values()) stop()
     for (const watcher of this.watchers.values()) watcher.close()
     for (const timer of this.timers.values()) clearTimeout(timer)
+    for (const controller of this.syncAborts.values()) controller.abort()
     this.subscriptions.clear()
     this.watchers.clear()
     this.timers.clear()
+    this.syncAborts.clear()
   }
 
-  private schedule(projectId: string): void {
+  private schedule(projectId: string, repeatIfBusy = true): void {
     if (!this.started) return
+    if (!repeatIfBusy && this.backgroundSyncs.has(projectId)) return
     const previous = this.timers.get(projectId)
     if (previous) clearTimeout(previous)
     const timer = setTimeout(() => {
       this.timers.delete(projectId)
-      void this.requestSync(projectId, true).catch(() => undefined)
+      void this.requestSync(projectId, repeatIfBusy).catch(() => undefined)
     }, 300)
     timer.unref()
     this.timers.set(projectId, timer)
@@ -300,7 +319,12 @@ export class WorkspaceFolderService {
     this.subscriptions.get(binding.projectId)?.()
     this.watchers.get(binding.projectId)?.close()
     this.watchers.delete(binding.projectId)
-    this.subscriptions.set(binding.projectId, this.repository.subscribe(binding.projectId, () => this.schedule(binding.projectId)))
+    const stopChanges = this.repository.subscribe(binding.projectId, () => this.schedule(binding.projectId, true))
+    const stopPeriodic = this.repository.subscribePeriodic?.(binding.projectId, () => this.schedule(binding.projectId, false))
+    this.subscriptions.set(binding.projectId, () => {
+      stopChanges()
+      stopPeriodic?.()
+    })
     if (await this.rootState(binding) !== 'ready') return
     try {
       const watcher = watch(binding.path, { recursive: true }, (_event, filename) => {
@@ -329,9 +353,9 @@ export class WorkspaceFolderService {
       const { importFolderDocuments } = await import('./workspaceFolderDocuments.js')
       await importFolderDocuments(projectId, folder)
     })
-    this.exportSources = options.exportSources ?? (options.dataRoot ? undefined : async (projectId, folder) => {
+    this.exportSources = options.exportSources ?? (options.dataRoot ? undefined : async (projectId, folder, signal) => {
       const { localFolderProjectExporter } = await import('./workspaceFolderSources.js')
-      await localFolderProjectExporter.sync(projectId, folder)
+      await localFolderProjectExporter.sync(projectId, folder, signal)
     })
   }
 
@@ -375,8 +399,28 @@ export class WorkspaceFolderService {
     }
   }
 
+  private async withProjectBindingLock<T>(projectId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.bindingLocks.get(projectId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => { release = resolve })
+    this.bindingLocks.set(projectId, current)
+    await previous
+    try { return await operation() } finally {
+      release()
+      if (this.bindingLocks.get(projectId) === current) this.bindingLocks.delete(projectId)
+    }
+  }
+
+  private async withOwnershipLock<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = this.ownershipLock
+    let release!: () => void
+    this.ownershipLock = new Promise<void>((resolve) => { release = resolve })
+    await previous
+    try { return await operation() } finally { release() }
+  }
+
   /**
-   * Hold the same process-wide binding gate used by bind/rebind while a
+   * Hold the same per-board binding gate used by bind/rebind while a
    * previously admitted operation touches the selected folder.  This closes
    * the gap between a final assertBinding call and the actual filesystem
    * mutation: a rebind cannot swap the approved root in that interval.
@@ -385,16 +429,10 @@ export class WorkspaceFolderService {
     if (expected.projectId !== projectId) {
       throw new WorkspaceError('The approved project folder belongs to another board', 409, 'WORKSPACE_FOLDER_REBOUND')
     }
-    const previous = this.bindingLock
-    let release!: () => void
-    this.bindingLock = new Promise<void>(resolve => { release = resolve })
-    await previous
-    try {
+    return this.withProjectBindingLock(projectId, async () => {
       await this.assertBinding(projectId, expected)
-      return await operation()
-    } finally {
-      release()
-    }
+      return operation()
+    })
   }
 
   private validateProject(projectId: string): void {
@@ -431,7 +469,7 @@ export class WorkspaceFolderService {
   private async rootState(binding: FolderBinding): Promise<'ready' | 'missing' | 'error'> {
     try {
       await this.validateCandidate(binding.path)
-      const marker = await readJson<FolderSentinel>(path.join(binding.path, SENTINEL))
+      const marker = await this.readSentinelFile(binding.path)
       if (!marker || marker.version !== 1 || marker.projectId !== binding.projectId || marker.ownerId !== this.ownerId || !marker.materials) return 'error'
       return 'ready'
     } catch (error) {
@@ -478,6 +516,26 @@ export class WorkspaceFolderService {
     return this.folderReader.read(folder, projectId, query, progress)
   }
 
+  async downloadExternalLinks(
+    projectId: string,
+    linkIds: readonly string[],
+    downloader: typeof downloadExternalLinksToFolder = downloadExternalLinksToFolder,
+  ): Promise<{ ok: boolean; savedDir: string; results: FolderExternalLinkDownloadResult[] }> {
+    // Cloud boards use readOnly: true to stop local edits from auto-publishing
+    // to shared team storage; explicit user-confirmed link downloads still write
+    // strictly locally into <folder>/CanAI/External/ under captureBinding/assertBinding.
+    const captured = await this.captureBinding(projectId)
+    this.folderReader ??= new ProjectFolderReader(path.join(this.dataRoot, 'assistant-folder-cache'))
+    const links = await this.folderReader.resolveExternalLinks(captured.root, projectId, linkIds)
+    const root = await this.assertBinding(projectId, captured)
+    const results = await downloader({ folderRoot: root, links })
+    return {
+      ok: results.some(item => item.status !== 'error'),
+      savedDir: CANAI_EXTERNAL_REL_DIR,
+      results,
+    }
+  }
+
   async browse(projectId: string): Promise<{ cancelled: true } | WorkspaceFolderSelection> {
     this.validateProject(projectId)
     if (!this.supported()) throw new WorkspaceError('Native project-folder binding is unavailable on this device', 503, 'WORKSPACE_FOLDER_UNAVAILABLE')
@@ -485,17 +543,35 @@ export class WorkspaceFolderService {
     if (!selected) return { cancelled: true }
     const folder = await this.validateCandidate(selected)
     const selectionId = `folder_${this.id().replace(/[^A-Za-z0-9_-]/gu, '')}`
+    const now = this.now()
+    for (const [id, token] of this.tokens) {
+      if (token.expiresAt <= now) this.tokens.delete(id)
+    }
     this.tokens.set(selectionId, {
       projectId,
       path: folder,
       displayName: path.basename(folder),
-      expiresAt: this.now() + this.tokenTtlMs,
+      expiresAt: now + this.tokenTtlMs,
     })
     return { selectionId, path: folder, displayName: path.basename(folder) }
   }
 
+  private async readSentinelFile(folder: string): Promise<FolderSentinel | null> {
+    let canaiDir: string | null
+    try {
+      canaiDir = await assertSafeCanaiDir(folder, false, this.platform)
+    } catch {
+      throw new WorkspaceError('Folder metadata must not be a symbolic link', 409, 'WORKSPACE_FOLDER_INVALID')
+    }
+    if (canaiDir) {
+      const value = await readJson<FolderSentinel>(path.join(folder, CANAI_SENTINEL_REL))
+      if (value) return value
+    }
+    return readJson<FolderSentinel>(path.join(folder, CANAI_SENTINEL_NAME))
+  }
+
   private async readSentinel(folder: string): Promise<FolderSentinel> {
-    const value = await readJson<FolderSentinel>(path.join(folder, SENTINEL))
+    const value = await this.readSentinelFile(folder)
     if (!value || value.version !== 1 || typeof value.projectId !== 'string' || !value.materials || Array.isArray(value.materials)
       || typeof value.materials !== 'object' || Object.keys(value.materials).length > MAX_FILES
       || Object.values(value.materials).some(item => !item || typeof item.relativePath !== 'string' || !safeRelative(item.relativePath)
@@ -506,21 +582,47 @@ export class WorkspaceFolderService {
   }
 
   private async writeSentinel(folder: string, marker: FolderSentinel): Promise<void> {
-    await writeAtomic(path.join(folder, SENTINEL), marker)
+    try {
+      await assertSafeCanaiDir(folder, true, this.platform)
+    } catch {
+      throw new WorkspaceError('Folder metadata must not be a symbolic link', 409, 'WORKSPACE_FOLDER_INVALID')
+    }
+    await writeAtomic(path.join(folder, CANAI_SENTINEL_REL), marker)
+    const legacyFile = path.join(folder, CANAI_SENTINEL_NAME)
+    try {
+      const info = await fs.lstat(legacyFile)
+      if (!info.isSymbolicLink() && info.isFile()) {
+        const legacy = await readJson<FolderSentinel>(legacyFile).catch(() => null)
+        if (legacy && legacy.projectId === marker.projectId && legacy.ownerId === marker.ownerId) {
+          await fs.rm(legacyFile, { force: true })
+        }
+      }
+    } catch (error) {
+      if (!isNotFound(error)) throw error
+    }
   }
 
   private async ensureOwnership(projectId: string, folder: string, registry: FolderRegistry): Promise<void> {
-    const existingMarker = await readJson<FolderSentinel>(path.join(folder, SENTINEL))
-    if (existingMarker && existingMarker.ownerId !== this.ownerId) throw new WorkspaceError('This folder belongs to another account', 409, 'WORKSPACE_FOLDER_OWNED')
+    let canaiDir: string | null
+    try {
+      canaiDir = await assertSafeCanaiDir(folder, false, this.platform)
+    } catch {
+      throw new WorkspaceError('Folder metadata must not be a symbolic link', 409, 'WORKSPACE_FOLDER_INVALID')
+    }
+    const candidates = [
+      ...(canaiDir ? [await readJson<FolderSentinel>(path.join(folder, CANAI_SENTINEL_REL))] : []),
+      await readJson<FolderSentinel>(path.join(folder, CANAI_SENTINEL_NAME)),
+    ]
+    for (const existingMarker of candidates) {
+      if (!existingMarker) continue
+      if (existingMarker.ownerId !== this.ownerId) throw new WorkspaceError('This folder belongs to another account', 409, 'WORKSPACE_FOLDER_OWNED')
+      if (existingMarker.projectId !== projectId) throw new WorkspaceError('This folder is already owned by another board', 409, 'WORKSPACE_FOLDER_OWNED')
+    }
     for (const binding of Object.values(registry.bindings)) {
       if (binding.projectId === projectId) continue
       if (within(binding.path, folder, this.platform) || within(folder, binding.path, this.platform)) {
         throw new WorkspaceError('This folder is already owned by another board', 409, 'WORKSPACE_FOLDER_OWNED')
       }
-    }
-    const marker = await readJson<FolderSentinel>(path.join(folder, SENTINEL))
-    if (marker && marker.projectId !== projectId) {
-      throw new WorkspaceError('This folder is already owned by another board', 409, 'WORKSPACE_FOLDER_OWNED')
     }
   }
 
@@ -529,84 +631,125 @@ export class WorkspaceFolderService {
     const mappings: Record<string, FolderMaterialMapping> = {}
     for (const material of manifest.materials) {
       const extension = material.format === 'markdown' ? '.md' : '.txt'
-      let relative = `${material.id}${extension}`
+      let relative = `${CANAI_MATERIALS_REL_DIR}/${material.id}${extension}`
       let suffix = 0
       while (true) {
         const candidate = path.join(folder, relative)
         const existing = await this.stableFile(candidate)
         if (existing === null || (existing !== 'skip' && existing.checksum === material.checksum)) break
         suffix += 1
-        relative = `${material.id}-canai${suffix === 1 ? '' : `-${suffix}`}${extension}`
+        relative = `${CANAI_MATERIALS_REL_DIR}/${material.id}-canai${suffix === 1 ? '' : `-${suffix}`}${extension}`
       }
       mappings[material.id] = { relativePath: relative, checksum: material.checksum, revision: material.revision }
     }
     return mappings
   }
 
+  private abortBusySyncIfNeeded(projectId: string): void {
+    if (!this.backgroundSyncs.has(projectId)) return
+    this.syncRequested.delete(projectId)
+    const timer = this.timers.get(projectId)
+    if (timer) {
+      clearTimeout(timer)
+      this.timers.delete(projectId)
+    }
+    this.syncAborts.get(projectId)?.abort()
+    throw new WorkspaceError('Project files are still being copied. Try again when copying finishes.', 409, 'WORKSPACE_FOLDER_BUSY')
+  }
+
+  private async commitFolderBinding(projectId: string, candidatePath: string, registry: FolderRegistry, boundAt?: number): Promise<FolderBinding> {
+    const folder = await this.validateCandidate(candidatePath)
+    await this.ensureOwnership(projectId, folder, registry)
+    const markerFile = await this.readSentinelFile(folder)
+    const marker = markerFile ? await this.readSentinel(folder) : null
+    const mappings = marker?.projectId === projectId ? marker.materials : await this.initialMappings(projectId, folder)
+    const now = this.now()
+    await this.writeSentinel(folder, {
+      version: 1,
+      ...(this.ownerId ? { ownerId: this.ownerId } : {}),
+      projectId,
+      createdAt: marker?.createdAt ?? now,
+      updatedAt: now,
+      materials: mappings,
+    })
+    const nextBinding: FolderBinding = {
+      projectId,
+      path: folder,
+      bindingId: `binding_${randomUUID()}`,
+      displayName: path.basename(folder),
+      boundAt: boundAt ?? registry.bindings[projectId]?.boundAt ?? now,
+      initialSyncPending: true,
+    }
+    await this.updateRegistry((next) => { next.bindings[projectId] = nextBinding })
+    return nextBinding
+  }
+
+  private async finishBindingSync(projectId: string, binding: FolderBinding, background: boolean): Promise<WorkspaceFolderStatus> {
+    if (background) {
+      if (this.started) await this.observe(binding)
+      return this.requestSync(projectId)
+    }
+    const status = await this.syncInternal(projectId, binding, true)
+    if (this.started) await this.observe(binding)
+    return status
+  }
+
   async bind(projectId: string, selectionId: unknown, options: { background?: boolean } = {}): Promise<WorkspaceFolderStatus> {
     this.validateProject(projectId)
     if (typeof selectionId !== 'string' || !selectionId) throw new WorkspaceError('A folder selection is required', 400, 'WORKSPACE_FOLDER_SELECTION_INVALID')
-    const token = this.tokens.get(selectionId)
-    this.tokens.delete(selectionId)
-    if (!token || token.projectId !== projectId || token.expiresAt <= this.now()) {
-      throw new WorkspaceError('The folder selection expired or belongs to another board', 409, 'WORKSPACE_FOLDER_SELECTION_INVALID')
+    const validateSelection = () => {
+      const token = this.tokens.get(selectionId)
+      if (!token || token.projectId !== projectId || token.expiresAt <= this.now()) {
+        throw new WorkspaceError('The folder selection expired or belongs to another board', 409, 'WORKSPACE_FOLDER_SELECTION_INVALID')
+      }
+      return token
     }
-    const assertIdle = () => {
-      if (this.backgroundSyncs.has(projectId)) throw new WorkspaceError('Project files are still being copied. Try again when copying finishes.', 409, 'WORKSPACE_FOLDER_BUSY')
-    }
-    assertIdle()
-    const previousBinding = this.bindingLock
-    let releaseBinding!: () => void
-    this.bindingLock = new Promise<void>(resolve => { releaseBinding = resolve })
-    await previousBinding
-    try { return await this.locked(projectId, async () => {
-      assertIdle()
-      const folder = await this.validateCandidate(token.path)
-      const registry = await this.readRegistry()
-      await this.ensureOwnership(projectId, folder, registry)
-      const markerFile = await readJson<FolderSentinel>(path.join(folder, SENTINEL))
-      const marker = markerFile ? await this.readSentinel(folder) : null
-      const mappings = marker?.projectId === projectId ? marker.materials : await this.initialMappings(projectId, folder)
-      const now = this.now()
-      await this.writeSentinel(folder, {
-        version: 1,
-        ...(this.ownerId ? { ownerId: this.ownerId } : {}),
-        projectId,
-        createdAt: marker?.createdAt ?? now,
-        updatedAt: now,
-        materials: mappings,
+    validateSelection()
+    this.abortBusySyncIfNeeded(projectId)
+    return this.withProjectBindingLock(projectId, () => this.locked(projectId, async () => {
+      validateSelection()
+      this.abortBusySyncIfNeeded(projectId)
+      const binding = await this.withOwnershipLock(async () => {
+        const token = validateSelection()
+        const registry = await this.readRegistry()
+        const nextBinding = await this.commitFolderBinding(projectId, token.path, registry)
+        this.tokens.delete(selectionId)
+        return nextBinding
       })
-      const binding: FolderBinding = {
-        projectId,
-        path: folder,
-        bindingId: `binding_${randomUUID()}`,
-        displayName: path.basename(folder),
-        boundAt: registry.bindings[projectId]?.boundAt ?? now,
-        initialSyncPending: true,
-      }
-      registry.bindings[projectId] = binding
-      await this.updateRegistry((next) => { next.bindings[projectId] = binding })
-      if (options.background) {
-        if (this.started) await this.observe(binding)
-        return this.requestSync(projectId)
-      }
-      const status = await this.syncInternal(projectId, binding, true)
-      if (this.started) await this.observe(binding)
-      return status
-    }) } finally { releaseBinding() }
+      return this.finishBindingSync(projectId, binding, options.background === true)
+    }))
   }
 
-  private async stableFile(file: string): Promise<StableTextFile | 'skip' | null> {
+  async reconnect(projectId: string, options: { background?: boolean } = {}): Promise<WorkspaceFolderStatus> {
+    this.validateProject(projectId)
+    const initialRegistry = await this.readRegistry()
+    if (!initialRegistry.bindings[projectId]) throw new WorkspaceError('No project folder is bound', 404, 'WORKSPACE_FOLDER_NOT_SELECTED')
+    this.abortBusySyncIfNeeded(projectId)
+    return this.withProjectBindingLock(projectId, () => this.locked(projectId, async () => {
+      this.abortBusySyncIfNeeded(projectId)
+      const binding = await this.withOwnershipLock(async () => {
+        const registry = await this.readRegistry()
+        const existing = registry.bindings[projectId]
+        if (!existing) throw new WorkspaceError('No project folder is bound', 404, 'WORKSPACE_FOLDER_NOT_SELECTED')
+        return this.commitFolderBinding(projectId, existing.path, registry, existing.boundAt)
+      })
+      return this.finishBindingSync(projectId, binding, options.background === true)
+    }))
+  }
+
+  private async stableFile(file: string, signal?: AbortSignal): Promise<StableTextFile | 'skip' | null> {
+    signal?.throwIfAborted()
     const format = formatForFile(file)
     if (!format) return null
     try {
-      const first = await fs.lstat(file)
+      const first = await abortable(fs.lstat(file), signal)
       if (first.isSymbolicLink() || !first.isFile() || first.size > MAX_FILE_BYTES) return 'skip'
-      const text = await fs.readFile(file, 'utf8')
-      const second = await fs.lstat(file)
+      const text = await abortable(fs.readFile(file, { encoding: 'utf8', signal }), signal)
+      const second = await abortable(fs.lstat(file), signal)
       if (second.isSymbolicLink() || second.size !== first.size || second.mtimeMs !== first.mtimeMs || text.length > MAX_TEXT_CHARS) return 'skip'
       return { text, format, checksum: checksum(text) }
     } catch (error) {
+      if (isAbortError(error, signal)) throw error
       return isNotFound(error) ? null : 'skip'
     }
   }
@@ -617,7 +760,7 @@ export class WorkspaceFolderService {
     try { entries = await fs.readdir(directory, { withFileTypes: true }) } catch { return result }
     for (const entry of entries) {
       if (ignoredName(entry.name) || result.length >= MAX_FILES) continue
-      if (entry.isDirectory() && ['conversations', 'memory'].includes(entry.name.toLowerCase())) continue
+      if (entry.isDirectory() && ((depth === 0 && isCanaiRootEntry(entry.name)) || ['conversations', 'memory'].includes(entry.name.toLowerCase()))) continue
       const file = path.join(directory, entry.name)
       if (entry.isSymbolicLink()) continue
       if (entry.isDirectory()) await this.scanFiles(folder, file, depth + 1, result)
@@ -645,158 +788,203 @@ export class WorkspaceFolderService {
     return file
   }
 
-  private async syncInternal(projectId: string, binding: FolderBinding, createMissing: boolean): Promise<WorkspaceFolderStatus> {
-    let folder: string
-    try { folder = await this.validateCandidate(binding.path) } catch (error) {
-      const missing = error instanceof WorkspaceError && error.code === 'WORKSPACE_FOLDER_MISSING'
-      return this.statusFrom(binding, missing ? 'missing' : 'error')
-    }
-    let marker: FolderSentinel
-    try { marker = await this.readSentinel(folder) } catch (error) {
-      binding.lastError = error instanceof Error ? error.message : 'Project-folder metadata is invalid'
-      await this.updateRegistry((registry) => { registry.bindings[projectId] = binding })
-      return this.statusFrom(binding, 'error')
-    }
-    if (marker.projectId !== projectId || marker.ownerId !== this.ownerId) throw new WorkspaceError('This folder is already owned by another board or account', 409, 'WORKSPACE_FOLDER_OWNED')
-    const manifest = await this.repository.get(projectId)
-    const mappings = { ...marker.materials }
-    for (const acknowledgment of await this.repository.acknowledged?.(projectId) ?? []) {
-      const mapping = mappings[acknowledgment.id]
-      if (mapping?.revision === acknowledgment.baseRevision && mapping.checksum === acknowledgment.baseChecksum) {
-        mappings[acknowledgment.id] = { ...mapping, checksum: acknowledgment.checksum, revision: acknowledgment.revision }
+  private async syncInternal(projectId: string, binding: FolderBinding, createMissing: boolean, signal?: AbortSignal): Promise<WorkspaceFolderStatus> {
+    const abortedStatus = async (): Promise<WorkspaceFolderStatus> => ({
+      ...this.statusFrom(binding, binding.lastError ? 'error' : 'ready'),
+      ...await this.repository.syncStatus?.(projectId),
+    })
+    try {
+      signal?.throwIfAborted()
+      let folder: string
+      try { folder = await abortable(this.validateCandidate(binding.path), signal) } catch (error) {
+        if (isAbortError(error, signal)) throw error
+        const missing = error instanceof WorkspaceError && error.code === 'WORKSPACE_FOLDER_MISSING'
+        return this.statusFrom(binding, missing ? 'missing' : 'error')
       }
-    }
-    const syncState = await this.repository.syncStatus?.(projectId)
-    const canPublish = !this.readOnly || syncState?.syncEdits === true
-    const errors: string[] = []
-    const conflicts: string[] = []
-    const pathKey = (value: string) => this.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value)
-    const knownPaths = new Set(Object.values(mappings).map((item) => pathKey(item.relativePath)))
-    const exports = await readJson<{ projectId: string; files: Record<string, { path: string }> }>(path.join(folder, '.canai-project-files.json'))
-    if (exports?.projectId === projectId && exports.files && typeof exports.files === 'object') {
-      for (const entry of Object.values(exports.files)) if (entry && typeof entry.path === 'string') knownPaths.add(pathKey(entry.path))
-    }
-    for (const material of manifest.materials) {
-      const mapping = mappings[material.id]
-      if (!mapping) continue
-      const file = await this.mappedPath(folder, mapping.relativePath)
-      const read = await this.stableFile(file)
-      if (!read || read === 'skip') {
-        if (read === 'skip') errors.push(`Skipped unstable or unreadable file: ${mapping.relativePath}`)
-        else if (!createMissing) errors.push(`Projected file is missing: ${mapping.relativePath}`)
-        continue
+      let marker: FolderSentinel
+      try { marker = await abortable(this.readSentinel(folder), signal) } catch (error) {
+        if (isAbortError(error, signal)) throw error
+        binding.lastError = error instanceof Error ? error.message : 'Project-folder metadata is invalid'
+        await this.updateRegistry((registry) => { registry.bindings[projectId] = binding })
+        return this.statusFrom(binding, 'error')
       }
-      if (read.checksum === mapping.checksum) {
-        continue
-      }
-      if (read.checksum === material.checksum) {
-        mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
-        continue
-      }
-      if (material.checksum !== mapping.checksum) {
-        conflicts.push(material.id)
-        continue
-      }
-      if (!canPublish) { conflicts.push(material.id); continue }
-      try {
-        const result = await this.repository.patch(projectId, material.id, {
-          requestId: `folder_${material.id.slice(0, 75)}_${material.revision}_${read.checksum.slice(0, 40)}`,
-          expectedRevision: material.revision,
-          patch: { text: read.text },
-        })
-        if (!result.pending) mappings[material.id] = { ...mapping, checksum: result.material.checksum, revision: result.material.revision }
-      } catch (error) {
-        if (Number((error as { status?: number }).status) === 409) conflicts.push(material.id)
-        else errors.push(`Could not import ${mapping.relativePath}`)
-      }
-    }
-    let current = await this.repository.get(projectId)
-    const files = this.readOnly || !this.discoverExternalFiles ? [] : await this.scanFiles(folder)
-    for (const file of files) {
-      const relative = path.normalize(path.relative(folder, file))
-      if (knownPaths.has(pathKey(relative))) continue
-      const read = await this.stableFile(file)
-      if (!read || read === 'skip') {
-        if (read === 'skip') errors.push(`Skipped unstable or unreadable file: ${relative}`)
-        continue
-      }
-      try {
-        const created = await this.repository.create(projectId, {
-          requestId: `folder_import_${checksum(relative).slice(0, 20)}_${read.checksum.slice(0, 40)}`,
-          title: titleForFile(file),
-          kind: 'note',
-          format: read.format,
-          text: read.text,
-        })
-        mappings[created.material.id] = { relativePath: relative, checksum: created.material.checksum, revision: created.material.revision }
-        knownPaths.add(pathKey(relative))
-      } catch {
-        errors.push(`Could not import ${relative}`)
-      }
-    }
-    current = await this.repository.get(projectId)
-    for (const material of current.materials) {
-      let mapping = mappings[material.id]
-      if (!mapping) {
-        const extension = material.format === 'markdown' ? '.md' : '.txt'
-        let suffix = 0
-        let relative: string
-        do { relative = `${material.id}${suffix ? `-canai-${suffix}` : ''}${extension}`; suffix++ }
-        while (await fs.lstat(path.join(folder, relative)).catch(error => isNotFound(error) ? null : Promise.reject(error)))
-        mapping = { relativePath: relative, checksum: material.checksum, revision: material.revision }
-        const file = await this.mappedPath(folder, relative)
-        await fs.writeFile(file, material.text, { encoding: 'utf8', flag: 'wx' })
-        mappings[material.id] = mapping
-        continue
-      }
-      const file = await this.mappedPath(folder, mapping.relativePath)
-      const read = await this.stableFile(file)
-      if (!read || read === 'skip') {
-        if (!read && createMissing) {
-          await fs.mkdir(path.dirname(file), { recursive: true })
-          await fs.writeFile(file, material.text, 'utf8')
-          mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
+      if (marker.projectId !== projectId || marker.ownerId !== this.ownerId) throw new WorkspaceError('This folder is already owned by another board or account', 409, 'WORKSPACE_FOLDER_OWNED')
+      const manifest = await abortable(this.repository.get(projectId), signal)
+      const mappings = { ...marker.materials }
+      for (const acknowledgment of await abortable(this.repository.acknowledged?.(projectId) ?? Promise.resolve([]), signal)) {
+        const mapping = mappings[acknowledgment.id]
+        if (mapping?.revision === acknowledgment.baseRevision && mapping.checksum === acknowledgment.baseChecksum) {
+          mappings[acknowledgment.id] = { ...mapping, checksum: acknowledgment.checksum, revision: acknowledgment.revision }
         }
-        continue
       }
-      if (read.checksum === material.checksum) {
-        mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
-      } else if (read.checksum === mapping.checksum) {
-        await writeAtomic(file, material.text)
-        mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
-      } else if (material.checksum !== mapping.checksum) {
-        conflicts.push(material.id)
+      const syncState = await abortable(this.repository.syncStatus?.(projectId) ?? Promise.resolve(undefined), signal)
+      const canPublish = !this.readOnly || syncState?.syncEdits === true
+      const errors: string[] = []
+      const conflicts: string[] = []
+      const pathKey = (value: string) => this.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value)
+      const knownPaths = new Set(Object.values(mappings).map((item) => pathKey(item.relativePath)))
+      const canaiManifestDir = await abortable(assertSafeCanaiDir(folder, false, this.platform).catch(() => null), signal)
+      const exports = (canaiManifestDir
+        ? await abortable(readJson<{ projectId: string; files: Record<string, { path: string }> }>(path.join(folder, CANAI_MANIFEST_REL)), signal)
+        : null)
+        ?? await abortable(readJson<{ projectId: string; files: Record<string, { path: string }> }>(path.join(folder, CANAI_MANIFEST_NAME)), signal)
+      if (exports?.projectId === projectId && exports.files && typeof exports.files === 'object') {
+        for (const entry of Object.values(exports.files)) if (entry && typeof entry.path === 'string') knownPaths.add(pathKey(entry.path))
       }
+      let patched = false
+      for (const material of manifest.materials) {
+        signal?.throwIfAborted()
+        const mapping = mappings[material.id]
+        if (!mapping) continue
+        const file = await abortable(this.mappedPath(folder, mapping.relativePath), signal)
+        const read = await this.stableFile(file, signal)
+        if (!read || read === 'skip') {
+          if (read === 'skip') errors.push(`Skipped unstable or unreadable file: ${mapping.relativePath}`)
+          else if (!createMissing) errors.push(`Projected file is missing: ${mapping.relativePath}`)
+          continue
+        }
+        if (read.checksum === mapping.checksum) {
+          continue
+        }
+        if (read.checksum === material.checksum) {
+          mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
+          continue
+        }
+        if (material.checksum !== mapping.checksum) {
+          conflicts.push(material.id)
+          continue
+        }
+        if (!canPublish) { conflicts.push(material.id); continue }
+        try {
+          const result = await abortable(this.repository.patch(projectId, material.id, {
+            requestId: `folder_${material.id.slice(0, 75)}_${material.revision}_${read.checksum.slice(0, 40)}`,
+            expectedRevision: material.revision,
+            patch: { text: read.text },
+          }), signal)
+          if (!result.pending) {
+            mappings[material.id] = { ...mapping, checksum: result.material.checksum, revision: result.material.revision }
+            patched = true
+          }
+        } catch (error) {
+          if (isAbortError(error, signal)) throw error
+          if (Number((error as { status?: number }).status) === 409) conflicts.push(material.id)
+          else errors.push(`Could not import ${mapping.relativePath}`)
+        }
+      }
+      let current = patched ? await abortable(this.repository.get(projectId), signal) : manifest
+      const files = this.readOnly || !this.discoverExternalFiles ? [] : await abortable(this.scanFiles(folder), signal)
+      let createdAny = false
+      for (const file of files) {
+        signal?.throwIfAborted()
+        const relative = path.normalize(path.relative(folder, file))
+        if (knownPaths.has(pathKey(relative))) continue
+        const read = await this.stableFile(file, signal)
+        if (!read || read === 'skip') {
+          if (read === 'skip') errors.push(`Skipped unstable or unreadable file: ${relative}`)
+          continue
+        }
+        try {
+          const created = await abortable(this.repository.create(projectId, {
+            requestId: `folder_import_${checksum(relative).slice(0, 20)}_${read.checksum.slice(0, 40)}`,
+            title: titleForFile(file),
+            kind: 'note',
+            format: read.format,
+            text: read.text,
+          }), signal)
+          mappings[created.material.id] = { relativePath: relative, checksum: created.material.checksum, revision: created.material.revision }
+          knownPaths.add(pathKey(relative))
+          createdAny = true
+        } catch (error) {
+          if (isAbortError(error, signal)) throw error
+          errors.push(`Could not import ${relative}`)
+        }
+      }
+      if (createdAny) current = await abortable(this.repository.get(projectId), signal)
+      for (const material of current.materials) {
+        signal?.throwIfAborted()
+        let mapping = mappings[material.id]
+        if (!mapping) {
+          const extension = material.format === 'markdown' ? '.md' : '.txt'
+          let suffix = 0
+          let relative: string
+          do {
+            signal?.throwIfAborted()
+            relative = `${CANAI_MATERIALS_REL_DIR}/${material.id}${suffix ? `-canai-${suffix}` : ''}${extension}`; suffix++
+          }
+          while (await abortable(fs.lstat(path.join(folder, relative)).catch(error => isNotFound(error) ? null : Promise.reject(error)), signal))
+          mapping = { relativePath: relative, checksum: material.checksum, revision: material.revision }
+          await abortable(this.mappedPath(folder, relative), signal)
+          await abortable(fs.mkdir(path.join(folder, CANAI_MATERIALS_REL_DIR), { recursive: true }), signal)
+          const file = await abortable(this.mappedPath(folder, relative), signal)
+          await abortable(fs.writeFile(file, material.text, { encoding: 'utf8', flag: 'wx' }), signal)
+          mappings[material.id] = mapping
+          continue
+        }
+        const file = await abortable(this.mappedPath(folder, mapping.relativePath), signal)
+        const read = await this.stableFile(file, signal)
+        if (!read || read === 'skip') {
+          if (!read && createMissing) {
+            await abortable(fs.mkdir(path.dirname(file), { recursive: true }), signal)
+            await abortable(fs.writeFile(file, material.text, 'utf8'), signal)
+            mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
+          }
+          continue
+        }
+        if (read.checksum === material.checksum) {
+          mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
+        } else if (read.checksum === mapping.checksum) {
+          await abortable(writeAtomic(file, material.text), signal)
+          mappings[material.id] = { ...mapping, checksum: material.checksum, revision: material.revision }
+        } else if (material.checksum !== mapping.checksum) {
+          conflicts.push(material.id)
+        }
+      }
+      if (!this.readOnly && this.discoverExternalFiles && this.importDocuments) {
+        signal?.throwIfAborted()
+        try { await abortable(this.importDocuments(projectId, folder), signal) }
+        catch (error) {
+          if (isAbortError(error, signal)) throw error
+          errors.push(error instanceof Error ? error.message : 'Could not import project documents')
+        }
+      }
+      if (this.exportSources && !(await abortable(this.repository.syncStatus?.(projectId) ?? Promise.resolve(undefined), signal))?.offline) {
+        signal?.throwIfAborted()
+        try { await this.exportSources(projectId, folder, signal) }
+        catch (error) {
+          if (isAbortError(error, signal)) throw error
+          errors.push(error instanceof Error ? error.message : 'Could not copy project files')
+        }
+      }
+      const now = this.now()
+      binding.conflicts = []
+      for (const id of [...new Set(conflicts)].slice(0, 20)) {
+        const material = current.materials.find(item => item.id === id), mapping = mappings[id]
+        if (!material || !mapping) continue
+        const local = await this.stableFile(await this.mappedPath(folder, mapping.relativePath))
+        if (local && local !== 'skip') binding.conflicts.push({ materialId: id, title: material.title, relativePath: mapping.relativePath, localChecksum: local.checksum, remoteRevision: material.revision, localText: local.text.slice(0, 8000), remoteText: material.text.slice(0, 8000) })
+      }
+      await this.writeSentinel(folder, { ...marker, updatedAt: now, materials: mappings })
+      binding.lastSyncAt = now
+      delete binding.initialSyncPending
+      binding.lastError = conflicts.length || errors.length
+        ? `Folder sync needs attention (${[...new Set([...conflicts, ...errors])].slice(0, 3).join(', ')})`
+        : undefined
+      await this.updateRegistry((registry) => { registry.bindings[projectId] = binding })
+      return { ...this.statusFrom(binding, binding.lastError ? 'error' : 'ready'), ...await this.repository.syncStatus?.(projectId) }
+    } catch (error) {
+      if (isAbortError(error, signal)) return abortedStatus()
+      throw error
     }
-    if (!this.readOnly && this.discoverExternalFiles && this.importDocuments) {
-      try { await this.importDocuments(projectId, folder) }
-      catch (error) { errors.push(error instanceof Error ? error.message : 'Could not import project documents') }
-    }
-    if (this.exportSources && !(await this.repository.syncStatus?.(projectId))?.offline) {
-      try { await this.exportSources(projectId, folder) }
-      catch (error) { errors.push(error instanceof Error ? error.message : 'Could not copy project files') }
-    }
-    const now = this.now()
-    binding.conflicts = []
-    for (const id of [...new Set(conflicts)].slice(0, 20)) {
-      const material = current.materials.find(item => item.id === id), mapping = mappings[id]
-      if (!material || !mapping) continue
-      const local = await this.stableFile(await this.mappedPath(folder, mapping.relativePath))
-      if (local && local !== 'skip') binding.conflicts.push({ materialId: id, title: material.title, relativePath: mapping.relativePath, localChecksum: local.checksum, remoteRevision: material.revision, localText: local.text.slice(0, 8000), remoteText: material.text.slice(0, 8000) })
-    }
-    await this.writeSentinel(folder, { ...marker, updatedAt: now, materials: mappings })
-    binding.lastSyncAt = now
-    delete binding.initialSyncPending
-    binding.lastError = conflicts.length || errors.length
-      ? `Folder sync needs attention (${[...new Set([...conflicts, ...errors])].slice(0, 3).join(', ')})`
-      : undefined
-    await this.updateRegistry((registry) => { registry.bindings[projectId] = binding })
-    return { ...this.statusFrom(binding, binding.lastError ? 'error' : 'ready'), ...await this.repository.syncStatus?.(projectId) }
   }
 
-  async syncSetting(projectId: string, enabled: boolean): Promise<WorkspaceFolderStatus> {
+  async syncSetting(projectId: string, enabled: boolean, options: { background?: boolean } = {}): Promise<WorkspaceFolderStatus> {
+    this.validateProject(projectId)
     if (!this.repository.syncSetting) throw new WorkspaceError('Folder synchronization settings are unavailable', 400)
     await this.repository.syncSetting(projectId, enabled)
+    if (options.background) {
+      if (!enabled) return this.status(projectId)
+      return this.requestSync(projectId, true)
+    }
     return this.sync(projectId)
   }
 
@@ -818,7 +1006,12 @@ export class WorkspaceFolderService {
         marker.materials[material.id] = { ...mapping, revision: result.material.revision, checksum: result.material.checksum }
       } else {
         // Keep the full local draft even when the user chooses the shared text.
-        await fs.writeFile(path.join(binding.path, `.canai-conflict-${randomUUID()}.txt`), local.text, { encoding: 'utf8', flag: 'wx' })
+        try {
+          await assertSafeCanaiDir(binding.path, true, this.platform)
+        } catch {
+          throw new WorkspaceError('Folder metadata must not be a symbolic link', 409, 'WORKSPACE_FOLDER_INVALID')
+        }
+        await fs.writeFile(path.join(binding.path, CANAI_FOLDER_DIR, `.canai-conflict-${randomUUID()}.txt`), local.text, { encoding: 'utf8', flag: 'wx' })
         await this.repository.discard?.(projectId, material.id)
         await writeAtomic(file, material.text)
         marker.materials[material.id] = { ...mapping, revision: material.revision, checksum: material.checksum }
@@ -828,16 +1021,24 @@ export class WorkspaceFolderService {
     return this.sync(projectId)
   }
 
-  async sync(projectId: string): Promise<WorkspaceFolderStatus> {
+  async sync(projectId: string, signal?: AbortSignal): Promise<WorkspaceFolderStatus> {
     this.validateProject(projectId)
-    return this.locked(projectId, async () => {
+    const abortedSnapshot = async (): Promise<WorkspaceFolderStatus> => {
+      const binding = (await this.readRegistry()).bindings[projectId]
+      if (!binding) return this.statusFrom(undefined)
+      return { ...this.statusFrom(binding, binding.lastError ? 'error' : 'ready'), ...await this.repository.syncStatus?.(projectId) }
+    }
+    if (signal?.aborted) return abortedSnapshot()
+    return this.withProjectBindingLock(projectId, () => this.locked(projectId, async () => {
+      if (signal?.aborted) return abortedSnapshot()
       const registry = await this.readRegistry()
       const binding = registry.bindings[projectId]
       if (!binding) return this.statusFrom(undefined)
-      const status = await this.syncInternal(projectId, binding, binding.initialSyncPending === true)
+      const status = await this.syncInternal(projectId, binding, binding.initialSyncPending === true, signal)
+      if (signal?.aborted) return status
       if (this.started && !this.watchers.has(projectId) && await this.rootState(binding) === 'ready') await this.observe(binding)
       return status
-    })
+    }))
   }
 
   /** Binding is durable before downloading media. HTTP callers observe progress
@@ -848,17 +1049,24 @@ export class WorkspaceFolderService {
     if (this.backgroundSyncs.has(projectId)) {
       if (repeatIfBusy) this.syncRequested.add(projectId)
     } else {
+      const controller = new AbortController()
+      this.syncAborts.set(projectId, controller)
       const work = (async () => {
         do {
           this.syncRequested.delete(projectId)
-          await this.sync(projectId)
-        } while (this.started && this.syncRequested.has(projectId))
+          await this.sync(projectId, controller.signal)
+        } while (this.started && !controller.signal.aborted && this.syncRequested.has(projectId))
       })().catch(async error => {
+        if (isAbortError(error, controller.signal)) return
         await this.updateRegistry(registry => {
           const binding = registry.bindings[projectId]
           if (binding?.path === before.path) binding.lastError = error instanceof Error ? error.message : 'Could not sync project folder'
         }).catch(() => undefined)
-      }).finally(() => { this.backgroundSyncs.delete(projectId); this.syncRequested.delete(projectId) })
+      }).finally(() => {
+        this.backgroundSyncs.delete(projectId)
+        this.syncRequested.delete(projectId)
+        if (this.syncAborts.get(projectId) === controller) this.syncAborts.delete(projectId)
+      })
       this.backgroundSyncs.set(projectId, work)
     }
     return { ...before, syncing: true }

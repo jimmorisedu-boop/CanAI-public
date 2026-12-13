@@ -270,6 +270,7 @@
         "workspace.list_checks",
         "workspace.run_check",
         "workspace.project_context",
+        "workspace.capture_image",
         "workspace.update_plan",
         "workspace.import_canvas",
         "workspace.stage_files",
@@ -277,6 +278,9 @@
         "workspace.read_output",
         "workspace.publish_output",
         "workspace.extend_budget",
+        "workspace.list_board",
+        "workspace.list_models",
+        "workspace.list_macros",
         "knowledge.propose_update",
         "workspace.edit_image_series"
       ]
@@ -1431,12 +1435,16 @@
                 "workspace.list_checks",
                 "workspace.run_check",
                 "workspace.project_context",
+                "workspace.capture_image",
                 "workspace.update_plan",
                 "workspace.import_canvas",
                 "workspace.stage_files",
                 "workspace.run_command",
                 "workspace.read_output",
                 "workspace.publish_output",
+                "workspace.list_board",
+                "workspace.list_models",
+                "workspace.list_macros",
                 "workspace.edit_image_series"
               ]
             },
@@ -1982,6 +1990,7 @@
                     "workspace.list_checks",
                     "workspace.run_check",
                     "workspace.project_context",
+                    "workspace.capture_image",
                     "workspace.update_plan",
                     "workspace.import_canvas",
                     "workspace.stage_files",
@@ -1989,6 +1998,9 @@
                     "workspace.read_output",
                     "workspace.publish_output",
                     "workspace.extend_budget",
+                    "workspace.list_board",
+                    "workspace.list_models",
+                    "workspace.list_macros",
                     "workspace.edit_image_series"
                   ]
                 },

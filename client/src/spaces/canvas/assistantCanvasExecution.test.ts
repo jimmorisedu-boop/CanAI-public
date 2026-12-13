@@ -3,7 +3,7 @@ import test from 'node:test'
 import { detectGenerationIntent } from './assistantIntent'
 import { claimAssistantDispatch, collectHistoricalAssistantMessageIds } from './AssistantShelf'
 import type { PromptChatMessage } from './promptChatTypes'
-import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch, targetForAssistant } from './assistantCanvasLaunch'
+import { assistantAggregateEstimatedCost, planAssistantCanvasLaunch, planRevisionDraft, resolvePlanVideoSettings, targetForAssistant } from './assistantCanvasLaunch'
 import { dockState, imageRef, videoRef, LOCAL_DOCK_MODELS } from './localDockCatalogTestKit'
 import { refsForAssistantMessage } from './assistantAsk'
 
@@ -16,6 +16,45 @@ test('Assistant preparation uses the same resolved model and parameters as its f
   assert.throws(() => targetForAssistant({ ...state, modelId: 'removed-model' }))
 })
 import { shouldAskLocalCostConfirmation } from './generationEstimate'
+
+test('video plan captures requested output and restores an older auto target into the actual dock launch', () => {
+  const prompt = 'Составь план одного видео. Длительность 5 секунд, 16:9, без звука.'
+  const refs = [imageRef('first'), imageRef('last')]
+  const state = { ...dockState({ modelId: 'seedance-2', params: { resolution: '480p' }, refs, prompt }), kind: 'video' as const, items: [] }
+  const original = targetForAssistant(state)!
+  const saved = targetForAssistant(state, 'video')!
+  assert.equal(saved.modelId, 'seedance-2-i2v')
+  assert.deepEqual(saved.params, { ...original.params, duration: '5', aspect_ratio: '16:9', generate_audio: false })
+  const restored = resolvePlanVideoSettings(original, state.models, prompt)
+  assert.ok('target' in restored && restored.pickerModelId === 'seedance-2')
+  assert.deepEqual(restored.target, saved)
+  const launch = planAssistantCanvasLaunch({ ...state, params: restored.target.params }).batch.requests[0]!.plan
+  assert.deepEqual(launch.params, saved.params)
+  assert.equal(launch.params.resolution, '480p')
+  assert.deepEqual(resolvePlanVideoSettings(original, state.models, 'Let the flower open'), { target: original, pickerModelId: null })
+  assert.notDeepEqual(original.params, saved.params)
+})
+
+test('revising a saved frame plan reopens the original brief, ordered frames and editable model', () => {
+  const refs = [imageRef('run'), imageRef('shop')]
+  const context = { originalText: 'Актибио. Видео на 3 секунды.', approvedText: 'Переход из бега в магазин.', refs,
+    generationTarget: { kind: 'video' as const, modelId: 'seedance-2-i2v', params: { resolution: '480p' } } }
+  const draft = planRevisionDraft(context, LOCAL_DOCK_MODELS)
+  assert.equal(draft.text, context.originalText)
+  assert.deepEqual(draft.refs, refs)
+  assert.notEqual(draft.refs[0], refs[0])
+  assert.deepEqual(draft.model, { kind: 'video', pickerId: 'seedance-2', params: { resolution: '480p' } })
+  assert.equal(planRevisionDraft(context, []).model, undefined)
+})
+
+test('incompatible explicit video settings cannot silently become model defaults', () => {
+  const state = { ...dockState({ modelId: 'seedance-2' }), kind: 'video' as const, items: [] }
+  const target = targetForAssistant(state)!
+  const model = state.models.find(candidate => candidate.id === target.modelId)!
+  assert.ok('refusal' in resolvePlanVideoSettings(target, [model], 'Видео длительностью 80 секунд.'))
+  assert.ok('refusal' in resolvePlanVideoSettings(target, [model], 'Видео в формате 17:4.'))
+  assert.ok('refusal' in resolvePlanVideoSettings(target, [{ ...model, params: model.params.filter(spec => spec.name !== 'generate_audio') }], 'Видео без звука.'))
+})
 
 test('detectGenerationIntent: identifies "сделай 10 фото" and extracts mediaKind image and count 10', () => {
   const messages: PromptChatMessage[] = [

@@ -1,29 +1,20 @@
 import type { JobResult } from '../../../types'
-import type { GenerationLaunchMeta } from '../generationLaunches'
-import {
-  computeAdaptiveTextDimensions,
-  DEFAULT_FONT_SIZE,
-  DISPLAY_WIDTH,
-  estimateTextHeight,
-  GAP,
-  rectIntersects,
-  uid,
-} from './canvasLayout'
-import { AUDIO_ITEM_HEIGHT, AUDIO_ITEM_WIDTH } from './audioMeta'
+import type { GenerationLaunchBase, GenerationLaunchMeta } from '../generationLaunches'
+import { uid } from './canvasLayout'
 import { History, type CanvasSnapshot } from './history'
-import { api } from '../../../api'
-import { DELIVERY_IMAGE_DIMENSIONS_FAILED, probeAudioDuration, probeGeneratedImageSize, probeImageSize, probeVideoSize } from './mediaProbe'
 import { sanitizeArchive, toArchived, toCanvasItem } from './archive'
 import type {
   ArchivedItem,
   CanvasCamera,
   CanvasDoc,
+  CanvasInkData,
   CanvasItem,
   ItemKind,
   Placeholder,
   PinnedAsset,
   SketchStroke,
 } from './types'
+import { cloneInkData } from './inkPalette'
 import { readingOrder } from './readingOrder'
 import { EMPTY_DOC } from './types'
 import { notify, showToast } from '../toastBus'
@@ -31,8 +22,8 @@ import { cancelGeneration, getGenerationTasks, type GenerationRetryDescriptor } 
 import { pendingRemoval } from './pendingRemoval'
 import { forgetCardRetry } from './transientCardRetry'
 import { requestMediaImportCancel } from '../mediaImportCancelBus'
-import type { GenerationLaunchBase } from '../generationLaunches'
 import { itemAabb } from './geometry'
+import { clampScale } from './cameraOps'
 import {
   alignSelection as computeAlignment,
   arrangeSelection as computeArrangement,
@@ -47,71 +38,67 @@ import {
 import type { GenerationSeriesEntry } from './generationSeriesRevealModel'
 import { quantizeScale } from './cameraScale'
 import type { MediaImportResult, MediaImportTask, MediaLinkPreview, MediaProvider } from '../mediaImportTypes'
-import { layoutLinkImport } from './linkImportLayout'
 import {
-  applyBoardPatch,
-  applyPatch,
-  orderMovedIds,
   patchWithInverse,
   type CanvasMutation,
   type CanvasMutationEnvelope,
   type CanvasMutationPort,
 } from './canvasMutations'
-type BoardCollaborationPort = {
-  subscribe(listener: () => void): () => void
-  getSnapshot(): { locks: Array<{ objectId: string }> }
-  requestSelection(ids: readonly string[]): Promise<boolean>
-  canMutate(ids: readonly string[]): boolean
-  looksMutable?(ids: readonly string[]): boolean
-  withSelection(ids: readonly string[], work: () => void | Promise<void>): Promise<boolean>
-  setPreview(items: readonly unknown[] | null): void
-  setCursor(point: { x: number; y: number } | null): void
-  setVisible?(visible: boolean): void
-  heldObjectIds?(): ReadonlySet<string>
-}
+import type { BoardCollaborationPort } from './canvasStoreEditionAdapter'
+import {
+  sameIdList,
+  type ArrangePreviewState,
+  type CanvasMutationState,
+  type CanvasStoreInternals,
+  type GenerationResultLookup,
+  type ResolveJobOptions,
+} from './canvasStoreState'
+import { applyRemoteMutationImpl, emitMutationStateDiffImpl } from './canvasStoreMutations'
+import {
+  alignSelectionImpl,
+  arrangeSelectionImpl,
+  finalizeArrangePreviewImpl,
+  updateArrangePreviewImpl,
+} from './canvasStoreArrange'
+import {
+  applyLinkPreviewImpl,
+  cancelMediaImportPendingImpl,
+  completeMediaImportImpl,
+  failLinkPreviewImpl,
+  placeLinkImpl,
+  reserveMediaImportImpl,
+  updateMediaImportProgressImpl,
+} from './canvasStoreMediaImport'
+import {
+  addPendingRowImpl,
+  addTransientUploadPendingImpl,
+  attachAudioDetailsImpl,
+  completeLocalWorkImpl,
+  completePendingResultImpl,
+  dismissPendingByIdImpl,
+  failPendingByIdImpl,
+  failPendingByJobImpl,
+  resolveJobImpl,
+  restartPendingImpl,
+  setPendingJobImpl,
+  updatePendingImpl,
+  updatePendingJobIdImpl,
+} from './canvasStorePendingJobs'
+import {
+  addImportedAtImpl,
+  addImportedRectImpl,
+  autoFitTextImpl,
+  nextPositionImpl,
+  placeExternalEditImageImpl,
+  placeImageNearImpl,
+  placeMediaImpl,
+  placeResultImpl,
+  placeTextImpl,
+  placeVideoPiecesImpl,
+  updateImageItemImpl,
+} from './canvasStorePlacement'
 
-export interface GenerationResultLookup {
-  canvasIds: string[]
-  archivedIds: string[]
-  pendingJobIds: string[]
-  missingJobIds: string[]
-}
-
-export interface ResolveJobOptions {
-  /** Номер той же работы у сервера команды — чтобы узнать объект, поставленный им. */
-  cloudJobId?: string
-  /**
-   * Промпт и модель объекта, которому НЕ нашлось карточки: у карточки они
-   * свои, а без неё — что скажет вызывающий. ⚠️ Прежде здесь всегда стояло
-   * «Макрос: <имя>», и результат обычной генерации по двойному клику клал в
-   * строку промпта слово «Макрос» (жалоба 30.09.2026). Макрос теперь говорит
-   * это о себе сам.
-   */
-  prompt?: string
-  modelId?: string
-}
-
-interface CanvasMutationState {
-  items: CanvasItem[]
-  archive: ArchivedItem[]
-  assets: PinnedAsset[]
-  pending: Placeholder[]
-  handledGenerationLaunchIds: string[]
-}
-
-interface ArrangePreviewState {
-  ids: string[]
-  /** Geometry captured before the first preview change. */
-  source: CanvasItem[]
-  pendingHeights: Map<string, number>
-  positions: Map<string, { x: number; y: number }>
-  /** A peer changed this object's position while the session was open. */
-  conflictedIds: Set<string>
-}
-
-function sameIdList(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((id, index) => id === right[index])
-}
+export type { GenerationResultLookup, ResolveJobOptions } from './canvasStoreState'
 
 function persistableRetry(
   retry: GenerationRetryDescriptor | undefined,
@@ -141,14 +128,23 @@ function normalizeHandledGenerationLaunchIds(value: unknown): string[] {
  * одно правило на вставку, дублирование и перенос с Alt. Сеанс правки во
  * внешнем редакторе остаётся у исходника: копию в Фотошопе никто не открывал.
  */
+function cloneCanvasItem(item: CanvasItem): CanvasItem {
+  return {
+    ...item,
+    ...(item.ink ? { ink: cloneInkData(item.ink) } : {}),
+  }
+}
+
 function pastedCopy(item: CanvasItem, x: number, y: number): CanvasItem {
-  const copy = { ...item, id: uid(), x, y }
+  const copy = {
+    ...cloneCanvasItem(item),
+    id: uid(),
+    x,
+    y,
+  }
   delete copy.externalEditSessionId
   return copy
 }
-
-/** Ход скачивания по ссылке, который живёт только на своём экране (пункт 3.8). */
-const LOCAL_PROGRESS_KEYS = new Set(['downloadedBytes', 'totalBytes', 'percent'])
 
 // Стор холста — императивный «редактор» вместо tldraw. Компоненты читают его
 // через useSyncExternalStore (см. hooks.ts). Контент и камера — раздельные
@@ -185,6 +181,8 @@ export class CanvasStore implements CanvasMutationPort {
   private generationFocus: string[] = []
   private onboardingFocus: string[] = []
   private onboardingFocusTimer: number | null = null
+  private itemFocus: { id: string; startedAt: number; durationMs: number } | null = null
+  private itemFocusTimer: ReturnType<typeof setTimeout> | null = null
 
   private contentListeners = new Set<() => void>()
   private documentListeners = new Set<() => void>()
@@ -194,6 +192,7 @@ export class CanvasStore implements CanvasMutationPort {
   private guidesListeners = new Set<() => void>()
   private generationFocusListeners = new Set<() => void>()
   private onboardingFocusListeners = new Set<() => void>()
+  private itemFocusListeners = new Set<() => void>()
   private mutationListeners = new Set<(event: CanvasMutationEnvelope) => void>()
   /** Куда складываются правки внутри collectMutations (null — отправлять сразу). */
   private mutationCollector: Array<{ mutation: CanvasMutation; inverse: CanvasMutation | null }> | null = null
@@ -207,7 +206,60 @@ export class CanvasStore implements CanvasMutationPort {
   guidesVersion = 0
   generationFocusVersion = 0
   onboardingFocusVersion = 0
+  itemFocusVersion = 0
   collaborationVersion = 0
+  private readonly internals: CanvasStoreInternals = (() => {
+    const store = this
+    return {
+      get items() { return store.items },
+      set items(value) { store.items = value },
+      get archive() { return store.archive },
+      set archive(value) { store.archive = value },
+      get assets() { return store.assets },
+      set assets(value) { store.assets = value },
+      get pending() { return store.pending },
+      set pending(value) { store.pending = value },
+      get selected() { return store.selected },
+      set selected(value) { store.selected = value },
+      get freshIds() { return store.freshIds },
+      get audioDetailsRequested() { return store.audioDetailsRequested },
+      get handledGenerationLaunchIds() { return store.handledGenerationLaunchIds },
+      set handledGenerationLaunchIds(value) { store.handledGenerationLaunchIds = value },
+      get lastRect() { return store.lastRect },
+      set lastRect(value) { store.lastRect = value },
+      get arrangePreview() { return store.arrangePreview },
+      set arrangePreview(value) { store.arrangePreview = value },
+      get camera() { return store.camera },
+      get container() { return store.container },
+      get taskChangeLocks() { return store.taskChangeLocks },
+      getItem: (id) => this.getItem(id),
+      getSelectableItems: () => this.getSelectableItems(),
+      getViewportCenter: () => this.getViewportCenter(),
+      bbox: (ids) => this.bbox(ids),
+      ensureVisible: (r) => this.ensureVisible(r),
+      centerOn: (wx, wy) => this.centerOn(wx, wy),
+      canMutateItems: (ids) => this.canMutateItems(ids),
+      capture: (pendingIds) => this.capture(pendingIds),
+      notifyContent: (documentChanged) => this.notifyContent(documentChanged),
+      commitMutation: (mutation, inverse, recordUndo) => this.commitMutation(mutation, inverse, recordUndo),
+      collectMutations: (work) => this.collectMutations(work),
+      commitMutationBatch: (batch) => this.commitMutationBatch(batch),
+      mutationState: () => this.mutationState(),
+      commitMutationStateDiff: (before) => this.commitMutationStateDiff(before),
+      addItem: (item, opts) => this.addItem(item, opts),
+      updateItem: (id, patch, captureHistory) => this.updateItem(id, patch, captureHistory),
+      setSelection: (ids) => this.setSelection(ids),
+      completePendingResult: (pendingId, jobId, item, options) => this.completePendingResult(pendingId, jobId, item, options),
+      attachAudioDetails: (itemId, src) => this.attachAudioDetails(itemId, src),
+      failPendingById: (id, error) => this.failPendingById(id, error),
+      updatePending: (id, patch, options) => this.updatePending(id, patch, options),
+      updateMediaImportProgress: (task) => this.updateMediaImportProgress(task),
+      placeMedia: (media, at) => this.placeMedia(media, at),
+      placeText: (text, at, sourceJobId) => this.placeText(text, at, sourceJobId),
+      addImportedRect: (file, rect, select) => this.addImportedRect(file, rect, select),
+      noteArrangeRemoteConflict: (mutation) => this.noteArrangeRemoteConflict(mutation),
+    }
+  })()
 
   // ── подписки ────────────────────────────────────────────
   subscribeContent = (l: () => void): (() => void) => {
@@ -242,6 +294,10 @@ export class CanvasStore implements CanvasMutationPort {
     this.onboardingFocusListeners.add(l)
     return () => this.onboardingFocusListeners.delete(l)
   }
+  subscribeItemFocus = (l: () => void): (() => void) => {
+    this.itemFocusListeners.add(l)
+    return () => this.itemFocusListeners.delete(l)
+  }
   subscribeMutations = (listener: (event: CanvasMutationEnvelope) => void): (() => void) => {
     this.mutationListeners.add(listener)
     return () => this.mutationListeners.delete(listener)
@@ -257,6 +313,7 @@ export class CanvasStore implements CanvasMutationPort {
   getGuidesVersion = (): number => this.guidesVersion
   getGenerationFocusVersion = (): number => this.generationFocusVersion
   getOnboardingFocusVersion = (): number => this.onboardingFocusVersion
+  getItemFocusVersion = (): number => this.itemFocusVersion
   getCollaborationVersion = (): number => this.collaborationVersion
 
   setCollaboration(port: BoardCollaborationPort | null): void {
@@ -333,6 +390,10 @@ export class CanvasStore implements CanvasMutationPort {
     this.onboardingFocusVersion++
     this.onboardingFocusListeners.forEach((l) => l())
   }
+  private notifyItemFocus(): void {
+    this.itemFocusVersion++
+    this.itemFocusListeners.forEach((l) => l())
+  }
 
   private commitMutation(mutation: CanvasMutation, inverse: CanvasMutation | null, recordUndo = true): void {
     if (this.mutationCollector && recordUndo) {
@@ -398,217 +459,17 @@ export class CanvasStore implements CanvasMutationPort {
     }
   }
 
-  private changedPatch<T extends object>(before: T, after: T): Partial<T> {
-    const patch: Partial<T> = {}
-    const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof T>
-    for (const key of keys) {
-      if (!Object.is(before[key], after[key])) patch[key] = after[key]
-    }
-    return patch
-  }
-
   /** Разница «до/после» одной правки стора — одной пачкой (см. collectMutations). */
   private commitMutationStateDiff(before: CanvasMutationState): void {
     this.collectMutations(() => this.emitMutationStateDiff(before))
   }
 
   private emitMutationStateDiff(before: CanvasMutationState): void {
-    const beforeItems = new Map(before.items.map((item) => [item.id, item]))
-    const afterItems = new Map(this.items.map((item) => [item.id, item]))
-    const beforeArchive = new Map(before.archive.map((item) => [item.id, item]))
-    const afterArchive = new Map(this.archive.map((item) => [item.id, item]))
-    const contentIds = new Set([
-      ...beforeItems.keys(), ...afterItems.keys(), ...beforeArchive.keys(), ...afterArchive.keys(),
-    ])
-    for (const id of contentIds) {
-      const oldItem = beforeItems.get(id)
-      const newItem = afterItems.get(id)
-      const oldArchive = beforeArchive.get(id)
-      const newArchive = afterArchive.get(id)
-      if (oldItem && newArchive && !newItem) {
-        this.commitMutation(
-          { type: 'archive.add', objectId: id, payload: newArchive },
-          { type: 'archive.restore', objectId: id, payload: oldItem },
-        )
-      } else if (oldArchive && newItem && !newArchive) {
-        this.commitMutation(
-          { type: 'archive.restore', objectId: id, payload: newItem },
-          { type: 'archive.add', objectId: id, payload: oldArchive },
-        )
-      } else if (oldItem && !newItem && !newArchive) {
-        this.commitMutation(
-          { type: 'item.delete', objectId: id, payload: {} },
-          { type: 'item.add', objectId: id, payload: oldItem },
-        )
-      } else if (!oldItem && !oldArchive && newItem) {
-        this.commitMutation(
-          { type: 'item.add', objectId: id, payload: newItem },
-          { type: 'item.delete', objectId: id, payload: {} },
-        )
-      } else if (!oldItem && !oldArchive && newArchive) {
-        this.commitMutation(
-          { type: 'archive.add', objectId: id, payload: newArchive },
-          { type: 'archive.delete', objectId: id, payload: {} },
-        )
-      } else if (oldArchive && !newArchive && !newItem) {
-        this.commitMutation(
-          { type: 'archive.delete', objectId: id, payload: {} },
-          { type: 'archive.add', objectId: id, payload: oldArchive },
-        )
-      } else if (oldItem && newItem && oldItem !== newItem) {
-        const patches = patchWithInverse(oldItem, this.changedPatch(oldItem, newItem))
-        this.commitMutation(
-          { type: 'item.patch', objectId: id, payload: patches.forward },
-          { type: 'item.patch', objectId: id, payload: patches.inverse },
-        )
-      }
-    }
-
-    const oldOrder = before.items.map((item) => item.id)
-    const newOrder = this.items.map((item) => item.id)
-    if (oldOrder.length === newOrder.length && oldOrder.some((id, index) => id !== newOrder[index])) {
-      const forwardMoved = orderMovedIds(oldOrder, newOrder)
-      const inverseMoved = orderMovedIds(newOrder, oldOrder)
-      this.commitMutation(
-        { type: 'item.order', objectId: 'board-order', payload: { ids: newOrder, movedIds: forwardMoved } },
-        { type: 'item.order', objectId: 'board-order', payload: { ids: oldOrder, movedIds: inverseMoved } },
-      )
-    }
-
-    const beforeAssets = new Map(before.assets.map((asset) => [asset.slot, asset]))
-    const afterAssets = new Map(this.assets.map((asset) => [asset.slot, asset]))
-    for (const slot of new Set([...beforeAssets.keys(), ...afterAssets.keys()])) {
-      const oldAsset = beforeAssets.get(slot)
-      const newAsset = afterAssets.get(slot)
-      const objectId = `asset-slot-${slot}`
-      if (newAsset && newAsset !== oldAsset) {
-        this.commitMutation(
-          { type: 'asset.pin', objectId, payload: newAsset },
-          oldAsset
-            ? { type: 'asset.pin', objectId, payload: oldAsset }
-            : { type: 'asset.unpin', objectId, payload: { slot } },
-        )
-      } else if (oldAsset && !newAsset) {
-        this.commitMutation(
-          { type: 'asset.unpin', objectId, payload: { slot } },
-          { type: 'asset.pin', objectId, payload: oldAsset },
-        )
-      }
-    }
-
-    const beforePending = new Map(before.pending.map((item) => [item.id, item]))
-    const afterPending = new Map(this.pending.filter((item) => !item.transient).map((item) => [item.id, item]))
-    for (const id of new Set([...beforePending.keys(), ...afterPending.keys()])) {
-      const oldPending = beforePending.get(id)
-      const newPending = afterPending.get(id)
-      if (!oldPending && newPending) {
-        this.commitMutation(
-          { type: 'pending.add', objectId: id, payload: newPending },
-          { type: 'pending.delete', objectId: id, payload: {} },
-        )
-      } else if (oldPending && !newPending) {
-        this.commitMutation(
-          { type: 'pending.delete', objectId: id, payload: {} },
-          { type: 'pending.add', objectId: id, payload: oldPending },
-        )
-      } else if (oldPending && newPending && oldPending !== newPending) {
-        const patches = patchWithInverse(oldPending, this.changedPatch(oldPending, newPending))
-        this.commitMutation(
-          { type: 'pending.patch', objectId: id, payload: patches.forward },
-          { type: 'pending.patch', objectId: id, payload: patches.inverse },
-        )
-      }
-    }
-
-    if (before.handledGenerationLaunchIds.join('\u0000') !== this.handledGenerationLaunchIds.join('\u0000')) {
-      this.commitMutation(
-        {
-          type: 'board.patch', objectId: 'board',
-          payload: { values: { handledGenerationLaunchIds: [...this.handledGenerationLaunchIds] }, unset: [] },
-        },
-        {
-          type: 'board.patch', objectId: 'board',
-          payload: { values: { handledGenerationLaunchIds: before.handledGenerationLaunchIds }, unset: [] },
-        },
-      )
-    }
+    emitMutationStateDiffImpl(this.internals, before)
   }
 
   private applyRemoteMutation(mutation: CanvasMutation): void {
-    this.noteArrangeRemoteConflict(mutation)
-    if (mutation.type === 'item.add') {
-      this.items = [
-        ...this.items.filter((item) => item.id !== mutation.objectId),
-        { ...mutation.payload, id: mutation.objectId },
-      ]
-    } else if (mutation.type === 'item.patch') {
-      this.items = this.items.map((item) => item.id === mutation.objectId
-        ? applyPatch(item, mutation.payload)
-        : item)
-    } else if (mutation.type === 'item.delete') {
-      this.items = this.items.filter((item) => item.id !== mutation.objectId)
-      this.selected.delete(mutation.objectId)
-    } else if (mutation.type === 'item.order') {
-      const order = new Map(mutation.payload.ids.map((id, index) => [id, index]))
-      this.items = [...this.items].sort((left, right) => (
-        (order.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.id) ?? Number.MAX_SAFE_INTEGER)
-      ))
-    } else if (mutation.type === 'archive.add') {
-      this.items = this.items.filter((item) => item.id !== mutation.objectId)
-      this.archive = [
-        ...this.archive.filter((item) => item.id !== mutation.objectId),
-        { ...mutation.payload, id: mutation.objectId },
-      ]
-      this.selected.delete(mutation.objectId)
-    } else if (mutation.type === 'archive.restore') {
-      this.archive = this.archive.filter((item) => item.id !== mutation.objectId)
-      this.items = [
-        ...this.items.filter((item) => item.id !== mutation.objectId),
-        { ...mutation.payload, id: mutation.objectId },
-      ]
-    } else if (mutation.type === 'archive.delete') {
-      this.archive = this.archive.filter((item) => item.id !== mutation.objectId)
-    } else if (mutation.type === 'asset.pin') {
-      this.assets = [...this.assets.filter((asset) => asset.slot !== mutation.payload.slot), { ...mutation.payload }]
-    } else if (mutation.type === 'asset.unpin') {
-      this.assets = this.assets.filter((asset) => asset.slot !== mutation.payload.slot)
-    } else if (mutation.type === 'pending.add') {
-      this.pending = [
-        ...this.pending.filter((item) => item.id !== mutation.objectId),
-        { ...mutation.payload, id: mutation.objectId },
-      ]
-    } else if (mutation.type === 'pending.patch') {
-      this.pending = this.pending.map((item) => item.id === mutation.objectId
-        ? applyPatch(item, mutation.payload)
-        : item)
-    } else if (mutation.type === 'pending.delete') {
-      this.pending = this.pending.filter((item) => item.id !== mutation.objectId)
-      this.selected.delete(mutation.objectId)
-    } else if (mutation.type === 'pending.complete') {
-      // ⚠️ Экран повторяет ядро доски, а не спорит с ним. Сюда правка приходит
-      // только от него (cloudProjectSync), и «карточка стала объектом» значит,
-      // что сервер это уже сделал. Раньше здесь сверялся номер задачи на
-      // карточке: стоило ему разойтись с ядром — завершение пропускалось, у
-      // сервера стоял готовый объект, а у человека карточка крутилась вечно и
-      // не убиралась ничем (жалоба 01.10.2026). Удалённую человеком карточку
-      // это не воскрешает: ядро такое завершение сюда не присылает вовсе.
-      const pendingId = mutation.payload.pendingId
-      const card = this.pending.find((pending) => pending.id === pendingId && !pending.transient)
-      if (card) {
-        this.completePendingResult(pendingId, card.jobId, mutation.payload.item, {
-          notify: false, publish: false, fresh: false,
-        })
-      } else {
-        this.items = [
-          ...this.items.filter((item) => item.id !== pendingId),
-          { ...mutation.payload.item, id: pendingId },
-        ]
-        this.archive = this.archive.filter((item) => item.id !== pendingId)
-      }
-    } else if (mutation.type === 'board.patch') {
-      // Множество, а не значение: списки объединяются так же, как на сервере.
-      this.handledGenerationLaunchIds = applyBoardPatch(this.handledGenerationLaunchIds, mutation.payload)
-    }
+    applyRemoteMutationImpl(this.internals, mutation)
   }
 
   applyRemote(mutation: CanvasMutation): void {
@@ -669,8 +530,10 @@ export class CanvasStore implements CanvasMutationPort {
     return Array.from(this.selected).map((id) => byId.get(id)).filter((i): i is CanvasItem => !!i)
   }
   getCamera = (): CanvasCamera => this.camera
+  getContainerSize = (): { w: number; h: number } => ({ ...this.container })
   getGenerationFocus = (): string[] => this.generationFocus
   getOnboardingFocus = (): string[] => this.onboardingFocus
+  getItemFocus = (): { id: string; startedAt: number; durationMs: number } | null => this.itemFocus
   getStrokes = (): SketchStroke[] => this.strokes
   getHandledGenerationLaunchIds = (): string[] => [...this.handledGenerationLaunchIds]
   getGenerationSeriesEntries(launchId: string): GenerationSeriesEntry[] {
@@ -896,6 +759,61 @@ export class CanvasStore implements CanvasMutationPort {
     this.onboardingFocusTimer = timer
   }
 
+  clearItemFocus(): void {
+    if (this.itemFocusTimer !== null) {
+      globalThis.clearTimeout(this.itemFocusTimer)
+      this.itemFocusTimer = null
+    }
+    if (this.itemFocus === null) return
+    this.itemFocus = null
+    this.notifyItemFocus()
+  }
+
+  /**
+   * Centers and comfortably frames a specific item (for deep links) and shows a
+   * temporary highlight pulse without altering the current selection or history.
+   */
+  focusLinkedItem(id: string, durationMs = 2800): 'focused' | 'archived' | 'missing' {
+    const item = this.getItem(id)
+    if (!item) {
+      return this.archive.some((entry) => entry.id === id) ? 'archived' : 'missing'
+    }
+    const bounds = itemAabb(item)
+    const vp = this.generationSafeViewport.w > 0 && this.generationSafeViewport.h > 0
+      ? this.generationSafeViewport
+      : { x: 0, y: 0, w: this.container.w, h: this.container.h }
+    if (bounds.w > 0 && bounds.h > 0 && vp.w > 0 && vp.h > 0) {
+      const pad = Math.min(110, Math.floor(Math.min(vp.w, vp.h) * 0.14))
+      const availableW = Math.max(1, vp.w - pad * 2)
+      const availableH = Math.max(1, vp.h - pad * 2)
+      const scale = clampScale(Math.min(availableW / bounds.w, availableH / bounds.h, 1.25))
+      this.setCamera({
+        scale,
+        x: vp.x + vp.w / 2 - (bounds.x + bounds.w / 2) * scale,
+        y: vp.y + vp.h / 2 - (bounds.y + bounds.h / 2) * scale,
+      })
+    } else {
+      this.centerOn(bounds.x + bounds.w / 2, bounds.y + bounds.h / 2)
+    }
+    if (this.itemFocusTimer !== null) {
+      globalThis.clearTimeout(this.itemFocusTimer)
+      this.itemFocusTimer = null
+    }
+    this.itemFocus = { id, startedAt: Date.now(), durationMs }
+    this.notifyItemFocus()
+    if (durationMs > 0) {
+      const timer = globalThis.setTimeout(() => {
+        if (this.itemFocusTimer === timer) {
+          this.itemFocusTimer = null
+          this.itemFocus = null
+          this.notifyItemFocus()
+        }
+      }, durationMs)
+      this.itemFocusTimer = timer
+    }
+    return 'focused'
+  }
+
   // общий bounding box набора объектов (по id) в мировых координатах
   private bbox(ids: string[]): { x: number; y: number; w: number; h: number } | null {
     const set = new Set(ids)
@@ -938,7 +856,11 @@ export class CanvasStore implements CanvasMutationPort {
     if (this.taskChangeLocks > 0) return ''
     if (opts.captureHistory !== false) this.capture()
     const id = item.id ?? uid()
-    const added = { ...item, id } as CanvasItem
+    const added = {
+      ...item,
+      ...(item.ink ? { ink: cloneInkData(item.ink) } : {}),
+      id,
+    } as CanvasItem
     this.items = [...this.items, added]
     if (opts.select) {
       this.selected = new Set([id])
@@ -952,6 +874,31 @@ export class CanvasStore implements CanvasMutationPort {
       { type: 'item.delete', objectId: id, payload: {} },
     )
     return id
+  }
+
+  addInkItem(item: Omit<CanvasItem, 'id'>): string {
+    return this.addItem(item, { select: false, fresh: false, captureHistory: true })
+  }
+
+  updateInkStyle(
+    ids: readonly string[],
+    patch: Partial<Pick<CanvasInkData, 'color' | 'size'>>,
+    captureHistory = true,
+  ): void {
+    const idSet = new Set(ids)
+    const changes: Array<{ id: string; patch: Partial<CanvasItem> }> = []
+    for (const item of this.items) {
+      if (!idSet.has(item.id) || item.kind !== 'ink' || !item.ink) continue
+      const nextInk: CanvasInkData = {
+        ...cloneInkData(item.ink),
+        ...(patch.color !== undefined ? { color: patch.color } : {}),
+        ...(patch.size !== undefined ? { size: patch.size } : {}),
+      }
+      changes.push({ id: item.id, patch: { ink: nextInk } })
+    }
+    if (changes.length > 0) {
+      this.updateItems(changes, captureHistory)
+    }
   }
 
   /**
@@ -1122,7 +1069,7 @@ export class CanvasStore implements CanvasMutationPort {
         continue
       }
       const pending = previousPending.get(position.id)
-      if (pending) {
+      if (pending && !pending.transient) {
         const patches = patchWithInverse(pending, { x: position.x, y: position.y })
         batch.push({
           mutation: { type: 'pending.patch', objectId: pending.id, payload: patches.forward },
@@ -1384,11 +1331,13 @@ export class CanvasStore implements CanvasMutationPort {
   // приём, что и у живого ресайза текста (onTransform/onTransformEnd).
   setMarks(ids: string[], mark: number | undefined, captureHistory = true): void {
     const set = new Set(ids)
-    if (!this.items.some((i) => set.has(i.id))) return
-    if (!this.canMutateItems(ids)) return
+    const changed = this.items.filter((item) => set.has(item.id) && item.kind !== 'ink')
+    if (changed.length === 0) return
+    const changedIds = changed.map((item) => item.id)
+    if (!this.canMutateItems(changedIds)) return
     if (captureHistory) this.capture()
-    const changed = this.items.filter((item) => set.has(item.id))
-    this.items = this.items.map((i) => (set.has(i.id) ? { ...i, mark } : i))
+    const changedSet = new Set(changedIds)
+    this.items = this.items.map((i) => (changedSet.has(i.id) ? { ...i, mark } : i))
     this.notifyContent()
     this.collectMutations(() => {
       for (const item of changed) {
@@ -1567,164 +1516,40 @@ export class CanvasStore implements CanvasMutationPort {
 
   /** Align all selected objects by one edge or centre in one undo step. */
   alignSelection(ids: string[], alignment: SelectionAlignment): void {
-    this.finalizeArrangePreview()
-    const arranged = this.orderedSelectionItems(ids)
-    if (arranged.length < 2 || !this.canMutateItems(arranged.map((item) => item.id))) return
-    this.applySelectionPositions(computeAlignment(arranged, alignment))
+    alignSelectionImpl(this.internals, ids, alignment)
   }
 
   arrangeInRow(ids: string[], options: { gap: number }): void {
-    this.arrangeSelection(ids, 'row', options)
+    arrangeSelectionImpl(this.internals, ids, 'row', options)
   }
 
   arrangeInColumn(ids: string[], options: { gap: number }): void {
-    this.arrangeSelection(ids, 'column', options)
+    arrangeSelectionImpl(this.internals, ids, 'column', options)
   }
 
   arrangeInGrid(ids: string[], options: { columns: number; gap: number }): void {
-    this.arrangeSelection(ids, 'grid', options)
-  }
-
-  private arrangeSelection(
-    ids: string[],
-    arrangement: 'row' | 'column' | 'grid',
-    options: { columns?: number; gap: number },
-  ): void {
-    this.finalizeArrangePreview()
-    const arranged = this.orderedSelectionItems(ids)
-    // Все виды CanvasItem — прямоугольники. AABB из selectionGeometry также
-    // учитывает rotation, поэтому сетка и ряд не «съедают» повёрнутые карточки.
-    if (arranged.length < 2 || !this.canMutateItems(arranged.map((item) => item.id))) return
-    this.applySelectionPositions(computeArrangement(arranged, arrangement, options))
-  }
-
-  private orderedSelectionItems(ids: readonly string[]): CanvasItem[] {
-    const order = new Map(ids.map((id, index) => [id, index]))
-    return this.getSelectableItems()
-      .filter((item) => order.has(item.id))
-      .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
-  }
-
-  /** Apply already-computed positions synchronously, then emit one batch. */
-  private applySelectionPositions(
-    positions: ReadonlyArray<{ id: string; x: number; y: number }>,
-    inversePositions?: ReadonlyMap<string, { x: number; y: number }>,
-  ): boolean {
-    const present = positions.filter((position) => {
-      const item = this.getItem(position.id) ?? this.pending.find(item => item.id === position.id)
-      return !!item && (item.x !== position.x || item.y !== position.y)
-    })
-    if (present.length === 0 || !this.canMutateItems(present.map(({ id }) => id))) return false
-    const before = new Map<string, CanvasItem>(this.getSelectableItems().map((item) => [item.id, item]))
-    const pending = new Map(this.pending.map(item => [item.id, item]))
-    this.capture(present.filter(position => pending.has(position.id)).map(position => position.id))
-    const changes = present.map(({ id, x, y }) => ({ id, patch: { x, y } }))
-    const changesById = new Map(changes.map((change) => [change.id, change.patch]))
-    this.items = this.items.map((item) => {
-      const patch = changesById.get(item.id)
-      return patch ? { ...item, ...patch } : item
-    })
-    this.pending = this.pending.map(item => {
-      const patch = changesById.get(item.id)
-      return patch ? { ...item, ...patch } : item
-    })
-    this.notifyContent()
-    this.commitMutationBatch(changes.flatMap(({ id, patch }) => {
-      const current = before.get(id)!
-      const placeholder = pending.get(id)
-      if (placeholder?.transient) return []
-      // Keep the original height in geometry history so pending → result can
-      // rebase its bottom anchor without resizing the completed media.
-      const patches = patchWithInverse(current, placeholder ? { ...patch, h: placeholder.h } : patch)
-      const inverse = inversePositions?.get(id)
-      const inversePatch = inverse
-        ? { values: { x: inverse.x, y: inverse.y, ...(placeholder ? { h: placeholder.h } : {}) }, unset: [] }
-        : patches.inverse
-      const type = placeholder ? 'pending.patch' : 'item.patch'
-      return [{ mutation: { type, objectId: id, payload: patches.forward } as CanvasMutation,
-        inverse: { type, objectId: id, payload: inversePatch } as CanvasMutation }]
-    }))
-    return true
-  }
-
-  private arrangeSource(ids: readonly string[]): CanvasItem[] {
-    return this.orderedSelectionItems(ids)
-  }
-
-  private updateArrangePreview(
-    ids: readonly string[],
-    compute: (source: CanvasItem[]) => ReadonlyArray<{ id: string; x: number; y: number }>,
-    useCurrentPreview = false,
-  ): boolean {
-    const orderedIds = [...ids]
-    const source = this.arrangeSource(orderedIds)
-    if (source.length < 2 || !this.canMutateItems(source.map((item) => item.id))) return false
-    let preview = this.arrangePreview
-    if (!preview || !sameIdList(preview.ids, orderedIds)) {
-      if (preview) this.finalizeArrangePreview()
-      preview = {
-        ids: source.map((item) => item.id),
-        source: source.map((item) => ({ ...item })),
-        pendingHeights: new Map(this.pending.filter(item => orderedIds.includes(item.id)).map(item => [item.id, item.h])),
-        positions: new Map(),
-        conflictedIds: new Set(),
-      }
-      this.arrangePreview = preview
-    }
-    const input = useCurrentPreview
-      ? preview.source.map((source) => {
-        const current = this.getItem(source.id) ?? this.pending.find(item => item.id === source.id)
-        const position = preview.positions.get(source.id)
-        if (!current || preview.conflictedIds.has(source.id) || !position) return current ?? source
-        return { ...source, x: position.x, y: position.y }
-      })
-      : preview.source
-    const positions = compute(input)
-    preview.positions = new Map(positions.map(({ id, x, y }) => [id, { x, y }]))
-    this.notifyContent(false)
-    return true
+    arrangeSelectionImpl(this.internals, ids, 'grid', options)
   }
 
   previewAlignSelection(ids: string[], alignment: SelectionAlignment): boolean {
-    return this.updateArrangePreview(ids, (source) => computeAlignment(source, alignment), true)
+    return updateArrangePreviewImpl(this.internals, ids, (source) => computeAlignment(source, alignment), true)
   }
 
   previewArrangeInRow(ids: string[], options: { gap: number }): boolean {
-    return this.updateArrangePreview(ids, (source) => computeArrangement(source, 'row', options))
+    return updateArrangePreviewImpl(this.internals, ids, (source) => computeArrangement(source, 'row', options))
   }
 
   previewArrangeInColumn(ids: string[], options: { gap: number }): boolean {
-    return this.updateArrangePreview(ids, (source) => computeArrangement(source, 'column', options))
+    return updateArrangePreviewImpl(this.internals, ids, (source) => computeArrangement(source, 'column', options))
   }
 
   previewArrangeInGrid(ids: string[], options: { columns: number; gap: number }): boolean {
-    return this.updateArrangePreview(ids, (source) => computeArrangement(source, 'grid', options))
+    return updateArrangePreviewImpl(this.internals, ids, (source) => computeArrangement(source, 'grid', options))
   }
 
   /** Persist the current draft as one history step and one mutation batch. */
   finalizeArrangePreview(): boolean {
-    const preview = this.arrangePreview
-    if (!preview) return false
-    this.arrangePreview = null
-    const positions = [...preview.positions.entries()]
-      .filter(([id]) => !preview.conflictedIds.has(id))
-      .flatMap(([id, position]) => {
-        const item = this.getItem(id) ?? this.pending.find(item => item.id === id)
-        const height = preview.pendingHeights.get(id)
-        return item ? [{ id, x: position.x, y: position.y + (height === undefined ? 0 : height - item.h) }] : []
-      })
-    const inversePositions = new Map(preview.source.map(item => {
-      const current = this.getItem(item.id) ?? this.pending.find(p => p.id === item.id)
-      const height = preview.pendingHeights.get(item.id)
-      return [item.id, { x: item.x, y: item.y + (height === undefined || !current ? 0 : height - current.h) }]
-    }))
-    if (positions.length === 0 || !this.canMutateItems(positions.map(({ id }) => id))) {
-      this.notifyContent(false)
-      return false
-    }
-    const applied = this.applySelectionPositions(positions, inversePositions)
-    if (!applied) this.notifyContent(false)
-    return applied
+    return finalizeArrangePreviewImpl(this.internals)
   }
 
   select(id: string, additive = false): void {
@@ -1750,45 +1575,11 @@ export class CanvasStore implements CanvasMutationPort {
   getPending = (): Placeholder[] => this.pending
 
   placeLink(url: string, at?: { x: number; y: number }): string {
-    const w = 360
-    const h = 280
-    const center = at ?? this.getViewportCenter()
-    return this.addItem({
-      kind: 'link',
-      x: center.x - w / 2,
-      y: center.y - h / 2,
-      w,
-      h,
-      name: url,
-      link: {
-        url,
-        normalizedUrl: url,
-        provider: 'direct',
-        sourceLabel: 'Link',
-        title: url,
-        state: 'loading-preview',
-        entries: [],
-      },
-    }, { select: true })
+    return placeLinkImpl(this.internals, url, at)
   }
 
   applyLinkPreview(id: string, preview: MediaLinkPreview): void {
-    const item = this.getItem(id)
-    if (item?.kind !== 'link' || !item.link) return
-    this.updateItem(id, {
-      name: preview.title,
-      link: {
-        ...item.link,
-        ...preview,
-        state: 'ready',
-        error: undefined,
-        // Вход сработал — иначе флаг пережил бы удачное превью и карточка
-        // продолжала бы предлагать войти.
-        needsLogin: false,
-        transientError: undefined,
-        downloadedItemIds: item.link.downloadedItemIds ?? {},
-      },
-    }, false)
+    applyLinkPreviewImpl(this.internals, id, preview)
   }
 
   failLinkPreview(
@@ -1796,254 +1587,36 @@ export class CanvasStore implements CanvasMutationPort {
     error: string,
     options: {
       needsLogin?: boolean
-      // ⚠️ Площадку приносит САМ отказ: превью не доехало, и без этого карточка
-      // осталась бы с заглушкой «Ссылка» — и на кнопке, и в запросе входа.
       source?: { provider: MediaProvider; sourceLabel: string }
-      /** CanAI не ответил вовремя — о ссылке это не говорит ничего. */
       transient?: boolean
     } = {},
   ): void {
-    const item = this.getItem(id)
-    if (item?.kind !== 'link' || !item.link) return
-    this.updateItem(id, {
-      link: {
-        ...item.link,
-        ...(options.source ?? {}),
-        state: 'error',
-        error,
-        needsLogin: options.needsLogin ?? false,
-        transientError: options.transient || undefined,
-      },
-    }, false)
+    failLinkPreviewImpl(this.internals, id, error, options)
   }
 
   reserveMediaImport(linkId: string, task: MediaImportTask): string[] {
-    const link = this.getItem(linkId)
-    if (link?.kind !== 'link' || !link.link) return []
-    const occupied = [
-      ...this.items.filter((item) => item.id !== linkId),
-      ...this.pending,
-    ].map(({ x, y, w, h }) => ({ x, y, w, h }))
-    const slots = layoutLinkImport(link, task.items, occupied)
-    const now = Date.now()
-    const created: Placeholder[] = slots.map((slot, index) => ({
-      id: uid(),
-      jobId: task.id,
-      taskType: 'media-import',
-      importEntryId: task.items[index].id,
-      sourceLinkId: linkId,
-      x: slot.x,
-      y: slot.y,
-      w: slot.w,
-      h: slot.h,
-      kind: slot.kind,
-      label: task.items[index].title || 'Media',
-      stage: 'Preparing…',
-      status: 'loading',
-      startedAt: now,
-      downloadedBytes: 0,
-    }))
-    this.pending = [...this.pending, ...created]
-    this.items = this.items.map((item) => item.id === linkId ? {
-      ...item,
-      link: { ...item.link!, activeImportId: task.id },
-    } : item)
-    if (created.length > 0) {
-      const minX = Math.min(...created.map((item) => item.x))
-      const minY = Math.min(...created.map((item) => item.y))
-      const maxX = Math.max(...created.map((item) => item.x + item.w))
-      const maxY = Math.max(...created.map((item) => item.y + item.h))
-      this.ensureVisible({ x: minX, y: minY, w: maxX - minX, h: maxY - minY })
-    }
-    this.notifyContent()
-    for (const pending of created) {
-      if (pending.transient) continue
-      this.commitMutation(
-        { type: 'pending.add', objectId: pending.id, payload: pending },
-        { type: 'pending.delete', objectId: pending.id, payload: {} },
-      )
-    }
-    const changedLink = this.getItem(linkId)
-    if (changedLink) {
-      const patches = patchWithInverse(link, { link: changedLink.link })
-      this.commitMutation(
-        { type: 'item.patch', objectId: linkId, payload: patches.forward },
-        { type: 'item.patch', objectId: linkId, payload: patches.inverse },
-      )
-    }
-    return created.map((item) => item.id)
+    return reserveMediaImportImpl(this.internals, linkId, task)
   }
 
   updateMediaImportProgress(task: MediaImportTask): void {
-    const previous = new Map(this.pending.map((item) => [item.id, item]))
-    const byId = new Map(task.items.map((item) => [item.id, item]))
-    let changed = false
-    this.pending = this.pending.map((placeholder) => {
-      if (placeholder.taskType !== 'media-import' || placeholder.jobId !== task.id || !placeholder.importEntryId) return placeholder
-      const item = byId.get(placeholder.importEntryId)
-      if (!item) return placeholder
-      const failed = item.status === 'error' || item.status === 'cancelled' || item.status === 'interrupted'
-      const next: Placeholder = {
-        ...placeholder,
-        status: failed ? 'error' : 'loading',
-        error: item.error ?? (item.status === 'cancelled' ? 'Download canceled' : item.status === 'interrupted' ? 'Download interrupted' : undefined),
-        downloadedBytes: Math.max(placeholder.downloadedBytes ?? 0, item.downloadedBytes),
-        totalBytes: item.totalBytes ?? placeholder.totalBytes,
-        percent: item.percent ?? placeholder.percent,
-        stage: item.stage ?? placeholder.stage,
-      }
-      const keys: Array<keyof Placeholder> = [
-        'status', 'error', 'downloadedBytes', 'totalBytes', 'percent', 'stage',
-      ]
-      if (keys.every((key) => Object.is(next[key], placeholder[key]))) return placeholder
-      changed = true
-      return next
-    })
-    if (changed) {
-      this.notifyContent()
-      for (const pending of this.pending) {
-        const before = previous.get(pending.id)
-        if (!before || before === pending) continue
-        // ⚠️ Счётчики байтов и процент — только на этом экране (пункт 3.8,
-        // находка С-8): они менялись раз в 0,8 с на каждую карточку, и каждая
-        // такая правка уезжала в общую доску и будила интерфейс у всех
-        // коллег. На доску уходят только перемены, которые им нужны: статус,
-        // ошибка и стадия.
-        const patch = Object.fromEntries(Object.entries(pending).filter(
-          ([key, value]) => !LOCAL_PROGRESS_KEYS.has(key) && before[key as keyof Placeholder] !== value,
-        )) as Partial<Placeholder>
-        if (Object.keys(patch).length === 0) continue
-        const patches = patchWithInverse(before, patch)
-        this.commitMutation(
-          { type: 'pending.patch', objectId: pending.id, payload: patches.forward },
-          { type: 'pending.patch', objectId: pending.id, payload: patches.inverse },
-          false,
-        )
-      }
-    }
+    updateMediaImportProgressImpl(this.internals, task)
   }
 
   async completeMediaImport(
     task: MediaImportTask,
     adoptResult?: (result: MediaImportResult) => Promise<MediaImportResult>,
   ): Promise<string[]> {
-    const placeholders = new Map(this.pending
-      .filter((item) => item.taskType === 'media-import' && item.jobId === task.id && item.importEntryId)
-      .map((item) => [item.importEntryId!, item]))
-    const attempts = await Promise.all(task.items.map(async (entry) => {
-      const placeholder = placeholders.get(entry.id)
-      if (!placeholder || entry.status !== 'completed' || !entry.result?.url) return null
-      try {
-        const isVideo = entry.result.mime.startsWith('video/')
-        const size = entry.result.width && entry.result.height
-          ? { width: entry.result.width, height: entry.result.height }
-          : isVideo
-            ? await probeVideoSize(entry.result.url)
-            : await probeImageSize(entry.result.url)
-        const result = adoptResult ? await adoptResult(entry.result) : entry.result
-        return { entry, placeholder, result, isVideo, size }
-      } catch (error) {
-        return { entryId: entry.id, error: error instanceof Error ? error.message : 'Failed to transfer file' }
-      }
-    }))
-    const currentLinkId = this.pending.find((item) => item.jobId === task.id && item.sourceLinkId)?.sourceLinkId
-    if (currentLinkId && !this.getItem(currentLinkId)) {
-      const before = this.mutationState()
-      this.pending = this.pending.filter((item) => item.jobId !== task.id)
-      this.notifyContent()
-      this.commitMutationStateDiff(before)
-      return []
-    }
-    // Передача большого видео может идти долго. За это время ссылку или
-    // заглушку могли удалить; поздний ответ не должен воскресить файл.
-    const activePlaceholderIds = new Set(this.pending.map((item) => item.id))
-    const prepared = attempts.filter((value): value is Extract<NonNullable<typeof value>, { placeholder: Placeholder }> => (
-      value !== null && 'placeholder' in value && activePlaceholderIds.has(value.placeholder?.id ?? '')
-    ))
-    const transferErrors = new Map(attempts.flatMap((value) => (
-      value && 'entryId' in value ? [[value.entryId, value.error] as const] : []
-    )))
-
-    const linkId = this.pending.find((item) => item.jobId === task.id && item.sourceLinkId)?.sourceLinkId
-    const link = linkId ? this.getItem(linkId) : undefined
-    const mutationBefore = this.mutationState()
-    // В undo-снимке ссылка уже не должна выглядеть как продолжающая скачивать:
-    // серверная задача терминальна. При этом mapping результатов добавится ПОСЛЕ
-    // capture, поэтому один Ctrl+Z уберёт всю группу и mappings, но не карточку.
-    if (prepared.length > 0) {
-      this.items = this.items.map((item) => item.id === linkId && item.link ? {
-        ...item,
-        link: { ...item.link, activeImportId: undefined },
-      } : item)
-      this.capture()
-    }
-    const successfulIds: string[] = []
-    const mapping = { ...(link?.link?.downloadedItemIds ?? {}) }
-    const successfulEntryIds = new Set(prepared.map(({ entry }) => entry.id))
-    this.pending = this.pending
-      .filter((placeholder) => !(placeholder.jobId === task.id && placeholder.importEntryId && successfulEntryIds.has(placeholder.importEntryId)))
-      .map((placeholder) => {
-        if (placeholder.jobId !== task.id || !placeholder.importEntryId) return placeholder
-        const entry = task.items.find((item) => item.id === placeholder.importEntryId)
-        if (!entry) return placeholder
-        return {
-          ...placeholder,
-          status: 'error',
-          stage: undefined,
-          error: transferErrors.get(entry.id) ?? entry.error ?? (entry.status === 'cancelled' ? 'Download canceled' : 'Failed to download media'),
-        }
-      })
-    for (const { entry, placeholder, result, isVideo, size } of prepared) {
-      const id = uid()
-      const h = Math.max(40, Math.round((placeholder.w * size.height) / size.width))
-      this.items = [...this.items, {
-        id,
-        kind: isVideo ? 'video' : 'image',
-        x: placeholder.x,
-        y: placeholder.y + placeholder.h - h,
-        w: placeholder.w,
-        h,
-        src: result.url,
-        assetId: result.assetId,
-        assetRevision: result.assetRevision,
-        assetChecksum: result.assetChecksum,
-        mime: result.mime,
-        name: result.name,
-        naturalWidth: size.width,
-        naturalHeight: size.height,
-      }]
-      mapping[entry.id] = id
-      successfulIds.push(id)
-      this.freshIds.add(id)
-    }
-    if (linkId) {
-      this.items = this.items.map((item) => item.id === linkId && item.link ? {
-        ...item,
-        link: { ...item.link, activeImportId: undefined, downloadedItemIds: mapping },
-      } : item)
-    }
-    if (successfulIds.length > 0) this.selected = new Set(successfulIds)
-    this.notifyContent()
-    this.commitMutationStateDiff(mutationBefore)
-    return successfulIds
+    return completeMediaImportImpl(this.internals, task, adoptResult)
   }
 
   cancelMediaImportPending(task: MediaImportTask): void {
-    this.updateMediaImportProgress(task)
-    const linkId = this.pending.find((item) => item.jobId === task.id)?.sourceLinkId
-    if (!linkId) return
-    const link = this.getItem(linkId)
-    if (link?.link) this.updateItem(linkId, {
-      link: { ...link.link, activeImportId: undefined },
-    }, false)
+    cancelMediaImportPendingImpl(this.internals, task)
   }
 
-  // ряд заглушек: справа от референса по его НИЖНЕМУ краю (или по центру
-  // видимой области, если референса нет), одинаковая ширина, равные промежутки
   addPendingRow(
     count: number,
     opts: {
-      kind: 'image' | 'video' | 'audio'
+      kind: Placeholder['kind']
       label: string
       anchorIds?: string[]
       aspect?: number
@@ -2054,524 +1627,68 @@ export class CanvasStore implements CanvasMutationPort {
       launch?: GenerationLaunchBase
       retry?: GenerationRetryDescriptor
       transient?: boolean
-      /** Ширина в мире доски; без неё — общая ширина результатов генерации. */
       width?: number
     },
   ): string[] {
-    const w = opts.width && Number.isFinite(opts.width) && opts.width > 0 ? opts.width : DISPLAY_WIDTH
-    // высота под ожидаемые пропорции результата (aspect = ширина/высота);
-    // при готовности подстроится под реальный размер (см. resolveJob)
-    const aspect = opts.aspect && opts.aspect > 0 ? opts.aspect : 1
-    const h = Math.max(40, Math.round(w / aspect))
-    const totalW = count * w + (count - 1) * GAP
-    const anchor = opts.anchorIds && opts.anchorIds.length ? this.bbox(opts.anchorIds) : null
-    let startX: number
-    let baseBottom: number
-    if (anchor) {
-      startX = anchor.x + anchor.w + GAP
-      baseBottom = anchor.y + anchor.h
-    } else {
-      const c = this.getViewportCenter()
-      startX = c.x - totalW / 2
-      baseBottom = c.y + h / 2
-    }
-
-    // Сдвигаем по оси X, чтобы не накладываться на существующие элементы или другие заглушки
-    let x = startX
-    const y = baseBottom - h
-    let overlap = true
-    const maxAttempts = 100
-    let attempts = 0
-    while (overlap && attempts < maxAttempts) {
-      attempts++
-      overlap = false
-      const currentRect = { x, y, w: totalW, h }
-      
-      const overlappingItem = this.items.find((item) => rectIntersects(currentRect, item))
-      if (overlappingItem) {
-        x = overlappingItem.x + overlappingItem.w + GAP
-        overlap = true
-        continue
-      }
-      
-      const overlappingPending = this.pending.find((p) => rectIntersects(currentRect, p))
-      if (overlappingPending) {
-        x = overlappingPending.x + overlappingPending.w + GAP
-        overlap = true
-        continue
-      }
-    }
-    startX = x
-
-    const created: Placeholder[] = []
-    for (let i = 0; i < count; i++) {
-      created.push({
-        id: uid(),
-        x: startX + i * (w + GAP),
-        y: baseBottom - h,
-        w,
-        h,
-        kind: opts.kind,
-        label: opts.label,
-        status: 'loading',
-        startedAt: Date.now(),
-        prompt: opts.prompt,
-        modelId: opts.modelId,
-        referenceIds: opts.referenceIds,
-        usedReferences: opts.usedReferences,
-        launch: opts.launch ? { ...opts.launch, variantIndex: i + 1 } : undefined,
-        retry: opts.retry,
-        transient: opts.transient,
-      })
-    }
-    this.pending = [...this.pending, ...created]
-    this.ensureVisible({ x: startX, y: baseBottom - h, w: totalW, h })
-    this.notifyContent()
-    for (const pending of created) {
-      if (pending.transient) continue
-      this.commitMutation(
-        { type: 'pending.add', objectId: pending.id, payload: pending },
-        { type: 'pending.delete', objectId: pending.id, payload: {} },
-      )
-    }
-    return created.map((p) => p.id)
+    return addPendingRowImpl(this.internals, count, opts)
   }
 
-  /** Локальная карточка появляется на месте файла, пока тот едет на сервер команды. */
   addTransientUploadPending(
     rect: { x: number; y: number; w: number; h: number },
     kind: Placeholder['kind'],
     label: string,
     extra: Pick<Placeholder, 'previewSrc' | 'previewCrop' | 'rotation' | 'stage'> = {},
   ): string {
-    const id = uid()
-    this.pending = [...this.pending, {
-      id, ...rect, kind, label, status: 'loading', startedAt: Date.now(), transient: true, ...extra,
-    }]
-    this.notifyContent()
-    return id
+    return addTransientUploadPendingImpl(this.internals, rect, kind, label, extra)
   }
 
-  /**
-   * Встать объектом на место карточки своей работы. Нужен там, где объект
-   * собирает сам вызывающий: у внешней правки своя пометка сеанса, которую
-   * `resolveJob` не знает. Ширина и низ — у карточки, высота — по пропорциям
-   * файла; один шаг истории, как у кадра из клипа.
-   */
   completeLocalWork(cardId: string, item: Omit<CanvasItem, 'id' | 'x' | 'y' | 'w' | 'h'>): string | null {
-    const card = this.pending.find((pending) => pending.id === cardId)
-    if (!card?.jobId || !card.transient) return null
-    const natW = item.naturalWidth
-    const natH = item.naturalHeight
-    const h = natW && natH ? Math.max(1, Math.round((card.w * natH) / natW)) : card.h
-    const completed = this.completePendingResult(
-      cardId,
-      card.jobId,
-      { ...item, id: cardId, x: card.x, y: card.y + card.h - h, w: card.w, h } as CanvasItem,
-      { notify: true, publish: true, fresh: true },
-    )
-    return completed ? cardId : null
+    return completeLocalWorkImpl(this.internals, cardId, item)
   }
 
   setPendingJob(pendingId: string, jobId: string, launch?: GenerationLaunchMeta): void {
-    const current = this.pending.find((pending) => pending.id === pendingId)
-    if (!current) return
-    const patch = { jobId, ...(launch ? { launch } : {}) }
-    this.pending = this.pending.map((p) => (p.id === pendingId ? { ...p, ...patch } : p))
-    this.notifyContent()
-    if (current.transient) return
-    const patches = patchWithInverse(current, patch)
-    this.commitMutation(
-      { type: 'pending.patch', objectId: pendingId, payload: patches.forward },
-      { type: 'pending.patch', objectId: pendingId, payload: patches.inverse },
-    )
+    setPendingJobImpl(this.internals, pendingId, jobId, launch)
   }
 
-  /**
-   * Задача переезжает на номер сервера команды — вместе с ней и её карточка.
-   *
-   * ⚠️ Карточку ищем и по её СОБСТВЕННОМУ номеру (`placeholderId`), а не только
-   * по номеру задачи. Номер задачи нашего сервера на общую доску не едет, и
-   * свежий снимок после переподключения стирает его с карточки. На серии
-   * генераций окно для этого широкое: наш сервер ведёт не больше трёх задач
-   * разом, и четвёртая узнаёт номер сервера команды, только когда освободится
-   * место. Карточка без номера оставалась крутиться, а готовый результат
-   * вставал копией рядом с ней (жалоба 30.09.2026).
-   */
   updatePendingJobId(oldJobId: string, newJobId: string, placeholderId?: string): void {
-    const bound = this.pending.filter((candidate) => candidate.jobId === oldJobId)
-    for (const pending of bound) {
-      this.updatePending(pending.id, { jobId: newJobId }, { system: true })
-    }
-    if (bound.length > 0) return
-    const card = this.adoptablePending(placeholderId, newJobId)
-    if (card && card.jobId !== newJobId) this.updatePending(card.id, { jobId: newJobId }, { system: true })
-  }
-
-  /**
-   * Карточка, в которую запущена задача, если её можно отдать этой задаче:
-   * она свободна (номера нет или он `local:` — «задачи на сервере нет») либо
-   * уже отдана ей. Правило то же, что у сервера команды (`freeFor` в
-   * jobBoardDelivery): карточку, занятую ДРУГОЙ задачей (повтор), не трогаем.
-   * Карточки своей работы (`transient`) — не генерации, их не отдаём никогда.
-   */
-  private adoptablePending(placeholderId: string | undefined, jobId: string): Placeholder | undefined {
-    if (!placeholderId) return undefined
-    const card = this.pending.find((pending) => pending.id === placeholderId)
-    if (!card || card.transient) return undefined
-    const free = !card.jobId || card.jobId.startsWith('local:') || card.jobId === jobId
-    return free ? card : undefined
+    updatePendingJobIdImpl(this.internals, oldJobId, newJobId, placeholderId)
   }
 
   updatePending(id: string, patch: Partial<Placeholder>, options: { system?: boolean } = {}): void {
-    const current = this.pending.find((pending) => pending.id === id)
-    if (!current) return
-    if (!options.system && !this.canMutateItems([id])) return
-    this.pending = this.pending.map((p) => (p.id === id ? { ...p, ...patch } : p))
-    this.notifyContent()
-    if (current.transient) return
-    const patches = patchWithInverse(current, patch)
-    this.commitMutation(
-      { type: 'pending.patch', objectId: id, payload: patches.forward },
-      { type: 'pending.patch', objectId: id, payload: patches.inverse },
-    )
+    updatePendingImpl(this.internals, id, patch, options)
   }
 
-  // Повтор упавшей задачи ПРЯМО В ЭТОЙ карточке: она снова крутится на своём
-  // месте, а не создаётся новой где-то рядом. Счётчик секунд начинается заново.
   restartPending(id: string, jobId: string): void {
-    if (!this.pending.some((p) => p.id === id)) return
-    this.updatePending(id, {
-      jobId, status: 'loading', error: undefined, startedAt: Date.now(),
-    })
+    restartPendingImpl(this.internals, id, jobId)
   }
 
   dismissPendingById(id: string): void {
-    const current = this.pending.find((pending) => pending.id === id)
-    if (!current) return
-    if (!current.transient && !this.canMutateItems([id])) return
-    this.pending = this.pending.filter((p) => p.id !== id)
-    this.notifyContent()
-    if (current.transient) return
-    this.commitMutation(
-      { type: 'pending.delete', objectId: id, payload: {} },
-      { type: 'pending.add', objectId: id, payload: current },
-    )
+    dismissPendingByIdImpl(this.internals, id)
   }
 
-  // задача упала — карточка краснеет с текстом ошибки. true, если заглушка нашлась.
-  // Карточку, потерявшую номер задачи, находим по её собственному номеру (см.
-  // updatePendingJobId) и заодно возвращаем ей номер — по нему живёт «Повторить».
   failPendingByJob(jobId: string, error: string, placeholderId?: string): boolean {
-    const p = this.pending.find((x) => x.jobId === jobId)
-    if (p) {
-      this.updatePending(p.id, { status: 'error', error }, { system: true })
-      return true
-    }
-    const card = this.adoptablePending(placeholderId, jobId)
-    if (!card) return false
-    this.updatePending(card.id, { jobId, status: 'error', error }, { system: true })
-    return true
+    return failPendingByJobImpl(this.internals, jobId, error, placeholderId)
   }
 
   failPendingById(id: string, error: string): boolean {
-    if (!this.pending.some((p) => p.id === id)) return false
-    this.updatePending(id, { status: 'error', error }, { system: true })
-    return true
+    return failPendingByIdImpl(this.internals, id, error)
   }
 
-  // результат готов → заменяем заглушку реальным объектом НА ЕЁ МЕСТЕ (низ ряда
-  // сохраняется: y = низ_заглушки − реальная_высота). Нет заглушки (напр. из
-  // нод) — прежнее поведение placeResult. Если заглушку успели удалить, paid
-  // результат не воскрешает её на доске: он остаётся в центре задач.
-  //
-  // Для общей доски завершение — одна логическая команда pending.complete.
-  // Поэтому pending и item меняются атомарно, а id pending сохраняется и для
-  // selection, и для server-side idempotency.
   private completePendingResult(
     pendingId: string,
     jobId: string | undefined,
     item: CanvasItem,
     options: { notify: boolean; publish: boolean; fresh: boolean },
   ): boolean {
-    const current = this.pending.find((pending) => pending.id === pendingId && pending.jobId === jobId)
-    if (!current) return false
-
-    // Кадр/скетч собран в этой вкладке, серверной задачи для него нет.
-    // Временная карточка остаётся локальной, готовый asset — обычный item.add.
-    if (current.transient) this.capture()
-
-    const completed = { ...item, id: pendingId }
-    const wasSelected = this.selected.has(pendingId)
-    this.pending = this.pending.filter((pending) => pending.id !== pendingId)
-    // A duplicate completion must be idempotent. Filtering first also keeps an
-    // old optimistic copy from creating two objects with the same logical id.
-    this.items = [
-      ...this.items.filter((candidate) => candidate.id !== pendingId),
-      completed,
-    ]
-    this.archive = this.archive.filter((candidate) => candidate.id !== pendingId)
-    if (wasSelected) this.selected.add(pendingId)
-    else this.selected.delete(pendingId)
-    if (options.fresh) this.freshIds.add(pendingId)
-    this.lastRect = { x: completed.x, y: completed.y, w: completed.w, h: completed.h }
-
-    if (options.notify) this.notifyContent()
-    if (options.publish) {
-      if (current.transient) {
-        this.commitMutation(
-          { type: 'item.add', objectId: pendingId, payload: completed },
-          { type: 'item.delete', objectId: pendingId, payload: {} },
-        )
-        return true
-      }
-      // Без номера задачи завершение наружу не уходит: серверу нечего сверять.
-      if (!jobId) return true
-      this.commitMutation(
-        {
-          type: 'pending.complete',
-          objectId: pendingId,
-          payload: { pendingId, jobId, item: completed },
-        },
-        null,
-      )
-    }
-    return true
+    return completePendingResultImpl(this.internals, pendingId, jobId, item, options)
   }
 
-  /** Длительность и волна догоняют объект: он должен появиться сразу, а не
-   *  ждать ни чтения метаданных, ни ffmpeg. Шагом истории это НЕ становится —
-   *  иначе первый Ctrl+Z отменял бы появление волны, а не саму генерацию. */
   private async attachAudioDetails(itemId: string, src: string): Promise<void> {
-    try {
-      const duration = await probeAudioDuration(src)
-      if (duration !== undefined) this.updateItem(itemId, { duration }, false)
-    } catch {
-      // Длительность необязательна: плашка покажет прочерк.
-    }
-    try {
-      const { peaks } = await api.audioPeaks(src)
-      if (peaks && peaks.length > 0) this.updateItem(itemId, { peaks }, false)
-    } catch {
-      // Без ffmpeg волны не будет — плашка нарисуется полосой.
-    }
+    await attachAudioDetailsImpl(this.internals, itemId, src)
   }
 
   async resolveJob(jobId: string, result: JobResult, name: string, options: ResolveJobOptions = {}): Promise<void> {
-    const { cloudJobId } = options
-    // ⚠️ Ту же работу сервер команды знает под СВОИМ номером, и результат
-    // сетевой доски теперь ставит он сам (пункт 3.7): объект может уже стоять
-    // с `sourceJobId: cloud-job~<доска>~<его номер>`, пока приложение следит
-    // за задачей под номером нашего сервера. Без этой сверки встал бы второй.
-    const sameJob = (candidate: string | undefined): boolean => candidate === jobId
-      || Boolean(cloudJobId && candidate?.startsWith('cloud-job~') && candidate.endsWith(`~${cloudJobId}`))
-    const alreadyPlaced = (): boolean => this.items.some((item) => sameJob(item.sourceJobId))
-      || this.archive.some((item) => sameJob(item.sourceJobId))
-    const pendingAtStart = this.pending.find((pending) => pending.jobId === jobId)
-    // Местный результат существует только вместе со своей заглушкой. После
-    // завершения или отмены повторный callback не должен воскрешать объект.
-    if (jobId.startsWith('local:') && !pendingAtStart) return
-    const pendingId = pendingAtStart?.id
-    const hadPending = pendingAtStart != null
-    const currentPending = (): Placeholder | undefined => (
-      pendingId
-        ? this.pending.find((pending) => pending.id === pendingId && pending.jobId === jobId)
-        : undefined
-    )
-
-    const existingItem = this.items.find((item) => sameJob(item.sourceJobId))
-    const existingArchive = this.archive.find((item) => sameJob(item.sourceJobId))
-    if (existingItem || existingArchive) {
-      // A completion can be observed twice after reconnect. If the pending
-      // row is still around, converge it through the same atomic operation;
-      // never route this cleanup through the user-facing dismiss action.
-      if (existingItem && pendingAtStart) {
-        this.completePendingResult(pendingAtStart.id, jobId, existingItem, {
-          notify: true, publish: true, fresh: false,
-        })
-      }
-      // Звук, поставленный сервером, приходит без длительности и волны: их
-      // считает приложение (ffmpeg живёт здесь). Досчитываем один раз.
-      if (existingItem?.kind === 'audio' && existingItem.duration === undefined && existingItem.src
-        && !this.audioDetailsRequested.has(existingItem.id)) {
-        this.audioDetailsRequested.add(existingItem.id)
-        void this.attachAudioDetails(existingItem.id, existingItem.src)
-      }
-      return
-    }
-
-    const sourceJobId = jobId.startsWith('local:') ? undefined : jobId
-    if (!result.url) {
-      const p = currentPending()
-      // The user deleted/cancelled this row while an earlier delivery was in
-      // flight. Keep the paid output in the task centre instead of reviving it.
-      if (hadPending && !p) return
-      if (!result.text) return
-      if (!p) {
-        this.placeText(result.text, undefined, sourceJobId)
-        return
-      }
-      const fontSize = DEFAULT_FONT_SIZE
-      const dims = computeAdaptiveTextDimensions(result.text, fontSize, p.w)
-      const h = Math.max(40, dims.h)
-      this.completePendingResult(
-        p.id,
-        jobId,
-        {
-          id: p.id,
-          kind: 'text',
-          x: p.x,
-          y: p.y + p.h - h,
-          w: p.w,
-          h,
-          text: result.text,
-          fontSize,
-          name: 'text',
-          prompt: p.prompt,
-          modelId: p.modelId,
-          referenceIds: p.referenceIds,
-          sourceJobId,
-          sourceLaunch: p.launch,
-        },
-        { notify: true, publish: true, fresh: true },
-      )
-      return
-    }
-    const mime = result.mime ?? 'image/jpeg'
-    const isVideo = mime.startsWith('video/')
-    const isAudio = mime.startsWith('audio/')
-    // Cloud уже сохранил файл и прислал его размеры. Не держим готовую
-    // заглушку на экране, пока браузер повторно скачивает оригинал целиком:
-    // экранное превью начнёт грузиться сразу после появления item.
-    // Звук становится плашкой на месте заглушки: размеров у него нет, зато
-    // есть длительность и волна — их дочитываем ПОСЛЕ появления объекта, чтобы
-    // результат не ждал ни сети, ни ffmpeg.
-    if (isAudio) {
-      const p = currentPending()
-      if (hadPending && !p) return
-      if (!p) {
-        const id = this.addItem(
-          {
-            kind: 'audio',
-            x: 0,
-            y: 0,
-            w: AUDIO_ITEM_WIDTH,
-            h: AUDIO_ITEM_HEIGHT,
-            src: result.url,
-            assetId: result.assetId,
-            assetRevision: result.assetRevision,
-            assetChecksum: result.assetChecksum,
-            mime,
-            name,
-            prompt: options.prompt,
-            modelId: options.modelId,
-            sourceJobId,
-          },
-          { select: true, fresh: true },
-        )
-        void this.attachAudioDetails(id, result.url)
-        return
-      }
-      const rect = p ?? { x: 0, y: 0, w: AUDIO_ITEM_WIDTH, h: AUDIO_ITEM_HEIGHT }
-      const completed = this.completePendingResult(
-        p.id,
-        jobId,
-        {
-          id: p.id,
-          kind: 'audio',
-          x: rect.x,
-          y: rect.y + rect.h - AUDIO_ITEM_HEIGHT,
-          w: AUDIO_ITEM_WIDTH,
-          h: AUDIO_ITEM_HEIGHT,
-          src: result.url,
-          assetId: result.assetId,
-          assetRevision: result.assetRevision,
-          assetChecksum: result.assetChecksum,
-          mime,
-          name,
-          prompt: p.prompt,
-          modelId: p.modelId,
-          referenceIds: p.referenceIds,
-          sourceJobId,
-        },
-        { notify: true, publish: true, fresh: true },
-      )
-      if (completed) void this.attachAudioDetails(p.id, result.url)
-      return
-    }
-    // размеры берём из самого файла: fal (особенно GPT Image) не всегда отдаёт
-    // width/height. Декодированный размер всегда побеждает провайдерскую пару;
-    // при сбое/таймауте берём только валидные конечные положительные API-размеры.
-    let size: { width: number; height: number }
-    if (isVideo) {
-      size = result.width && result.height
-        ? { width: result.width, height: result.height }
-        : await probeVideoSize(result.url)
-    } else if (pendingAtStart?.transient && result.width && result.height) {
-      size = { width: result.width, height: result.height }
-    } else {
-      const probed = await probeGeneratedImageSize(result.url, {
-        apiWidth: result.width,
-        apiHeight: result.height,
-      })
-      if (!probed) {
-        const failing = currentPending()
-        if (failing) {
-          this.failPendingById(failing.id, DELIVERY_IMAGE_DIMENSIONS_FAILED)
-        } else {
-          throw new Error(DELIVERY_IMAGE_DIMENSIONS_FAILED)
-        }
-        return
-      }
-      size = probed
-    }
-    const natW = size.width
-    const natH = size.height
-    const p = currentPending()
-    // The pending row existed when delivery started but disappeared while the
-    // media dimensions were being probed. Do not resurrect a deleted row.
-    if (hadPending && !p) return
-    if (!p) {
-      // ⚠️ Пока мерили файл, результат мог поставить сервер команды (он ставит
-      // его сам, пункт 3.7). Сверка в начале этого не видела — без повторной
-      // встал бы второй объект рядом с его.
-      if (alreadyPlaced()) return
-      this.placeMedia({ kind: isVideo ? 'video' : 'image', src: result.url, assetId: result.assetId, assetRevision: result.assetRevision, assetChecksum: result.assetChecksum,
-        mime, name, naturalW: natW, naturalH: natH, prompt: options.prompt, modelId: options.modelId, sourceJobId })
-      return
-    }
-    // Высоту НЕ подпираем снизу: картинка обязана сохранить пропорции файла.
-    // Подпорка в 40 писалась под заглушку генерации шириной 440 и там не
-    // срабатывала никогда, а кадр с крохотного ролика она бы растянула.
-    const h = Math.max(1, Math.round((p.w * natH) / natW))
-    const bottom = p.y + p.h
-    const completedItem: CanvasItem = {
-      id: p.id,
-      kind: isVideo ? 'video' : 'image',
-      x: p.x,
-      y: bottom - h,
-      w: p.w,
-      h,
-      src: result.url,
-      assetId: result.assetId,
-      assetRevision: result.assetRevision,
-      assetChecksum: result.assetChecksum,
-      mime,
-      name,
-      prompt: p.prompt,
-      modelId: p.modelId,
-      referenceIds: p.referenceIds,
-      sourceJobId,
-      sourceLaunch: p.launch,
-      naturalWidth: natW,
-      naturalHeight: natH,
-    }
-    const completed = this.completePendingResult(
-      p.id,
-      jobId,
-      completedItem,
-      { notify: true, publish: true, fresh: true },
-    )
+    await resolveJobImpl(this.internals, jobId, result, name, options)
   }
 
   pinAsset(asset: PinnedAsset): void {
@@ -2610,13 +1727,14 @@ export class CanvasStore implements CanvasMutationPort {
   // обратно (архив входит в снапшот, см. history.ts).
   archiveItems(ids: string[]): number {
     const set = new Set(ids)
-    const moving = this.items.filter((i) => set.has(i.id))
+    const moving = this.items.filter((i) => set.has(i.id) && i.kind !== 'ink')
     if (moving.length === 0) return 0
+    const movingSet = new Set(moving.map((item) => item.id))
     if (!this.canMutateItems(moving.map((item) => item.id))) return 0
     const beforeImports = this.activeLinkImportIds(this.items)
     this.capture()
     const at = Date.now()
-    this.items = this.items.filter((i) => !set.has(i.id))
+    this.items = this.items.filter((i) => !movingSet.has(i.id))
     const archived = moving.map((item) => toArchived(
       item.kind === 'link' && item.link
         ? { ...item, link: { ...item.link, activeImportId: undefined } }
@@ -2625,7 +1743,7 @@ export class CanvasStore implements CanvasMutationPort {
     ))
     this.archive = [...this.archive, ...archived]
     this.cancelRemovedLinkImports(beforeImports, this.activeLinkImportIds(this.items))
-    this.selected = new Set([...this.selected].filter((id) => !set.has(id)))
+    this.selected = new Set([...this.selected].filter((id) => !movingSet.has(id)))
     this.notifyContent()
     this.commitMutationBatch(archived.map((entry, index) => ({
       mutation: { type: 'archive.add', objectId: entry.id, payload: entry } as CanvasMutation,
@@ -2707,7 +1825,7 @@ export class CanvasStore implements CanvasMutationPort {
   loadDoc(doc: CanvasDoc | null | undefined): void {
     this.arrangePreview = null
     if (doc && Array.isArray(doc.items)) {
-      this.items = doc.items.map((i) => ({ ...i }))
+      this.items = doc.items.map(cloneCanvasItem)
       this.camera = { ...(doc.camera ?? { x: 0, y: 0, scale: 1 }) }
       this.savedCamera = { ...this.camera }
       this.assets = Array.isArray(doc.assets) ? doc.assets.map((a) => ({ ...a })) : []
@@ -2742,6 +1860,57 @@ export class CanvasStore implements CanvasMutationPort {
     this.notifyContent(false)
     this.notifyCamera()
     if (hadGenerationFocus) this.notifyGenerationFocus()
+  }
+
+  /**
+   * Apply an externally updated board snapshot (e.g., from MCP or server)
+   * without resetting local camera/selection or marking the store dirty.
+   * Clears undo history when items or archive change.
+   */
+  applyExternalSnapshot(
+    doc: CanvasDoc,
+    options: { preserveCamera?: boolean; preserveSelection?: boolean; markNewFresh?: boolean } = {},
+  ): void {
+    this.arrangePreview = null
+    const previousIds = new Set(this.items.map((item) => item.id))
+    const nextItems = Array.isArray(doc.items) ? doc.items.map(cloneCanvasItem) : []
+    const nextArchive = sanitizeArchive(doc.archive)
+    const contentChanged = JSON.stringify(this.items) !== JSON.stringify(nextItems)
+      || JSON.stringify(this.archive) !== JSON.stringify(nextArchive)
+    this.items = nextItems
+    this.assets = Array.isArray(doc.assets) ? doc.assets.map((asset) => ({ ...asset })) : []
+    this.archive = nextArchive
+    if (contentChanged) {
+      this.history.clear()
+    }
+    const incomingPending = Array.isArray(doc.pending) ? doc.pending.map((entry) => ({ ...entry })) : []
+    const incomingPendingIds = new Set(incomingPending.map((entry) => entry.id))
+    const transientPending = this.pending.filter((entry) => entry.transient && !incomingPendingIds.has(entry.id))
+    this.pending = [...incomingPending, ...transientPending]
+    this.handledGenerationLaunchIds = normalizeHandledGenerationLaunchIds(doc.handledGenerationLaunchIds)
+
+    if (options.preserveSelection !== false) {
+      const validIds = new Set([
+        ...nextItems.map((item) => item.id),
+        ...this.pending.map((entry) => entry.id),
+      ])
+      this.selected = new Set([...this.selected].filter((id) => validIds.has(id)))
+    } else {
+      this.selected = new Set()
+    }
+
+    if (options.markNewFresh !== false) {
+      for (const item of nextItems) {
+        if (!previousIds.has(item.id)) this.freshIds.add(item.id)
+      }
+    }
+
+    this.notifyContent(false)
+    if (options.preserveCamera === false && doc.camera) {
+      this.camera = { ...doc.camera }
+      this.savedCamera = { ...doc.camera }
+      this.notifyCamera()
+    }
   }
 
   // ── скетч ───────────────────────────────────────────────
@@ -2788,238 +1957,68 @@ export class CanvasStore implements CanvasMutationPort {
 
   // ── размещение результатов ──────────────────────────────
   private nextPosition(w: number, h: number, startPos?: { x: number; y: number }): { x: number; y: number } {
-    let startX: number
-    let startY: number
-    if (startPos) {
-      startX = startPos.x
-      startY = startPos.y
-    } else if (this.lastRect) {
-      startX = this.lastRect.x + this.lastRect.w + GAP
-      startY = this.lastRect.y
-    } else {
-      const c = this.getViewportCenter()
-      startX = c.x - w / 2
-      startY = c.y - h / 2
-    }
-
-    let x = startX
-    const y = startY
-    let overlap = true
-    const maxAttempts = 100
-    let attempts = 0
-    while (overlap && attempts < maxAttempts) {
-      attempts++
-      overlap = false
-      const currentRect = { x, y, w, h }
-      
-      const overlappingItem = this.items.find((item) => rectIntersects(currentRect, item))
-      if (overlappingItem) {
-        x = overlappingItem.x + overlappingItem.w + GAP
-        overlap = true
-        continue
-      }
-      
-      const overlappingPending = this.pending.find((p) => rectIntersects(currentRect, p))
-      if (overlappingPending) {
-        x = overlappingPending.x + overlappingPending.w + GAP
-        overlap = true
-        continue
-      }
-    }
-    return { x, y }
+    return nextPositionImpl(this.internals, w, h, startPos)
   }
 
   placeMedia(
     media: { kind: 'image' | 'video' | 'audio'; src: string; assetId?: string; assetRevision?: number; assetChecksum?: string; mime: string; name: string; naturalW: number; naturalH: number; prompt?: string; modelId?: string; duration?: number; peaks?: number[]; externalEditSessionId?: string; sourceJobId?: string },
     at?: { x: number; y: number },
   ): string {
-    // У звука натуральных размеров нет — плашка всегда одного размера
-    // (см. audioMeta), а пропорции картинки/видео считаются от исходника.
-    const isAudio = media.kind === 'audio'
-    const w = isAudio ? AUDIO_ITEM_WIDTH : DISPLAY_WIDTH
-    const h = isAudio
-      ? AUDIO_ITEM_HEIGHT
-      : Math.max(40, Math.round((DISPLAY_WIDTH * media.naturalH) / media.naturalW))
-    const { x, y } = this.nextPosition(w, h, at)
-    const id = this.addItem(
-      isAudio
-        ? { kind: 'audio', x, y, w, h, src: media.src, assetId: media.assetId, assetRevision: media.assetRevision, assetChecksum: media.assetChecksum, mime: media.mime, name: media.name, prompt: media.prompt, modelId: media.modelId, duration: media.duration, peaks: media.peaks, sourceJobId: media.sourceJobId }
-        : { kind: media.kind, x, y, w, h, src: media.src, assetId: media.assetId, assetRevision: media.assetRevision, assetChecksum: media.assetChecksum, mime: media.mime, name: media.name, naturalWidth: media.naturalW, naturalHeight: media.naturalH, prompt: media.prompt, modelId: media.modelId, externalEditSessionId: media.externalEditSessionId, sourceJobId: media.sourceJobId },
-      { select: true, fresh: true },
-    )
-    // если объект вне видимой области — мягко подвинем камеру к нему
-    const s = this.camera.scale
-    const sx = x * s + this.camera.x
-    const sy = y * s + this.camera.y
-    const outside = sx < 0 || sy < 0 || sx + w * s > this.container.w || sy + h * s > this.container.h
-    if (outside) this.centerOn(x + w / 2, y + h / 2)
-    return id
+    return placeMediaImpl(this.internals, media, at)
   }
 
-  // at — центр (мировые координаты), напр. клик правой кнопкой по пустому
-  // месту; без at — обычная лента результатов (nextPosition)
   placeText(text: string, at?: { x: number; y: number }, sourceJobId?: string): string {
-    let fontSize = DEFAULT_FONT_SIZE
-    if (!text) {
-      // Подбираем такой кегль, чтобы текст казался размером ~32px на текущем зуме (чтобы было видно)
-      const visualSize = 32
-      fontSize = Math.max(DEFAULT_FONT_SIZE, Math.round(visualSize / this.camera.scale))
-      fontSize = Math.min(fontSize, 1000) // разумный предел
-    }
-    const dims = computeAdaptiveTextDimensions(text, fontSize)
-    const w = dims.w
-    const h = dims.h
-    const pos = at ? { x: at.x - w / 2, y: at.y - h / 2 } : this.nextPosition(w, h)
-    return this.addItem({ kind: 'text', x: pos.x, y: pos.y, w, h, text, fontSize, name: 'text', sourceJobId }, { select: true })
+    return placeTextImpl(this.internals, text, at, sourceJobId)
   }
 
   autoFitText(id: string): void {
-    const item = this.getItem(id)
-    if (!item || item.kind !== 'text' || !item.text) return
-    const fontSize = item.fontSize ?? DEFAULT_FONT_SIZE
-    const dims = computeAdaptiveTextDimensions(item.text, fontSize, item.w)
-    this.updateItem(id, { w: dims.w, h: dims.h })
+    autoFitTextImpl(this.internals, id)
   }
 
   async placeResult(result: JobResult, name: string): Promise<void> {
-    if (!result.url) {
-      if (result.text) this.placeText(result.text)
-      return
-    }
-    const mime = result.mime ?? 'image/jpeg'
-    if (mime.startsWith('video/')) {
-      const size =
-        result.width && result.width > 0
-          ? { width: result.width, height: result.height ?? 576 }
-          : await probeVideoSize(result.url)
-      this.placeMedia({ kind: 'video', src: result.url, assetId: result.assetId, assetRevision: result.assetRevision, assetChecksum: result.assetChecksum, mime, name, naturalW: size.width, naturalH: size.height, prompt: `Macro: ${name}` })
-    } else {
-      // размеры читаем из файла (см. resolveJob) — не из ненадёжных серверных
-      const size = await probeImageSize(result.url)
-      this.placeMedia({ kind: 'image', src: result.url, assetId: result.assetId, assetRevision: result.assetRevision, assetChecksum: result.assetChecksum, mime, name, naturalW: size.width, naturalH: size.height, prompt: `Macro: ${name}` })
-    }
+    await placeResultImpl(this.internals, result, name)
   }
 
-  // версия из внешнего редактора встаёт рядом с исходной картинкой
   placeImageNear(
     anchorId: string,
     image: { assetId?: string; assetRevision?: number; assetChecksum?: string; url: string; mime: string; width: number; height: number },
     name: string,
   ): string {
-    const anchor = this.getItem(anchorId)
-    const at = anchor ? { x: anchor.x + anchor.w + GAP, y: anchor.y } : undefined
-    return this.placeMedia(
-      { kind: 'image', src: image.url, assetId: image.assetId, assetRevision: image.assetRevision, assetChecksum: image.assetChecksum, mime: image.mime, name, naturalW: image.width, naturalH: image.height },
-      at,
-    )
+    return placeImageNearImpl(this.internals, anchorId, image, name)
   }
 
   placeExternalEditImage(
     anchorId: string,
-    // ⚠️ assetId — для командной доски: там надёжная ссылка одна, а src лишь
-    // локальный адрес для показа. У личной доски его нет и быть не должно.
     image: { url: string; mime: string; width: number; height: number; assetId?: string; assetRevision?: number; assetChecksum?: string },
     name: string,
     sessionId: string,
   ): string {
-    const anchor = this.getItem(anchorId)
-    const at = anchor ? { x: anchor.x + anchor.w + GAP, y: anchor.y } : undefined
-    return this.placeMedia(
-      {
-        kind: 'image',
-        src: image.url,
-        assetId: image.assetId,
-        assetRevision: image.assetRevision,
-        assetChecksum: image.assetChecksum,
-        mime: image.mime,
-        name,
-        naturalW: image.width,
-        naturalH: image.height,
-        externalEditSessionId: sessionId,
-      },
-      at,
-    )
+    return placeExternalEditImageImpl(this.internals, anchorId, image, name, sessionId)
   }
 
   updateImageItem(
     id: string,
     image: { url: string; width: number; height: number; assetId?: string; assetRevision?: number; assetChecksum?: string },
   ): void {
-    const item = this.getItem(id)
-    if (!item) return
-    const w = item.w || DISPLAY_WIDTH
-    const h = Math.max(40, Math.round((w * image.height) / image.width))
-    this.updateItem(id, {
-      src: image.url,
-      ...(image.assetId ? { assetId: image.assetId } : {}),
-      ...(image.assetRevision !== undefined ? { assetRevision: image.assetRevision } : {}),
-      ...(image.assetChecksum ? { assetChecksum: image.assetChecksum } : {}),
-      w,
-      h,
-      naturalWidth: image.width,
-      naturalHeight: image.height,
-      crop: undefined,
-    })
+    updateImageItemImpl(this.internals, id, image)
   }
 
-  // добавить импортированный файл в точке (мировые координаты)
   addImportedAt(
     file: { kind: 'image' | 'video'; src: string; mime: string; name: string; naturalW: number; naturalH: number },
     world: { x: number; y: number },
   ): string {
-    const w = DISPLAY_WIDTH
-    const h = Math.max(40, Math.round((DISPLAY_WIDTH * file.naturalH) / file.naturalW))
-    return this.addImportedRect(file, { x: world.x - w / 2, y: world.y - h / 2, w, h })
+    return addImportedAtImpl(this.internals, file, world)
   }
 
-  /** Куски, нарезанные из клипа, — рядом с оригиналом одним рядом.
-   *
-   * Оригинал НЕ трогаем: он оплачен, и подменять его результатом резки
-   * значило бы терять исходник ради правки, которую можно было и не угадать.
-   * Один шаг истории на весь ряд — Ctrl+Z убирает нарезку целиком. */
   placeVideoPieces(
     source: CanvasItem,
     pieces: ReadonlyArray<{
       url: string; mime: string; duration: number; width?: number; height?: number
       assetId?: string; assetRevision?: number; assetChecksum?: string
+      name?: string; referenceIds?: string[]
     }>,
   ): string[] {
-    if (pieces.length === 0) return []
-    this.capture()
-    const gap = 24
-    const created: string[] = []
-    let x = source.x
-    const y = source.y + source.h + gap
-    for (const [index, piece] of pieces.entries()) {
-      const ratio = piece.width && piece.height ? piece.width / piece.height : source.w / source.h
-      const h = source.h
-      const w = Math.max(40, h * ratio)
-      const id = this.addItem(
-        {
-          kind: 'video',
-          x,
-          y,
-          w,
-          h,
-          src: piece.url,
-          // adoptForBoard уже загрузил файл нарезки на сервер команды.
-          // Без его identity синхронизация оставит клип только у автора.
-          ...(piece.assetId ? { assetId: piece.assetId } : {}),
-          ...(piece.assetRevision !== undefined ? { assetRevision: piece.assetRevision } : {}),
-          ...(piece.assetChecksum ? { assetChecksum: piece.assetChecksum } : {}),
-          mime: piece.mime,
-          naturalWidth: piece.width,
-          naturalHeight: piece.height,
-          name: `${source.name ?? 'clip'} — ${index + 1}`,
-          referenceIds: [source.id],
-        },
-        { select: false, captureHistory: false },
-      )
-      created.push(id)
-      x += w + gap
-    }
-    this.setSelection(created)
-    return created
+    return placeVideoPiecesImpl(this.internals, source, pieces)
   }
 
   addImportedRect(
@@ -3030,7 +2029,6 @@ export class CanvasStore implements CanvasMutationPort {
       name: string
       naturalW: number
       naturalH: number
-      // только для звука: натуральных размеров у него нет, зато есть длительность
       duration?: number
       assetId?: string
       assetRevision?: number
@@ -3039,19 +2037,7 @@ export class CanvasStore implements CanvasMutationPort {
     rect: { x: number; y: number; w: number; h: number },
     select = true,
   ): string {
-    const base = {
-      x: rect.x, y: rect.y, w: rect.w, h: rect.h,
-      src: file.src, assetId: file.assetId, mime: file.mime, name: file.name,
-      assetRevision: file.assetRevision,
-      assetChecksum: file.assetChecksum,
-    }
-    if (file.kind === 'audio') {
-      return this.addItem({ kind: 'audio', ...base, duration: file.duration }, { select })
-    }
-    return this.addItem(
-      { kind: file.kind, ...base, naturalWidth: file.naturalW, naturalHeight: file.naturalH },
-      { select },
-    )
+    return addImportedRectImpl(this.internals, file, rect, select)
   }
 }
 

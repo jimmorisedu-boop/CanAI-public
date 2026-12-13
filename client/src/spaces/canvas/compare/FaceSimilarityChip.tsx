@@ -17,6 +17,29 @@ import { useT } from '../../../i18n/context.js'
 // Считается только видимая пара и только для картинок: у видео кадр меняется,
 // и посчитанное само по себе число врало бы.
 
+const FACE_SIMILARITY_TIMEOUT_MS = 15_000
+let wasmEngineCheck: Promise<boolean> | null = null
+
+function checkWasmEngine(): Promise<boolean> {
+  wasmEngineCheck ??= fetch('/ort/ort-wasm-simd-threaded.wasm', { method: 'HEAD' })
+    .then((response) => response.ok)
+    .catch(() => {
+      wasmEngineCheck = null
+      return false
+    })
+  return wasmEngineCheck
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), ms)
+    work.then(
+      (value) => { window.clearTimeout(timer); resolve(value) },
+      (error) => { window.clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
 export type FaceState =
   | { kind: 'off' }
   | { kind: 'busy' }
@@ -58,13 +81,21 @@ export function useFaceSimilarity(
         // он говорит своё («no available backend found»), под шаблон не
         // попадал, и вместо понятного «включить сравнение лиц» человек видел
         // «сходство не посчиталось» (жалоба 20.08.2026, чужой компьютер).
-        const models = await api.faceModelsState()
+        const models = await withTimeout(
+          api.faceModelsState(),
+          FACE_SIMILARITY_TIMEOUT_MS,
+          'Face comparison timed out',
+        )
         if (runRef.current !== run) return
         if (models.state !== 'ready') {
           setState({ kind: 'no-models' })
           return
         }
-        const value = await compareFaces(baseline!.src!, candidate!.src!, faceIndexA, faceIndexB)
+        const value = await withTimeout(
+          compareFaces(baseline!.src!, candidate!.src!, faceIndexA, faceIndexB),
+          FACE_SIMILARITY_TIMEOUT_MS,
+          'Face comparison timed out',
+        )
         if (runRef.current === run) setState({ kind: 'result', value })
       } catch (error: unknown) {
         if (runRef.current !== run) return
@@ -77,9 +108,7 @@ export function useFaceSimilarity(
         // Движок не поднялся — чаще всего потому, что интерфейс собран прежней
         // версией и файлов движка в сборке ещё нет. Проверяем прямо, а не
         // гадаем по тексту: совет от этого меняется на выполнимый.
-        const engineOk = await fetch('/ort/ort-wasm-simd-threaded.wasm', { method: 'HEAD' })
-          .then((response) => response.ok)
-          .catch(() => false)
+        const engineOk = await checkWasmEngine()
         if (runRef.current !== run) return
         if (!engineOk) {
           setState({ kind: 'stale' })
@@ -144,11 +173,12 @@ export function FaceSimilarityChip({
 
   const { value } = state
   if (value.kind === 'no-face') {
-    const where = value.where === 'both'
-      ? 'no faces found'
-      : value.where === 'a'
-        ? 'no face in the source'
-        : 'no face in the candidate'
+    // «Лиц нет — молчим»: при сравнении UI-макетов и баннеров без лиц не
+    // засоряем экран предупреждением о том, что лиц на картинках не найдено.
+    if (value.where === 'both') return null
+    const where = value.where === 'a'
+      ? 'no face in the source'
+      : 'no face in the candidate'
     return <span className="face-chip"><i className="face-dot" aria-hidden="true" />{t(where)}  {t('— nothing to compare')}</span>
   }
 

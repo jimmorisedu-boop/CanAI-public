@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { keepsRunning, lifeSignLine, signalExitCode, signalReason, startLifeSigns } from './lifeSigns.js'
+import { installExitNotes, keepsRunning, lifeSignLine, signalExitCode, signalReason, startLifeSigns } from './lifeSigns.js'
 
 const memory = (rssMb: number, heapMb: number): NodeJS.MemoryUsage => ({
   rss: rssMb * 1024 * 1024,
@@ -102,4 +102,41 @@ test('на Windows оборванная консоль не убивает се�
   assert.equal(keepsRunning('SIGINT', 'win32'), false)
   assert.equal(keepsRunning('SIGBREAK', 'win32'), false)
   assert.equal(keepsRunning('SIGTERM', 'win32'), false)
+})
+
+test('installExitNotes runs onShutdown on first signal and forces exit on second signal', async () => {
+  const listeners = new Map<string, (...args: unknown[]) => void>()
+  const notes: string[] = []
+  const exitCodes: number[] = []
+  let shutdownCalls = 0
+  let resolveShutdown!: () => void
+  const shutdownStarted = new Promise<void>((resolve) => { resolveShutdown = resolve })
+
+  installExitNotes({
+    platform: 'linux',
+    note: (_scope, message) => notes.push(message),
+    onProcess: (event, listener) => { listeners.set(event, listener) },
+    exit: (code) => { exitCodes.push(code) },
+    onShutdown: async () => {
+      shutdownCalls += 1
+      await shutdownStarted
+    },
+  })
+
+  const onSigint = listeners.get('SIGINT')
+  assert.ok(onSigint)
+  onSigint()
+  await Promise.resolve()
+  assert.equal(shutdownCalls, 1)
+  assert.deepEqual(exitCodes, [])
+
+  // Second signal bypasses waiting for graceful shutdown and exits immediately.
+  onSigint()
+  assert.equal(shutdownCalls, 1)
+  assert.deepEqual(exitCodes, [0])
+
+  resolveShutdown()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(shutdownCalls, 1)
+  assert.ok(notes.some((entry) => entry.includes('SIGINT')))
 })

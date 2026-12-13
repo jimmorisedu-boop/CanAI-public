@@ -125,6 +125,39 @@ export function validateGraph(
         })
       }
     }
+    if (kind === 'muxAudio') {
+      if (!edges.some((edge) => edge.target === item.id && edge.targetHandle === 'video')) {
+        result.push({
+          code: 'reference_missing',
+          severity: 'error',
+          message: 'Connect a video to “Video + sound”',
+          nodeId: item.id,
+          portId: 'video',
+        })
+      }
+      if (!edges.some((edge) => edge.target === item.id && edge.targetHandle === 'audio')) {
+        result.push({
+          code: 'reference_missing',
+          severity: 'error',
+          message: 'Connect audio to “Video + sound”',
+          nodeId: item.id,
+          portId: 'audio',
+        })
+      }
+      continue
+    }
+    if (kind === 'extractAudio') {
+      if (!edges.some((edge) => edge.target === item.id && edge.targetHandle === 'video')) {
+        result.push({
+          code: 'reference_missing',
+          severity: 'error',
+          message: 'Connect a video to “Extract audio”',
+          nodeId: item.id,
+          portId: 'video',
+        })
+      }
+      continue
+    }
     if (kind === 'note' && !promptText(item.data.prompt).trim()) {
       result.push({
         code: 'note_missing',
@@ -148,7 +181,7 @@ export function validateGraph(
       })
       continue
     }
-    if (kind !== 'image' && kind !== 'video' && kind !== 'text' && kind !== 'other') continue
+    if (kind !== 'image' && kind !== 'video' && kind !== 'text' && kind !== 'audio' && kind !== 'other') continue
     if (kind === 'other' && item.data.model === 'seedvr-seamless-upscale') continue
     const portId = kind === 'text' ? 'ctx' : 'prompt'
     const connected = edges.some(

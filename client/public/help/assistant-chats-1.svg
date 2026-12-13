@@ -16,8 +16,11 @@
 <text x="390" y="158" font-size="18" font-weight="600">Botanical lighting notes</text>
 <text x="390" y="205" font-size="16">Keep the orchid as the focal point.</text><text x="390" y="233" font-size="16">Use the same background and soft light.</text>
 <path d="M390 270h492" stroke="#d5d8de"/>
-<text x="390" y="311" font-size="15" font-weight="600">A sent question stays in its original chat</text>
-<text x="390" y="343" font-size="14" fill="#646871">Switch conversations while references are prepared.</text>
-<text x="390" y="400" font-size="14" fill="#646871">Actions stay inside the list and scroll with the row.</text>
-<text x="390" y="427" font-size="14" fill="#646871">Restore deleted conversations from Trash.</text>
+<text x="390" y="311" font-size="15" font-weight="600">The latest selection stays active</text>
+<text x="390" y="343" font-size="14" fill="#646871">Switch while another chat page finishes loading.</text>
+<text x="390" y="367" font-size="14" fill="#646871">A sent question stays in its original chat.</text>
+<rect x="388" y="387" width="492" height="48" rx="8" fill="#f6f7f8" stroke="#d5d8de"/>
+<text x="402" y="407" font-size="12" font-weight="600">Queued follow-up</text>
+<text x="402" y="426" font-size="14">Try a warmer light on the orchid.</text>
+<text x="390" y="462" font-size="14" fill="#646871">Return to this chat to send its queued questions in order.</text>
 </g></svg>

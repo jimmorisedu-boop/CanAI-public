@@ -8,6 +8,24 @@ import { WorkspaceError } from './projectWorkspace.js'
 import { rememberedTurn } from '../../packages/personal-memory/entry.js'
 import { MAX_PERSONAL_MEMORY_ENTRIES, MAX_PERSONAL_MEMORY_BYTES, type PersonalMemory, type RememberedTurn } from '../../packages/personal-memory/types.js'
 
+const MEMORY_ID_RE = /^pmem_[a-f0-9]{48}$/u
+const CHECKSUM_RE = /^[a-f0-9]{64}$/u
+
+function isMemoryEntry(value: unknown, projectId: string): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entry = value as Record<string, unknown>
+  return entry.projectId === projectId
+    && typeof entry.id === 'string' && MEMORY_ID_RE.test(entry.id)
+    && typeof entry.conversationId === 'string' && entry.conversationId.length > 0 && entry.conversationId.length <= 200
+    && typeof entry.requestMessageId === 'string' && entry.requestMessageId.length > 0 && entry.requestMessageId.length <= 200
+    && typeof entry.title === 'string' && entry.title.length > 0 && entry.title.length <= 160
+    && typeof entry.text === 'string' && entry.text.length > 0 && entry.text.length <= MAX_PERSONAL_MEMORY_BYTES
+    && typeof entry.checksum === 'string' && CHECKSUM_RE.test(entry.checksum)
+    && entry.revision === 1
+    && typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) && entry.createdAt >= 0
+    && (entry.state === 'active' || entry.state === 'hidden')
+}
+
 export class PersonalMemoryRepository {
   private locks = new Map<string, Promise<unknown>>()
   constructor(private dataRoot: string = path.dirname(config.projectFile)) {}
@@ -23,12 +41,14 @@ export class PersonalMemoryRepository {
     const stat = await fs.lstat(file).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error })
     if (!stat) return { enabled: true, entries: [] }
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 40_000_000) throw new Error('Personal memory file is invalid')
-    const value = JSON.parse(await fs.readFile(file, 'utf8')) as PersonalMemory
+    const value = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<PersonalMemory>
     if (typeof value.enabled !== 'boolean' || !Array.isArray(value.entries)
-      || value.entries.length > MAX_PERSONAL_MEMORY_ENTRIES || value.entries.some(entry => entry.projectId !== projectId || !/^pmem_[a-f0-9]{48}$/u.test(entry.id))) {
+      || value.entries.length > MAX_PERSONAL_MEMORY_ENTRIES
+      || !value.entries.every(entry => isMemoryEntry(entry, projectId))
+      || (value.notice !== undefined && (typeof value.notice !== 'string' || value.notice.length > 500))) {
       throw new Error('Personal memory file is invalid')
     }
-    return value
+    return value as PersonalMemory
   }
   private async change<T>(projectId: string, update: (value: PersonalMemory) => T): Promise<T> {
     const previous = this.locks.get(projectId) ?? Promise.resolve()

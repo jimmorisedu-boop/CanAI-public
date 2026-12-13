@@ -22,6 +22,11 @@ import { currentCookieArgs } from './extractorCookies.js'
 // нужен: он не даёт одному битому адресу залить весь диск.
 const MAX_MEDIA_BYTES = 4 * 1024 * 1024 * 1024
 const PROGRESS_WRITE_MS = 250
+const ALLOWED_IMPORT_EXTS = new Set([
+  'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif',
+  'mp4', 'webm', 'mov', 'm4v',
+  'mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac',
+])
 
 export interface MediaImportStoreLike {
   load(): Promise<MediaImportTask[]>
@@ -464,6 +469,10 @@ export class MediaImportManager {
     if (!stat.isFile() || stat.size === 0) throw new Error('yt-dlp returned empty file')
     if (stat.size > MAX_MEDIA_BYTES) throw new Error('Video too large')
     const ext = path.extname(source).slice(1).toLowerCase() || 'mp4'
+    if (!ALLOWED_IMPORT_EXTS.has(ext)) {
+      await fs.unlink(source).catch(() => undefined)
+      throw new Error(`Unsupported media file extension: .${ext}`)
+    }
     const finalName = `${baseName}.${ext}`
     // Кладём в папку по типу (mediaLayout): yt-dlp пишет .part-файл в корень,
     // а готовый результат переезжает туда, где его потом найдут руками.

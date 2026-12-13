@@ -39,6 +39,7 @@ export interface HostProtocolContext {
   brokerTask(task: AgentTaskRecord): AgentTaskRecord
   verifyCheckpoint(task: AgentTaskRecord, checkpoint: AgentCheckpointPayload): Promise<void>
   failTask(taskId: string, error: { code: string; message: string; retryable: boolean }): Promise<void>
+  killProcess?(taskId: string): void
 }
 
 interface PendingToolRequest {
@@ -341,6 +342,22 @@ export class AgentProtocolDispatcher {
       }
       entry.receipts.push(receipt)
       if (tool === 'artifact.publish' && result.artifact && typeof result.artifact === 'object') entry.artifacts.push(clone(result.artifact) as AgentTaskRecord['artifacts'][number])
+      if (tool === 'workspace.capture_image' && result.artifact && typeof result.artifact === 'object') {
+        const artifact = clone(result.artifact) as AgentTaskRecord['artifacts'][number]
+        const ref = { artifactId: artifact.artifactId, revision: artifact.revision, checksum: artifact.checksum }
+        if (!entry.artifacts.some((candidate) => candidate.artifactId === ref.artifactId && candidate.revision === ref.revision && candidate.checksum === ref.checksum)) entry.artifacts.push(artifact)
+        // A captured image is eligible for a paid call only when that task
+        // already carries the matching explicit transfer consent.  Preserve
+        // capture order so a later generation request cannot reorder refs.
+        if (entry.llmBudget?.mediaTransferConsent === true) {
+          entry.llmBudget.artifactRefs ??= []
+          if (!entry.llmBudget.artifactRefs.some((candidate) => candidate.artifactId === ref.artifactId && candidate.revision === ref.revision && candidate.checksum === ref.checksum)) entry.llmBudget.artifactRefs.push(ref)
+        }
+        if (entry.generationBudget) {
+          entry.generationBudget.artifactRefs ??= []
+          if (!entry.generationBudget.artifactRefs.some((candidate) => candidate.artifactId === ref.artifactId && candidate.revision === ref.revision && candidate.checksum === ref.checksum)) entry.generationBudget.artifactRefs.push(ref)
+        }
+      }
       if (render) {
         const artifact = clone(render.artifact)
         const ref = { artifactId: artifact.artifactId, revision: artifact.revision, checksum: artifact.checksum }
@@ -510,7 +527,7 @@ export class AgentProtocolDispatcher {
         assertFinishedState(entry)
         if (outcome === 'succeeded' && entry.pendingCanvasItems.length > 0) throw new AgentHostError('RESULT_NOT_DURABLE', 'Canvas result has not been confirmed by a saved board', 409)
         entry.state = outcome==='failed'&&canRecoverWorkspaceLlm(entry,payload.error)?'paused':outcomeState(outcome)
-        if (entry.workspaceDraft && outcome === 'succeeded') entry.workspaceDraft.status = 'ready'
+        if (entry.workspaceDraft?.status === 'working' && outcome === 'succeeded') entry.workspaceDraft.status = 'ready'
         if (payload.output && typeof payload.output === 'object' && !Array.isArray(payload.output)) {
           entry.output = clone(payload.output as Record<string, unknown>)
         } else if (payload.output !== undefined) {
@@ -537,7 +554,10 @@ export class AgentProtocolDispatcher {
   }
 
   private protocolFailure(taskId: string, managed: ManagedProcess, message: string): void {
+    managed.closing = true
     this.context.writeEnvelope(managed, { protocolVersion: '1.0', messageId: `host-error-${crypto.randomUUID()}`, taskId, executionId: managed.executionId, type: 'protocol.error', payload: { error: { code: 'PROTOCOL_INVALID', message, retryable: false }, fatal: true } })
+    this.context.killProcess?.(taskId)
+    managed.child?.kill?.()
     void this.context.failTask(taskId, { code: 'PROTOCOL_INVALID', message, retryable: false })
   }
 }

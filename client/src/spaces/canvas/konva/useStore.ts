@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { CanvasStore } from './canvasStore'
 import { itemToRef, type SelectionRef } from './selection'
 
@@ -12,7 +12,7 @@ export function useContentVersion(store: CanvasStore): number {
 }
 
 export function useCameraVersion(store: CanvasStore): number {
-  return useSyncExternalStore(store.subscribeCamera, store.getCameraVersion)
+  return useSyncExternalStore(store.subscribeCamera, store.getCameraVersion, store.getCameraVersion)
 }
 
 export function useGuidesVersion(store: CanvasStore): number {
@@ -27,6 +27,10 @@ export function useOnboardingFocusVersion(store: CanvasStore): number {
   return useSyncExternalStore(store.subscribeOnboardingFocus, store.getOnboardingFocusVersion)
 }
 
+export function useItemFocusVersion(store: CanvasStore): number {
+  return useSyncExternalStore(store.subscribeItemFocus, store.getItemFocusVersion, store.getItemFocusVersion)
+}
+
 export function useCollaborationVersion(store: CanvasStore): number {
   return useSyncExternalStore(store.subscribeCollaboration, store.getCollaborationVersion)
 }
@@ -38,10 +42,16 @@ export function editableSelectionSnapshot(store: CanvasStore): boolean {
 }
 
 export function useEditableSelection(store: CanvasStore): boolean {
-  return useSyncExternalStore(
-    store.subscribeCollaboration,
-    () => editableSelectionSnapshot(store),
-  )
+  const subscribe = useCallback((listener: () => void) => {
+    const unsubCollab = store.subscribeCollaboration(listener)
+    const unsubContent = store.subscribeContent(listener)
+    return () => {
+      unsubCollab()
+      unsubContent()
+    }
+  }, [store])
+  const getSnapshot = useCallback(() => editableSelectionSnapshot(store), [store])
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 export function useSelectionRefs(store: CanvasStore | null): SelectionRef[] {
@@ -57,4 +67,15 @@ export function useSelectionRefs(store: CanvasStore | null): SelectionRef[] {
     if (ref) refs.push(ref)
   }
   return refs
+}
+
+export function useSelectedItemIds(store: CanvasStore | null): string[] {
+  const version = useSyncExternalStore(
+    store ? store.subscribeContent : () => () => {},
+    store ? store.getContentVersion : () => 0,
+    store ? store.getContentVersion : () => 0,
+  )
+  void version
+  if (!store) return []
+  return store.getSelectedItems().map((item) => item.id)
 }

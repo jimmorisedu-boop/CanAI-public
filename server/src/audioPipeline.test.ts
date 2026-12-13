@@ -68,3 +68,27 @@ test('простыня поставщика обрезается до челов
   assert.equal(trimProviderNoise('Unsupported language detected. Please use English.'), 'Unsupported language detected. Please use English.')
   assert.equal(trimProviderNoise('Traceback (most recent call last): ...'), 'Traceback (most recent call last): ...'.slice(0, 300))
 })
+
+test('mediaOps отвергает плейлисты (#EXTM3U / ffconcat) и подменённые контейнеры до запуска FFmpeg', async (t) => {
+  const fsPromises = await import('node:fs/promises')
+  const osMod = await import('node:os')
+  const dir = await fsPromises.mkdtemp(path.join(osMod.tmpdir(), 'canai-mediaops-guard-'))
+  t.after(() => fsPromises.rm(dir, { recursive: true, force: true }).catch(() => undefined))
+  const { assertSafeMediaFile } = await import('./mediaOps.js')
+
+  const playlist = path.join(dir, 'fake.mp4')
+  await fsPromises.writeFile(playlist, '#EXTM3U\n#EXTINF:1,\nhttp://127.0.0.1:8787/api/settings\n')
+  await assert.rejects(() => assertSafeMediaFile(playlist), /Playlists/)
+
+  const concat = path.join(dir, 'fake.webm')
+  await fsPromises.writeFile(concat, 'ffconcat version 1.0\nfile http://127.0.0.1:8787/api/status\n')
+  await assert.rejects(() => assertSafeMediaFile(concat), /Playlists/)
+
+  const wrongContainer = path.join(dir, 'not-mp4.mp4')
+  await fsPromises.writeFile(wrongContainer, '<html>not video</html>')
+  await assert.rejects(() => assertSafeMediaFile(wrongContainer), /format/)
+
+  const validMp4 = path.join(dir, 'ok.mp4')
+  await fsPromises.writeFile(validMp4, Buffer.from([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]))
+  await assertSafeMediaFile(validMp4)
+})

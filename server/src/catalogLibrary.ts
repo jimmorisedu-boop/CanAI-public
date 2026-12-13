@@ -47,6 +47,27 @@ interface State {
 const DEFAULT_SLOTS: CatalogDefaultSlot[] = ['image', 'video', 'audio', 'assistant']
 const SLOT_KIND = { image: 'image', video: 'video', audio: 'audio', assistant: 'text' } as const
 const SLOT_LABEL = { image: 'images', video: 'video', audio: 'audio', assistant: 'assistant' } as const
+
+export function catalogDefaultIssues(
+  models: readonly CatalogModel[],
+  defaults: CatalogDefaults,
+): string[] {
+  const pairedIds = new Set(
+    models.flatMap((model) => [model.pairId, model.videoPairId].filter((id): id is string => Boolean(id))),
+  )
+  return DEFAULT_SLOTS.flatMap((slot) => {
+    const id = defaults[slot]
+    if (id === null) return []
+    const valid = models.some((model) => (
+      model.id === id
+      && model.kind === SLOT_KIND[slot]
+      && model.lifecycle !== 'archived'
+      && model.lifecycle !== 'disabled'
+      && !pairedIds.has(model.id)
+    ))
+    return valid ? [] : [`Select the active model for ${SLOT_LABEL[slot]}`]
+  })
+}
 const empty = (): State => ({
   schemaVersion: 2,
   revision: 0,
@@ -115,7 +136,13 @@ function checkedExtension(raw: CatalogModel): CatalogModel {
   const endpoint = typeof raw.endpoint === 'string' ? normalizeEndpoint(raw.endpoint) : ''
   if (!endpoint) throw new CatalogLibraryError('An official fal.ai link or endpoint ID is required')
   if (!Array.isArray(raw.params) || raw.params.length > 30) throw new CatalogLibraryError('Model parameter descriptions are required')
-  const forbidden = new Set(['constructor', 'prototype', '__proto__', 'prompt', 'image_url', 'image_urls', 'video_url', 'video_urls', 'audio_url', 'audio_urls', 'authorization', 'api_key', 'headers', 'webhook_url', 'callback_url', 'sync_mode'])
+  const forbidden = new Set([
+    'constructor', 'prototype', '__proto__', 'prompt',
+    'image_url', 'image_urls', 'reference_image_urls', 'start_image_url',
+    'video_url', 'video_urls', 'reference_video_urls',
+    'audio_url', 'audio_urls', 'reference_audio_urls',
+    'authorization', 'api_key', 'headers', 'webhook_url', 'callback_url', 'sync_mode',
+  ])
   const names = new Set<string>()
   for (const spec of raw.params) {
     if (!spec || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(spec.name) || forbidden.has(spec.name) || names.has(spec.name)) throw new CatalogLibraryError('Invalid parameter name')
@@ -126,9 +153,9 @@ function checkedExtension(raw: CatalogModel): CatalogModel {
     if ([spec.min, spec.max, spec.step].some(v => v !== undefined && (typeof v !== 'number' || !Number.isFinite(v)))) throw new CatalogLibraryError('Invalid parameter bounds')
     if (spec.default !== undefined && !paramValueAllowed(spec, spec.default)) throw new CatalogLibraryError(`Invalid default: ${spec.name}`)
   }
-  if (raw.imageInputField !== undefined && !['image_url', 'image_urls'].includes(raw.imageInputField)) throw new CatalogLibraryError('Provide image fields: image_url or image_urls')
-  if (raw.videoInputField !== undefined && !['video_url', 'video_urls'].includes(raw.videoInputField)) throw new CatalogLibraryError('Provide video fields: video_url or video_urls')
-  if (raw.audioInputField !== undefined && !['audio_url', 'audio_urls'].includes(raw.audioInputField)) throw new CatalogLibraryError('Provide audio fields: audio_url or audio_urls')
+  if (raw.imageInputField !== undefined && !['image_url', 'image_urls', 'reference_image_urls', 'start_image_url'].includes(raw.imageInputField)) throw new CatalogLibraryError('Provide image fields: image_url or image_urls')
+  if (raw.videoInputField !== undefined && !['video_url', 'video_urls', 'reference_video_urls'].includes(raw.videoInputField)) throw new CatalogLibraryError('Provide video fields: video_url or video_urls')
+  if (raw.audioInputField !== undefined && !['audio_url', 'audio_urls', 'reference_audio_urls'].includes(raw.audioInputField)) throw new CatalogLibraryError('Provide audio fields: audio_url or audio_urls')
   if (raw.videoRefs && !raw.videoInputField) throw new CatalogLibraryError('Provide video fields: video_url or video_urls')
   if (raw.videoInputField && !raw.videoRefs) throw new CatalogLibraryError('Enable video references for video fields')
   if ((raw.imageInputField || raw.videoInputField || raw.audioInputField) && !raw.refs) throw new CatalogLibraryError('Enable references for the input field')
@@ -185,12 +212,23 @@ export class CatalogLibrary {
     return state.defaults ?? this.initialDefaults(this.modelsFor(state))
   }
   private modelsFor(state: State): CatalogModel[] {
+    const bundledEndpoints = new Set(this.bundled.map((model) => `${model.kind}:${normalizeEndpoint(model.endpoint)}`))
     // Подключённым моделям с оплатой по токенам — официальная таблица fal
     // вместо оценки «за вызов» (см. officialFalPricing.ts); файл не трогаем.
-    return [...this.bundled, ...state.extensions.map(withOfficialPricing)].map(model => ({
+    const bundled = this.bundled.map((model) => ({
       ...model,
       lifecycle: state.lifecycle[model.id] ?? model.lifecycle ?? 'active',
     }))
+    const extensions = state.extensions.map(withOfficialPricing).map((model) => {
+      const explicitLifecycle = state.lifecycle[model.id]
+      const superseded = !explicitLifecycle && bundledEndpoints.has(`${model.kind}:${normalizeEndpoint(model.endpoint)}`)
+      return {
+        ...model,
+        lifecycle: explicitLifecycle ?? (superseded ? 'archived' : model.lifecycle ?? 'active'),
+        ...(superseded ? { canvasHidden: true } : {}),
+      }
+    })
+    return [...bundled, ...extensions]
   }
   private async writeState(state: State): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true })
@@ -420,5 +458,17 @@ export function catalogFamilyIds(models: readonly CatalogModel[], id: string): s
   return [...family]
 }
 
+let runtimeCatalogOverlay: ((models: CatalogModel[]) => CatalogModel[]) | null = null
+
+export function setRuntimeCatalogOverlay(overlay: ((models: CatalogModel[]) => CatalogModel[]) | null): void {
+  runtimeCatalogOverlay = overlay
+}
+
+export function applyRuntimeCatalogOverlay(models: readonly CatalogModel[]): CatalogModel[] {
+  return runtimeCatalogOverlay ? runtimeCatalogOverlay([...models]) : [...models]
+}
+
 export const catalogLibrary = new CatalogLibrary(path.join(path.dirname(config.projectFile), 'catalog-library.json'), CATALOG)
-export function applyCatalogLibrary(): void { replaceRuntimeCatalog(catalogLibrary.models()) }
+export function applyCatalogLibrary(): void {
+  replaceRuntimeCatalog(applyRuntimeCatalogOverlay(catalogLibrary.models()))
+}

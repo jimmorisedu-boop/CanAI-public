@@ -98,3 +98,31 @@ test('звук у самого угла, кадр следом, оба на ли
   assert.equal(VIDEO_CONTROL_CY - 19, VIDEO_CONTROL_EDGE)
   assert.equal(VIDEO_CONTROL_EDGE, 8)
 })
+
+test('captureFrameToCanvas пробрасывает AbortSignal в upload и отмена во время загрузки снимает ожидание без коммита', async () => {
+  const { store } = boardWithClip(320, 180)
+  const ac = new AbortController()
+  let receivedSignal: AbortSignal | undefined
+  let rejectUpload!: (reason: unknown) => void
+  const uploadPromise = new Promise<{ url: string; mime: string }>((_, reject) => { rejectUpload = reject })
+
+  const job = captureFrameToCanvas(
+    store,
+    { id: 'clip' },
+    async () => ({ blob: new Blob(['frame'], { type: 'image/png' }), width: 1920, height: 1080, name: 'frame.png' }),
+    (_file, signal) => {
+      receivedSignal = signal
+      signal?.addEventListener('abort', () => rejectUpload(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true })
+      return uploadPromise
+    },
+    ac.signal,
+  )
+
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(receivedSignal, ac.signal)
+  assert.equal(store.getPending().length, 1, 'пока загрузка идёт, карточка ожидания видна')
+  ac.abort()
+  await assert.rejects(job, { name: 'AbortError' })
+  assert.equal(store.getItems().length, 1, 'отменённая загрузка не добавляет кадр на доску')
+  assert.equal(store.getPending().length, 0, 'карточка ожидания снята при отмене')
+})

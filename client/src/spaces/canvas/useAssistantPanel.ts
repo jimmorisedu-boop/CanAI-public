@@ -4,7 +4,6 @@ import {
   useActiveAssistantMessageId,
   useAssistantMessages,
 } from './assistantAsk'
-import { SHELF_DEFAULT_HEIGHT } from './assistantShelfHeight'
 import {
   assistantSignal,
   assistantSignalLabel,
@@ -13,14 +12,12 @@ import {
 } from './assistantUnseen'
 import { draftFromComposer } from './promptChatComposer'
 import { promptChatStore } from './promptChatStore'
-import type { PromptChatEstimate } from './promptChatTypes'
+import type { AssistantEffort, AssistantMode, PromptChatEstimate } from './promptChatTypes'
 
 const ESTIMATE_DEBOUNCE_MS = 300
 
-// Состояние окна помощника: высота ленты, подсветка при перетаскивании,
+// Состояние окна помощника: подсветка при перетаскивании,
 // индикатор непрочитанного ответа, оценка цены вопроса и запущенная цепочка.
-// Шесть состояний с общей темой — в теле PromptBar они лежали вперемешку с
-// референсами, моделью и запуском генерации.
 export function useAssistantPanel(input: {
   projectId: string
   chatOpen: boolean
@@ -34,6 +31,10 @@ export function useAssistantPanel(input: {
   boardMemoryEnabled: boolean
   boardMemorySaving: boolean
   workspaceAgent?: boolean
+  folderContextEnabled?: boolean
+  preparing?: boolean
+  assistantMode?: AssistantMode
+  effort?: AssistantEffort
   textareaRef: RefObject<HTMLTextAreaElement>
 }) {
   const {
@@ -48,10 +49,13 @@ export function useAssistantPanel(input: {
     boardMemoryEnabled,
     boardMemorySaving,
     workspaceAgent,
+    folderContextEnabled,
+    preparing = false,
+    assistantMode,
+    effort,
     textareaRef,
   } = input
 
-  const [shelfHeight, setShelfHeight] = useState(SHELF_DEFAULT_HEIGHT)
   const [dropActive, setDropActive] = useState(false)
   const [estimate, setEstimate] = useState<PromptChatEstimate | null>(null)
   // какой ответ пользователь уже видел — чтобы «ответил» не горел вечно
@@ -77,7 +81,7 @@ export function useAssistantPanel(input: {
   // на каждый символ
   useEffect(() => {
     setEstimate(null)
-    if (!chatOpen || !hasConversation || activeAssistantId || boardMemorySaving || !prompt.trim()) {
+    if (!chatOpen || !hasConversation || activeAssistantId || preparing || boardMemorySaving || !prompt.trim()) {
       return
     }
     let alive = true
@@ -89,7 +93,7 @@ export function useAssistantPanel(input: {
         textareaRef.current?.selectionEnd ?? prompt.length,
       )
       void promptChatStore
-        .estimate(projectId, prompt, draft.attachments, undefined, workspaceAgent)
+        .estimate(projectId, prompt, draft.attachments, undefined, workspaceAgent, undefined, assistantMode, effort, folderContextEnabled)
         .then((next) => {
           if (alive) setEstimate(next)
         })
@@ -102,13 +106,11 @@ export function useAssistantPanel(input: {
       window.clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAssistantId, boardMemoryEnabled, boardMemorySaving, workspaceAgent, chatOpen, composerRefsKey, projectId, prompt, activeConversationId, hasConversation, selectedModelId])
+  }, [activeAssistantId, assistantMode, boardMemoryEnabled, boardMemorySaving, workspaceAgent, folderContextEnabled, preparing, chatOpen, composerRefsKey, effort, projectId, prompt, activeConversationId, hasConversation, selectedModelId])
 
   // уход с доски и размонтирование не должны оставить цепочку висеть
 
   return {
-    shelfHeight,
-    setShelfHeight,
     dropActive,
     setDropActive,
     estimate,

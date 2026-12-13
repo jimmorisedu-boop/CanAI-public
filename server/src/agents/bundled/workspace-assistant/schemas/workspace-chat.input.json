@@ -11,10 +11,18 @@
       "minLength": 1,
       "maxLength": 160
     },
+    "workspaceTurnId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$"
+    },
     "responseMessageId": {
       "type": "string",
       "minLength": 1,
       "maxLength": 160
+    },
+    "workspaceWrapperRequired": {
+      "type": "boolean",
+      "default": false
     },
     "maxIterations": {
       "type": "integer",
@@ -483,6 +491,114 @@
     },
     "workspaceStage19": {
       "type": "boolean"
+    },
+    "workspaceScenarioGeneration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "target"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "video"
+          ]
+        },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "modelId",
+            "params"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "image",
+                "video"
+              ]
+            },
+            "modelId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:/-]{1,200}$"
+            },
+            "params": {
+              "type": "object",
+              "maxProperties": 40,
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "workspaceFolderImages": {
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "name",
+          "bytes",
+          "mime"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20971520
+          },
+          "mime": {
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ]
+          }
+        }
+      }
+    },
+    "workspaceFolderImageConsent": {
+      "const": true
+    },
+    "assistantMode": {
+      "enum": [
+        "act",
+        "plan"
+      ]
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
     }
   }
 }

@@ -22,6 +22,7 @@ import { linkCardPresentation } from './linkItemPresentation'
 import { linkItemLayout, linkItemScale } from './linkItemLayout'
 import { CardActionButton } from './CardActionButton'
 import { useT } from '../../../i18n/context.js'
+import { safeExternalHttpUrl } from '../../../ui/safeUrl'
 export { linkCardPresentation } from './linkItemPresentation'
 
 const LINK_CARD_RADIUS = 12
@@ -213,9 +214,19 @@ export const LinkItem = memo(function LinkItem({
         <KonvaText x={layout.title.x} y={layout.title.y} width={layout.title.width} height={layout.title.height} text={view.title} fontSize={15 * scale} lineHeight={1.25} fontStyle="600" fill={colors.textColor} fontFamily={CANVAS_SANS_FONT} wrap="word" ellipsis listening={false} />
       )}
       {layout.url.height > 0 && (
-        <KonvaText x={layout.url.x} y={layout.url.y} width={layout.url.width} height={layout.url.height} text={link.state === 'error' ? view.previewStatus ?? view.shortUrl : view.shortUrl} fontSize={11 * scale} fill={link.state === 'error' ? colors.errorText : colors.timerColor} fontFamily={link.state === 'error' ? CANVAS_SANS_FONT : CANVAS_MONO_FONT} ellipsis listening={false} />
+        <KonvaText x={layout.url.x} y={layout.url.y} width={layout.url.width} height={layout.url.height} text={view.shortUrl} fontSize={11 * scale} fill={colors.timerColor} fontFamily={CANVAS_MONO_FONT} ellipsis listening={false} />
       )}
-      <CardActionButton {...layout.openButton} label={view.openLabel} textColor={colors.textColor} accent={colors.accent} accentHover={colors.accentHover} onPress={() => window.open(link.normalizedUrl, '_blank', 'noopener,noreferrer')} />
+      <CardActionButton
+        {...layout.openButton}
+        label={view.openLabel}
+        textColor={colors.textColor}
+        accent={colors.accent}
+        accentHover={colors.accentHover}
+        onPress={() => {
+          const safeUrl = safeExternalHttpUrl(link.normalizedUrl)
+          if (safeUrl) window.open(safeUrl, '_blank', 'noopener,noreferrer')
+        }}
+      />
       <CardActionButton
         {...layout.downloadButton}
         label={preparing ? (view.primaryKind === 'login' ? 'Opening window…' : 'Preparing…') : view.primaryAction}

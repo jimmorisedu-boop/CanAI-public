@@ -1,7 +1,7 @@
 {
   "name": "canai",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "LicenseRef-CanAI-Community-1.0",
   "description": "CanAI — local AI content studio with an infinite canvas, editor, and node workflows powered by fal.ai",
   "scripts": {
@@ -9,6 +9,7 @@
     "dev": "concurrently -n server,client -c blue,green \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
     "build": "npm --prefix client run build",
     "start": "npm --prefix server run start",
+    "mcp": "node server/bin/canai-mcp.mjs",
     "check": "npm run check:help && npm --prefix server run check && npm --prefix client run check",
     "docs:help": "node scripts/generate-help-docs.mjs build",
     "check:help": "node scripts/check-help.mjs",

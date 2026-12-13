@@ -28,7 +28,7 @@
 
 /* У истории один владелец прокрутки. Размер ввода не зависит от длины ответа. */
 .tablet-prompt.reading-assistant .tablet-prompt-scroll {
-  height: var(--tablet-assistant-height);
+  height: var(--tablet-assistant-height, 420px);
   max-height: calc(var(--tablet-prompt-visible-height) - 140px);
   overflow: hidden;
 }
@@ -129,7 +129,12 @@
 }
 
 .tablet-prompt .tablet-assistant-select {
+  display: inline-flex;
+  align-items: center;
+  height: max(44px, var(--tablet-tap));
   min-height: max(44px, var(--tablet-tap));
+  padding-block: 0;
+  line-height: normal;
   font-size: 16px;
   flex: 1 1 auto;
   min-width: 0;
@@ -144,9 +149,9 @@
 }
 
 .tablet-prompt-handles button {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
+  width: var(--tablet-tap);
+  min-width: var(--tablet-tap);
+  height: var(--tablet-tap);
   padding: 0;
   touch-action: none;
   user-select: none;
@@ -165,8 +170,16 @@
 .tablet-dock-handle:active { cursor: grabbing; }
 
 .tablet-model-btn {
+  justify-content: flex-start;
   min-width: 44px;
-  max-width: min(300px, 32vw);
+  max-width: min(300px, 46vw);
+  overflow: hidden;
+  text-align: left;
+}
+
+.tablet-model-btn-label {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -404,7 +417,7 @@
   }
 
   .tablet-model-btn {
-    max-width: 28vw;
+    max-width: 44vw;
     padding-inline: var(--space-2);
   }
 

@@ -21,23 +21,23 @@ function readPromptAspectSession(): string | null {
   return promptAspectMemory
 }
 
-/**
- * Десктопный промпт начинает с «Авто», но ручной выбор становится общим для
- * остальных досок и моделей до закрытия вкладки. Значение из localStorage или
- * старого черновика намеренно не побеждает эту память: новая сессия снова
- * обязана начинаться с «Авто».
- */
+/** Новая вкладка начинает с «Авто». Сохранённый формат доски или последующий
+ * ручной выбор задаёт предпочтение; показывает его только совместимая модель. */
 export function applyPromptAspectSession(
   model: CatalogModel | null | undefined,
   current: Record<string, unknown>,
   allowVirtualAuto = false,
 ): Record<string, unknown> {
   const spec = aspectParam(model)
-  const options = spec?.options?.map((option) => option.value) ?? []
+  if (!spec) return current
+  const options = spec.options?.map((option) => option.value) ?? []
   if (supportsVirtualAspectAuto(spec, allowVirtualAuto)) options.unshift('auto')
-  if (!spec || !options.includes('auto')) return current
   const remembered = readPromptAspectSession()
-  const value = remembered && options.includes(remembered) ? remembered : 'auto'
+  if (remembered && remembered !== 'auto' && options.includes(remembered)) {
+    return current[spec.name] === remembered ? current : { ...current, [spec.name]: remembered }
+  }
+  if (!options.includes('auto')) return current
+  const value = 'auto'
   if (current[spec.name] === value) return current
   return { ...current, [spec.name]: value }
 }
@@ -51,6 +51,10 @@ export function rememberPromptAspectSession(
   const value = spec ? params[spec.name] : undefined
   if (typeof value !== 'string' || !(spec?.options?.some((option) => option.value === value)
     || (value === 'auto' && supportsVirtualAspectAuto(spec, allowVirtualAuto)))) return
+  storePromptAspect(value)
+}
+
+function storePromptAspect(value: string): void {
   promptAspectMemory = value
   try {
     sessionStorage.setItem(PROMPT_ASPECT_SESSION_KEY, value)
@@ -60,12 +64,19 @@ export function rememberPromptAspectSession(
   }
 }
 
-export function withoutPromptAspectPersistence(
-  params: Record<string, unknown>,
-): Record<string, unknown> {
-  const persistent = { ...params }
-  for (const name of ASPECT_PARAM_NAMES) delete persistent[name]
-  return persistent
+/** Refs from a restored draft can arrive a render after its model. Keep the
+ * requested ratio until the effective model can check its own options. */
+export function restorePromptAspectSession(models: readonly CatalogModel[], params?: Record<string, unknown>): void {
+  if (!params) return
+  for (const model of models) {
+    const spec = aspectParam(model)
+    if (!spec) continue
+    const value = params[spec.name]
+    if (typeof value === 'string' && (value === 'auto' || spec.options?.some(option => option.value === value))) {
+      storePromptAspect(value)
+      return
+    }
+  }
 }
 
 export function resetPromptAspectSessionForTests(): void {

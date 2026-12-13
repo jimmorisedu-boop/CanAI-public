@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pluralRu, summarizeDiagnostics, validateGraph } from './graphDiagnostics.js'
 import { macroRunnable } from './macroPersistence.js'
+import { NODE_PORTS } from './ports.js'
 import type { CanaiEdge, CanaiNode, NodeKind } from './types.js'
 
 function node(id: string, kind: NodeKind, prompt = ''): CanaiNode {
@@ -239,4 +240,31 @@ test('негодный граф из чужого файла — чернови�
     assert.equal(macroRunnable({ nodes, edges } as never), false, label)
   }
   assert.doesNotThrow(() => validateGraph([{ ...good, data: { ...good.data, prompt: 5 } } as never], []))
+})
+
+test('Output имеет вход in-audio и аудио-ноды проверяются диагностикой графа', () => {
+  assert.ok(NODE_PORTS.output.inputs.some((port) => port.id === 'in-audio' && port.type === 'audio'))
+
+  const incomplete = validateGraph(
+    [node('mux', 'muxAudio'), node('extract', 'extractAudio'), node('aud', 'audio'), node('out', 'output')],
+    [
+      { id: 'e-mux', source: 'mux', sourceHandle: 'out', target: 'out', targetHandle: 'in-video' },
+      { id: 'e-aud', source: 'aud', sourceHandle: 'out', target: 'out', targetHandle: 'in-audio' },
+      { id: 'e-ext', source: 'extract', sourceHandle: 'out', target: 'out', targetHandle: 'in-audio' },
+    ],
+  )
+  assert.equal(incomplete.some((d) => d.nodeId === 'mux' && d.portId === 'video' && d.code === 'reference_missing'), true)
+  assert.equal(incomplete.some((d) => d.nodeId === 'mux' && d.portId === 'audio' && d.code === 'reference_missing'), true)
+  assert.equal(incomplete.some((d) => d.nodeId === 'extract' && d.portId === 'video' && d.code === 'reference_missing'), true)
+  assert.equal(incomplete.some((d) => d.nodeId === 'aud' && d.portId === 'prompt' && d.code === 'prompt_missing'), true)
+
+  const valid = validateGraph(
+    [node('vid', 'video', 'клип'), node('aud', 'audio', 'звук'), node('mux', 'muxAudio'), node('out', 'output')],
+    [
+      { id: 'v', source: 'vid', sourceHandle: 'out', target: 'mux', targetHandle: 'video' },
+      { id: 'a', source: 'aud', sourceHandle: 'out', target: 'mux', targetHandle: 'audio' },
+      { id: 'o', source: 'mux', sourceHandle: 'out', target: 'out', targetHandle: 'in-video' },
+    ],
+  )
+  assert.equal(summarizeDiagnostics(valid).errors, 0)
 })

@@ -101,9 +101,28 @@ test('local server transform preserves presence, agent startup, and local routes
 
   const routes = transformLocalServerSource('server/src/routes.ts', fs.readFileSync('server/src/routes.ts', 'utf8'))
   assert.match(routes, /createAgentRouter\(agentHost/u)
-  assert.match(routes, /createDiagnosticRouter\(\)/u)
+  assert.match(routes, /mountEditionRoutes\(apiRouter\)/u)
   assert.doesNotMatch(routes, /apiRouter\.use\(['"]\/cloud(?:-|['"])/u)
   assert.doesNotMatch(routes, /createCloud(?:Account|Agent|Assets|Mirror|Personal)/u)
+
+  assert.equal(isLocalServerSourcePath('server/src/cloudRoutesExtension.ts'), false)
+  assert.equal(isLocalServerSourcePath('server/src/cloudIndexLifecycle.ts'), false)
+  assert.equal(isLocalServerSourcePath('server/src/routesEditionAdapter.ts'), true)
+  assert.equal(isLocalServerSourcePath('server/src/indexEditionAdapter.ts'), true)
+
+  const readLocalOverride = (rel) => {
+    const override = `local-edition/overrides/${rel}`
+    return fs.readFileSync(fs.existsSync(override) ? override : rel, 'utf8')
+  }
+  const routesAdapter = readLocalOverride('server/src/routesEditionAdapter.ts')
+  assert.match(routesAdapter, /createDiagnosticRouter\(\)/u)
+  assert.doesNotMatch(routesAdapter, /\/cloud|createCloud|REMOTE_CLOUD_FORBIDDEN|remoteTabletJobWaitDeps|\bisCloudJob\b|cloudJobFailure/u)
+
+  const indexAdapter = readLocalOverride('server/src/indexEditionAdapter.ts')
+  assert.doesNotMatch(indexAdapter, /INTERNAL_PAIRING_HEADER|cloudTabletPairing|attachCloudBoardGateway|cloudAccountRuntime|startCloudWarmup/u)
+
+  const generationRoutes = fs.readFileSync('server/src/routesGeneration.ts', 'utf8')
+  assert.doesNotMatch(generationRoutes, /\bcloudBinding\b|cloudFailureBody|accountCloudQuote|\/api\/cloud/u)
 })
 
 test('diagnostics and API smoke retain local behavior while Cloud endpoints are 404', () => {
@@ -140,9 +159,39 @@ test('local job views redact provider recovery internals and frozen private chat
   const ts = createRequire(new URL('../server/package.json', import.meta.url))('typescript')
   const compiled = ts.transpileModule(wait, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
   const { publicLocalJob } = await import(`data:text/javascript,${encodeURIComponent(compiled)}`)
-  const view = publicLocalJob({ id: 'job01', kind: 'text', prompt: 'User request', refs: [], target: { kind: 'prompt-chat', preparation: { prompt: 'PRIVATE_CONTEXT', refs: ['PRIVATE_REFERENCE'] } } })
+  const view = publicLocalJob({
+    id: 'job01',
+    kind: 'text',
+    prompt: 'User request',
+    refs: [],
+    mediaReviewJobs: ['mr-1'],
+    mediaReviewParent: 'parent-1',
+    mediaReviewPhase: 'scan',
+    workspaceMediaScope: 'folder',
+    workspaceProjectId: 'p1',
+    workspaceTaskId: 'wt-1',
+    target: { kind: 'prompt-chat', preparation: { prompt: 'PRIVATE_CONTEXT', refs: ['PRIVATE_REFERENCE'] } },
+  })
   assert.equal('target' in view, false)
+  assert.equal('mediaReviewJobs' in view, false)
+  assert.equal('mediaReviewParent' in view, false)
+  assert.equal('mediaReviewPhase' in view, false)
+  assert.equal('workspaceMediaScope' in view, false)
+  assert.equal('workspaceProjectId' in view, false)
+  assert.equal('workspaceTaskId' in view, false)
   assert.doesNotMatch(JSON.stringify(view), /PRIVATE_CONTEXT|PRIVATE_REFERENCE|preparation/u)
+
+  const compactView = publicLocalJob({
+    id: 'job-compact',
+    kind: 'text',
+    prompt: 'Summarize',
+    refs: [],
+    params: { system_prompt: 'SECRET' },
+    target: { kind: 'prompt-chat-compaction', projectId: 'board-a', conversationId: 'c1' },
+  })
+  assert.equal('target' in compactView, false)
+  assert.equal('params' in compactView, false)
+
   const canvasTarget = { kind: 'canvas', projectId: 'board-a', placeholderId: 'result-slot' }
   const canvas = publicLocalJob({ id: 'job02', kind: 'text', prompt: 'Ready output', refs: [], target: canvasTarget })
   assert.deepEqual(canvas.target, canvasTarget, 'normal canvas results keep their delivery target')
@@ -168,6 +217,7 @@ test('local transformations are idempotent for already-local source', () => {
     'server/src/idempotency.ts',
     'server/src/idempotency.test.ts',
     'server/src/generationQueue.test.ts',
+    'server/src/promptChatStorage.test.ts',
     'server/src/promptChatDelivery.ts',
     'server/src/runner.ts',
     'server/src/index.ts',
@@ -175,10 +225,36 @@ test('local transformations are idempotent for already-local source', () => {
     'server/src/jobs.ts',
     'server/src/diagnosticRoutes.ts',
     'server/src/apiSmoke.test.ts',
+    'server/src/canvasActionRoutes.ts',
+    'server/src/canvasActionRoutes.test.ts',
+    'server/src/remoteAccess.test.ts',
   ]) {
     const source = fs.readFileSync(path, 'utf8')
     const once = transformLocalServerSource(path, source)
     const twice = transformLocalServerSource(path, once)
     assert.equal(twice, once, path)
   }
+})
+
+test('local server transforms keep tabletDailyLimit while stripping cloud pairing and cloud tablet boundaries', () => {
+  const indexOut = transformLocalServerSource('server/src/index.ts', fs.readFileSync('server/src/index.ts', 'utf8'))
+  assert.doesNotMatch(indexOut, /INTERNAL_PAIRING_HEADER|cloudTabletPairing/u)
+
+  const routesOut = transformLocalServerSource('server/src/routes.ts', fs.readFileSync('server/src/routes.ts', 'utf8'))
+  assert.doesNotMatch(routesOut, /REMOTE_CLOUD_FORBIDDEN|remoteTabletJobWaitDeps|\bisCloudJob\b|cloudJobFailureStatus|\bfunction cloudJobFailure\b/u)
+
+  const storageTestOut = transformLocalServerSource('server/src/promptChatStorage.test.ts', fs.readFileSync('server/src/promptChatStorage.test.ts', 'utf8'))
+  assert.doesNotMatch(storageTestOut, /cloudPromptChatView\.js/u)
+
+  const actionsOut = transformLocalServerSource('server/src/canvasActionRoutes.ts', fs.readFileSync('server/src/canvasActionRoutes.ts', 'utf8'))
+  assert.match(actionsOut, /tabletDailyLimit/u)
+  assert.doesNotMatch(actionsOut, /REMOTE_CLOUD_FORBIDDEN|source === 'cloud'/u)
+
+  const actionsTestOut = transformLocalServerSource('server/src/canvasActionRoutes.test.ts', fs.readFileSync('server/src/canvasActionRoutes.test.ts', 'utf8'))
+  assert.match(actionsTestOut, /TABLET_DAILY_LIMIT/u)
+  assert.doesNotMatch(actionsTestOut, /REMOTE_CLOUD_FORBIDDEN|isCloudConfigured/u)
+
+  const remoteTestOut = transformLocalServerSource('server/src/remoteAccess.test.ts', fs.readFileSync('server/src/remoteAccess.test.ts', 'utf8'))
+  assert.match(remoteTestOut, /svgUpload\.status, 400/u)
+  assert.doesNotMatch(remoteTestOut, /cloudGen/u)
 })

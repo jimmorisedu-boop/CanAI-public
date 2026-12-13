@@ -164,7 +164,7 @@ export async function extractZip({ zip, destination, platform, runner, logPath }
     const env = { ...process.env, CANAI_RELEASE_ZIP: zip, CANAI_RELEASE_UNPACK: destination }
     await runCommand({ runner, label: 'unpack Windows package', file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', 'Expand-Archive -LiteralPath $env:CANAI_RELEASE_ZIP -DestinationPath $env:CANAI_RELEASE_UNPACK'], cwd: destination, env, logPath })
   } else {
-    await runCommand({ runner, label: 'unpack macOS package', file: 'unzip', args: ['-q', zip, '-d', destination], cwd: destination, env: process.env, logPath })
+    await runCommand({ runner, label: 'unpack macOS package', file: 'ditto', args: ['-x', '-k', zip, destination], cwd: destination, env: process.env, logPath })
   }
   const children = (await fs.readdir(destination, { withFileTypes: true })).filter((entry) => entry.isDirectory())
   if (children.length !== 1) throw new Error(`Package unpack did not produce exactly one directory: ${destination}`)

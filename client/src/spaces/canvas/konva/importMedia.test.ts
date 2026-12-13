@@ -13,8 +13,10 @@ import { AUDIO_ITEM_HEIGHT, AUDIO_ITEM_WIDTH } from './audioMeta'
 // модуль исполняется в песочнице с подставленными Image и video: правило
 // «нечитаемый файл на доску не ложится» — про поведение, и подтвердить его
 // можно только прогоном.
-function sandbox(readable: string[]) {
+function sandbox(readable: string[], hanging: string[] = []) {
   const uploaded: string[] = []
+  const revoked: string[] = []
+  const cleaned: string[] = []
   // Операции загрузки: «Повторить» в панели загрузок зовёт ту же операцию снова.
   const operations = []
   // Какой файл сейчас меряют: measure зовёт createObjectURL и следом создаёт
@@ -22,16 +24,41 @@ function sandbox(readable: string[]) {
   let current = ''
   const pending: string[] = []
   function element() {
-    const ok = readable.includes(current)
+    const fileName = current
+    const ok = readable.includes(fileName)
+    const hang = hanging.includes(fileName)
     return {
       naturalWidth: 640, naturalHeight: 480, videoWidth: 640, videoHeight: 480,
       onload: null, onerror: null, onloadedmetadata: null,
-      set src(_value) { queueMicrotask(() => (ok ? (this.onload ?? this.onloadedmetadata)?.() : this.onerror?.())) },
+      pause() {},
+      removeAttribute(attr: string) { if (attr === 'src') cleaned.push(fileName) },
+      load() {},
+      set src(_value) {
+        if (hang) return
+        queueMicrotask(() => (ok ? (this.onload ?? this.onloadedmetadata)?.() : this.onerror?.()))
+      },
     }
   }
+  let nextTimerId = 1
+  const timers = new Map<number, ReturnType<typeof setTimeout>>()
   const globals = {
-    URL: { createObjectURL: () => { current = pending.shift() ?? ''; return 'blob:' + current }, revokeObjectURL() {} },
+    URL: {
+      createObjectURL: () => { current = pending.shift() ?? ''; return 'blob:' + current },
+      revokeObjectURL: (url: string) => { revoked.push(url) },
+    },
     queueMicrotask,
+    setTimeout: (fn: () => void, ms?: number) => {
+      const id = nextTimerId++
+      timers.set(id, setTimeout(() => { timers.delete(id); fn() }, ms))
+      return id
+    },
+    clearTimeout: (id: number) => {
+      const handle = timers.get(id)
+      if (handle !== undefined) {
+        timers.delete(id)
+        clearTimeout(handle)
+      }
+    },
     Image: function Image() { return element() },
     document: { createElement: () => element() },
   }
@@ -54,6 +81,16 @@ function sandbox(readable: string[]) {
   vm.runInNewContext(code, { exports, require: name => mocks[name] ?? {}, ...globals }, { filename: 'importMedia.ts' })
   return {
     uploaded,
+    revoked,
+    cleaned,
+    measure(file, isImage, timeoutMs = 15_000) {
+      pending.push(file.name)
+      return exports.measure(file, isImage, timeoutMs)
+    },
+    measureAudio(file, timeoutMs = 15_000) {
+      pending.push(file.name)
+      return exports.measureAudio(file, timeoutMs)
+    },
     retry(index) {
       return operations[index](new AbortController().signal, () => {})
     },
@@ -92,4 +129,16 @@ test('целые файлы партии доезжают, битый назыв
   const [placed] = store.getItems()
   assert.equal(Math.round((placed.w / placed.h) * 100), 133, 'пропорции берутся у прочитанного кадра, а не у запасных 1024×768')
   assert.deepEqual(box.uploaded, ['кадр.png'])
+})
+
+test('measure и measureAudio завершаются по таймауту и освобождают media-ресурсы', async () => {
+  const box = sandbox([], ['зависло.mp4', 'зависло.wav'])
+  const videoRes = await box.measure({ name: 'зависло.mp4', type: 'video/mp4', size: 10 }, false, 15)
+  assert.equal(videoRes.w, 1024)
+  assert.equal(videoRes.h, 768)
+  assert.equal(videoRes.readable, false)
+  const audioRes = await box.measureAudio({ name: 'зависло.wav', type: 'audio/wav', size: 10 }, 15)
+  assert.equal(audioRes, undefined)
+  assert.deepEqual(box.revoked, ['blob:зависло.mp4', 'blob:зависло.wav'])
+  assert.deepEqual(box.cleaned, ['зависло.mp4', 'зависло.wav'])
 })

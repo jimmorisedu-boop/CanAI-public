@@ -62,6 +62,7 @@ export type AgentTool =
   | 'workspace.list_checks'
   | 'workspace.run_check'
   | 'workspace.project_context'
+  | 'workspace.capture_image'
   | 'workspace.update_plan'
   | 'workspace.import_canvas'
   | 'workspace.stage_files'
@@ -69,6 +70,9 @@ export type AgentTool =
   | 'workspace.read_output'
   | 'workspace.publish_output'
   | 'workspace.extend_budget'
+  | 'workspace.list_board'
+  | 'workspace.list_models'
+  | 'workspace.list_macros'
   | 'knowledge.propose_update'
 
 export type AgentMessageType =
@@ -144,12 +148,16 @@ export interface AgentGenerationGrantSpec {
 export interface AgentLlmAuthorization {
   connectionId: 'local-fal'
   textTransferConsent: true
+  /** Explicit consent to transfer Host-captured folder images to the vision model. */
+  mediaTransferConsent?: true
   maxCostMicros: number
   /** Bounded number of LLM calls admitted for this task (1..40; default 8). */
   maxCalls?: number
   /** Optional UI snapshot guards; the Host rejects a stale create request. */
   expectedModelId?: string
   expectedCatalogRevision?: number
+  /** Exact Host-issued media refs admitted for assistant visual observation. */
+  artifactRefs?: AgentArtifactRef[]
 }
 
 /** Trusted desktop authorization captured when a local media task is created. */
@@ -191,6 +199,9 @@ export interface AgentLlmBudgetView {
   modelId: string
   catalogRevision: number
   pricing: AgentLlmPricingView
+  /** Host-only media transfer pin; absent means text-only. */
+  mediaTransferConsent?: true
+  artifactRefs?: AgentArtifactRef[]
 }
 
 export interface AgentGenerationBudgetView {
@@ -238,6 +249,9 @@ export interface AgentLlmCatalogModelView {
   active: boolean
   textPricing?: AgentLlmPricingView
   contextWindowTokens?: number
+  inputModalities?: string[]
+  maxImageRefs?: number
+  maxTotalRefs?: number
 }
 
 export interface AgentLlmCatalogView {

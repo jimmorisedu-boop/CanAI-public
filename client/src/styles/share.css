@@ -31,7 +31,6 @@
 .share-active-view, .share-create-view { display: grid; gap: 16px; }
 .share-create-view > p { margin: 0; color: var(--text-2); line-height: 1.5; }
 .share-dialog button, .app-dialog button { transition: transform 100ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out), opacity 140ms var(--ease-out); }
-.share-dialog button:active:not(:disabled), .app-dialog button:active:not(:disabled) { transform: scale(.97); }
 .share-dialog button:focus-visible, .share-dialog input:focus-visible, .share-dialog summary:focus-visible, .app-dialog button:focus-visible, .app-dialog input:focus-visible, .app-dialog summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .share-dialog button:disabled, .share-switch.disabled, .app-dialog button:disabled { cursor: default; opacity: .48; }
 .share-dialog-loading, .app-dialog-loading { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 190px; color: var(--text-3); }
@@ -50,7 +49,10 @@
 .share-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .share-link-hint { grid-column: 1 / -1; margin-top: -2px; color: var(--text-3); font-size: var(--text-micro); line-height: 1.4; }
 .share-link input { grid-column: auto; min-width: 0; font-family: var(--font-mono); font-size: var(--text-micro); }
-.share-link button:hover, .share-dialog-actions button:hover, .share-danger-row button:hover, .share-pin-row button:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
+.share-link button:hover:not(:disabled):not([aria-disabled='true']),
+.share-dialog-actions button:hover:not(:disabled):not([aria-disabled='true']),
+.share-danger-row button:hover:not(:disabled):not([aria-disabled='true']),
+.share-pin-row button:hover:not(:disabled):not([aria-disabled='true']) { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
 .share-link button.success { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
 .share-dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .share-dialog-actions.single { grid-template-columns: 1fr; }
@@ -100,7 +102,7 @@
 .share-missing-media { display: grid; gap: 12px; margin-top: 12px; padding: 14px; border: 1px solid var(--warn-border); border-radius: var(--radius-panel); color: var(--text); background: var(--surface-2); }
 .share-missing-media p { margin: 4px 0 0; color: var(--text-2); font-size: var(--text-secondary); line-height: 1.45; overflow-wrap: anywhere; }
 .share-missing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.share-missing-actions button:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
+.share-missing-actions button:hover:not(:disabled):not([aria-disabled='true']) { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
 .share-missing-actions button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); background: var(--danger-soft); }
 /* ── Замечания к доске ───────────────────────────────────────────────────
    Слой поверх холста: метки веток и стикеры гостей в мировых координатах —
@@ -247,7 +249,6 @@
 .board-review-layer-copy > span { overflow: hidden; color: var(--text-3); font-size: var(--text-micro); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .board-review-reactions { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--text-2); background: var(--surface-2); font: inherit; font-size: var(--text-micro); font-weight: 700; white-space: nowrap; cursor: pointer; }
 .board-review-reactions:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); background: var(--surface-3); }
-.board-review-reactions:active:not(:disabled) { transform: translateY(1px); }
 .board-review-reactions.on { border-color: color-mix(in srgb, var(--accent) 54%, var(--border)); color: var(--accent-text); background: var(--accent-soft); }
 .board-review-reactions > span { display: grid; place-items: center; min-width: 18px; height: 18px; padding-inline: 4px; border-radius: var(--radius-pill); color: var(--text-2); background: var(--surface-3); font-size: var(--text-micro); font-variant-numeric: tabular-nums; }
 .board-review-reactions.on > span { color: var(--accent-ink); background: var(--accent); }
@@ -292,8 +293,6 @@
 .board-card :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .board-panel button,
 .board-card button { transition: transform 100ms var(--ease-out), color 160ms var(--ease-out), background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), opacity 160ms var(--ease-out); }
-.board-panel .ui-btn:active:not(:disabled),
-.board-card .ui-btn:active:not(:disabled) { transform: translateY(1px); }
 .board-panel button:disabled,
 .board-card button:disabled { cursor: not-allowed; opacity: .48; transform: none; }
 @media (hover: hover) and (pointer: fine) {

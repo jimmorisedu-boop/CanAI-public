@@ -19,6 +19,7 @@ import { GalleryFailureState } from './GalleryFailureState'
 import { ProjectMenuAnchor } from './ProjectMenuAnchor'
 import { useT } from '../i18n/context.js'
 import { getIntlLocale } from '../i18n/language.js'
+import { GallerySeasonalBackdrop, ShaderFxControl } from '../ui/shaders'
 
 
 function formatDate(ms: number): string {
@@ -133,34 +134,30 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
     finally { setBusy(false) }
   }
   return <div className="gallery-view">
-    <header className="gallery-topbar"><span className="brand">CanAI</span><button type="button" className="tab settings-button icon-btn" title={t('Settings')} aria-label={t('Settings')} onClick={onSettings}><IconSettings size={18} aria-hidden="true" /></button><button type="button" className="tab icon-btn" title={t('Toggle theme')} aria-label={t('Toggle theme')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}</button></header>
-    <div className="gallery-scroll"><div className="gallery-inner"><h1 className="gallery-title">{t('Your boards')}</h1><p className="gallery-subtitle">{t('Pick up where you left off or start something new.')}</p>
+    <header className="gallery-topbar"><span className="brand">CanAI</span><button type="button" className="tab settings-button icon-btn" title={t('Settings')} aria-label={t('Settings')} onClick={onSettings}><IconSettings size={18} aria-hidden="true" /></button><ShaderFxControl /><button type="button" className="tab icon-btn" title={t('Toggle theme')} aria-label={t('Toggle theme')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}</button></header>
+    <div className="gallery-scroll"><GallerySeasonalBackdrop theme={theme} /><div className="gallery-inner"><h1 className="gallery-title">{t('Your boards')}</h1><p className="gallery-subtitle">{t('Pick up where you left off or start something new.')}</p>
       <LocalRecoveryNotice needsReview={recoveryNeedsReview} className="gallery-key-banner" onHelp={() => openHelp('recovery')} />
       {failure && <GalleryFailureState failure={failure} retrying={false} onRetry={() => void reload()} />}
       <div className="gallery-toolbar"><div className="gallery-toolbar-actions"><button type="button" className="gallery-new" disabled={busy || serviceUnavailable} onClick={() => void create()}><IconPlus size={18} weight="bold" />  {t('New board')}</button><button type="button" className="gallery-import" disabled={busy || serviceUnavailable} onClick={() => importRef.current?.click()}><IconUpload size={17} />  {t('Import')}</button><input ref={importRef} hidden type="file" accept=".canai,application/zip" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) importProject(file) }} /><button type="button" className="gallery-trash icon-tab" disabled={serviceUnavailable} onClick={() => setTrashOpen(true)}><IconTrash size={17} />  {t('Trash')}</button><div className="gallery-search"><IconSearch className="gallery-search-icon" size={17} /><input ref={searchRef} className="gallery-search-input" value={query} placeholder={t('Search boards')} aria-label={t('Search boards')} onChange={(event) => setQuery(event.target.value)} /></div></div><div className="gallery-toolbar-filters"><GallerySortControl value={sort} onChange={setSort} /></div></div>
       {!projects && !failure && <div className="gallery-empty">{t('Loading…')}</div>}{projects && list.length === 0 && <div className="gallery-empty">{query ? t('No boards match your search.') : t('No boards yet — create your first one.')}</div>}
       <div className="project-grid">{list.map((project) => (
-        <div
+        <article
           className={`project-card ${menuId === project.id ? 'is-menu-open' : ''}`}
           key={project.id}
-          role="button"
-          tabIndex={serviceUnavailable || renamingId === project.id ? -1 : 0}
-          aria-disabled={serviceUnavailable || undefined}
-          aria-label={t('Open board “{0}”', { 0: project.name })}
-          onClick={(event) => {
-            if (serviceUnavailable || renamingId === project.id) return
-            if (event.ctrlKey || event.metaKey) openProjectInBackground({ source: 'local', id: project.id })
-            else onOpen({ source: 'local', id: project.id }, project)
-          }}
-          onKeyDown={(event) => {
-            if (serviceUnavailable || renamingId === project.id || event.target !== event.currentTarget) return
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
+        >
+          <button
+            type="button"
+            className="project-card-open"
+            disabled={serviceUnavailable}
+            aria-disabled={serviceUnavailable || undefined}
+            tabIndex={renamingId === project.id ? -1 : undefined}
+            aria-label={t('Open board “{0}”', { 0: project.name })}
+            onClick={(event) => {
+              if (serviceUnavailable || renamingId === project.id) return
               if (event.ctrlKey || event.metaKey) openProjectInBackground({ source: 'local', id: project.id })
               else onOpen({ source: 'local', id: project.id }, project)
-            }
-          }}
-        >
+            }}
+          />
           <div className="project-thumb"><ProjectPreviewMedia preview={project.preview ?? null} /></div>
           <div className="project-meta">
             <div className="project-name-row">
@@ -216,7 +213,7 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
               <span className="gallery-source-badge">{t('Local')}</span>
             </div>
           </div>
-        </div>
+        </article>
       ))}</div>
     </div></div>
     {undoProject && <div className="undo-toast" role="status">{t('“{0}” was moved to Trash.', { 0: undoProject.name })}<button type="button" onClick={() => void undo()} disabled={busy}>{t('Undo')}</button><button type="button" className="icon-btn" aria-label={t('Close')} onClick={() => setUndoProject(null)}><IconClose size={16} /></button></div>}

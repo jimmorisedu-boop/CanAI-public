@@ -31,10 +31,10 @@
 .tablet-screen .tablet-board-topbar .tablet-back,
 .tablet-screen .tablet-board-topbar .tablet-icon,
 .tablet-screen .tablet-board-topbar .tablet-topbar-button {
-  width: calc(36px * var(--tablet-ui-scale));
-  min-width: calc(36px * var(--tablet-ui-scale));
-  height: calc(36px * var(--tablet-ui-scale));
-  min-height: calc(36px * var(--tablet-ui-scale));
+  width: calc(44px * var(--tablet-ui-scale));
+  min-width: calc(44px * var(--tablet-ui-scale));
+  height: calc(44px * var(--tablet-ui-scale));
+  min-height: calc(44px * var(--tablet-ui-scale));
   padding-right: 0;
   padding-left: 0;
   justify-content: center;
@@ -73,10 +73,10 @@
 
 .tablet-context-action,
 .tablet-context-more {
-  width: calc(36px * var(--tablet-ui-scale));
-  min-width: calc(36px * var(--tablet-ui-scale));
-  height: calc(36px * var(--tablet-ui-scale));
-  min-height: calc(36px * var(--tablet-ui-scale));
+  width: calc(44px * var(--tablet-ui-scale));
+  min-width: calc(44px * var(--tablet-ui-scale));
+  height: calc(44px * var(--tablet-ui-scale));
+  min-height: calc(44px * var(--tablet-ui-scale));
   padding-right: 0;
   padding-left: 0;
   gap: 0;
@@ -114,7 +114,7 @@ body .tablet-item-menu {
   min-width: 0;
   max-width: 220px;
   gap: 4px;
-  padding: 6px;
+  padding: var(--menu-padding);
 }
 
 /* The object menu has nine possible actions; give its two-column grid enough
@@ -134,7 +134,7 @@ body .tablet-item-menu-object {
 
 .tablet-item-menu .tablet-menu-item {
   min-width: 0;
-  min-height: max(44px, calc(36px * var(--tablet-ui-scale)));
+  min-height: max(44px, var(--tablet-tap));
   padding-right: 8px;
   padding-left: 8px;
   gap: 8px;

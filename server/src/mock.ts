@@ -130,6 +130,24 @@ export function mockText(prompt: string): string {
   })
 }
 
+// Мок-ответ для внутреннего пересжатия памяти чата.  Это отдельный контракт:
+// обычный mockText возвращает envelope помощника {reply,prompts}, а compaction
+// доставляется как PromptChatMemory и разбирается строгим валидатором.
+// Содержимое намеренно фиксированное — мок не пытается имитировать суммаризацию
+// пользовательской истории и не должен протащить в память служебный prompt.
+export function mockCompactionText(): string {
+  return JSON.stringify({
+    goal: 'Mock chat memory',
+    facts: [],
+    decisions: [],
+    constraints: [],
+    preferences: [],
+    referenceNotes: [],
+    openQuestions: [],
+    chronology: 'Mock compaction checkpoint.',
+  })
+}
+
 
 // Пишет двухсекундный цветной MP4 сразу в папку медиа и возвращает URL.
 export async function mockVideo(jobId: string): Promise<{ url: string; width: number; height: number }> {

@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type AssistantPreset } from '../api'
 import { notify } from '../spaces/canvas/notifications'
 import type { ProjectSource } from '../types'
 import type { AssistantSelectionInfo } from '../spaces/canvas/AssistantPresets'
 import { tabletSystemMessage } from './tabletSystemMessage'
 import { useT } from '../i18n/context.js'
+import {
+  createAssistantSelectionRaceGuard,
+  readLatestAssistantSelection,
+  runLatestAssistantSelection,
+} from './tabletAssistantSelectionRace'
 
 
 const UNIVERSAL_BUSY_ID = '__canai_universal__'
@@ -19,14 +24,19 @@ export function TabletAssistantPresets({ projectSource = 'local', onChanged, onS
   const [activeId, setActiveId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const loadGuardRef = useRef(createAssistantSelectionRaceGuard())
+  const selectionGuardRef = useRef(createAssistantSelectionRaceGuard())
+  const confirmedIdRef = useRef<string | null>(null)
   const load = useCallback(() => {
+    const attempt = loadGuardRef.current.begin()
     setLoadState('loading')
-    void api.listAssistants().then((state) => {
+    void readLatestAssistantSelection(projectSource, () => api.listAssistants()).then((state) => {
+      if (!attempt.isCurrent()) return
       const sorted = [...state.presets].sort((a, b) => a.slot - b.slot)
-      setPresets(sorted); setActiveId(state.activeId); setLoadState('ready')
+      setPresets(sorted); setActiveId(state.activeId); confirmedIdRef.current = state.activeId; setLoadState('ready')
       const active = sorted.find((preset) => preset.id === state.activeId)
       onSelectionChanged?.({ id: state.activeId, versionId: null, name: active?.name ?? (state.activeId ? null : 'Universal'), modelId: active?.modelId ?? null })
-    }).catch(() => setLoadState('error'))
+    }).catch(() => { if (attempt.isCurrent()) setLoadState('error') })
   }, [onSelectionChanged])
   useEffect(load, [load, projectSource])
 
@@ -35,18 +45,27 @@ export function TabletAssistantPresets({ projectSource = 'local', onChanged, onS
     const previous = activeId
     const next = preset === null && previous === null ? null : previous === preset?.id ? null : preset?.id ?? null
     if (previous === next) return
+    loadGuardRef.current.begin()
     setActiveId(next); setBusyId(next ?? UNIVERSAL_BUSY_ID)
     onSelectionChanged?.({ id: next, versionId: null, name: preset?.name ?? (next ? null : 'Universal'), modelId: preset?.modelId ?? null })
-    try {
-      const result = await api.setActiveAssistant(next)
-      setActiveId(result.activeId)
-      const active = presets.find((item) => item.id === result.activeId)
-      onSelectionChanged?.({ id: result.activeId, versionId: null, name: active?.name ?? (result.activeId ? null : 'Universal'), modelId: active?.modelId ?? null })
-      onChanged?.()
-    } catch (cause) {
-      setActiveId(previous)
-      notify({ kind: 'error', message: tabletSystemMessage(cause, 'Could not switch assistant') })
-    } finally { setBusyId(null) }
+    await runLatestAssistantSelection(
+      selectionGuardRef.current,
+      () => api.setActiveAssistant(next),
+      (result) => {
+        setActiveId(result.activeId)
+        confirmedIdRef.current = result.activeId
+        const active = presets.find((item) => item.id === result.activeId)
+        onSelectionChanged?.({ id: result.activeId, versionId: null, name: active?.name ?? (result.activeId ? null : 'Universal'), modelId: active?.modelId ?? null })
+        onChanged?.()
+      },
+      (cause) => {
+        setActiveId(confirmedIdRef.current)
+        notify({ kind: 'error', message: tabletSystemMessage(cause, 'Could not switch assistant') })
+      },
+      () => setBusyId(null),
+      projectSource,
+      (result) => { confirmedIdRef.current = result.activeId },
+    )
   }
   return <div className="tablet-assistant-presets" role="group" aria-label={t('Assistants')}>
     <span className="tablet-inline-label">{t('Assistants')}</span>

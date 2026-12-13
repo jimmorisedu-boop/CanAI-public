@@ -5,7 +5,8 @@ import { IconRestore, IconTrash } from '../ui/icons'
 import { notify } from '../spaces/canvas/notifications'
 import { previewSrc } from './remoteSession'
 import { tabletSystemMessage } from './tabletSystemMessage'
-import { useT } from '../i18n/context.js'
+import { useLocale, useT } from '../i18n/context.js'
+import { PLURAL_UNITS, formatCount } from '../i18n/plural.js'
 
 
 // Корзина досок.
@@ -19,6 +20,7 @@ import { useT } from '../i18n/context.js'
 
 export function TabletTrash() {
   const t = useT()
+  const locale = useLocale()
   const [boards, setBoards] = useState<TrashedProjectMeta[]>([])
   const [busy, setBusy] = useState(false)
   const [confirmId, setConfirmId] = useState<string | null>(null)
@@ -37,7 +39,7 @@ export function TabletTrash() {
     <div className="tablet-trash">
       <div className="tablet-trash-head">
         <span className="tablet-mono">
-          {boards.length} {t(Math.abs(boards.length) === 1 ? 'board' : 'boards')}
+          {formatCount(locale, boards.length, PLURAL_UNITS.board)}
         </span>
         <span className="tablet-full-gap" />
         <button
@@ -80,7 +82,7 @@ export function TabletTrash() {
             <div className="tablet-trash-name">
               <strong>{board.name}</strong>
               <span className="tablet-mono">
-                {board.itemCount ?? 0} {t(Math.abs(board.itemCount ?? 0) === 1 ? 'object' : 'objects')}
+                {formatCount(locale, board.itemCount ?? 0, PLURAL_UNITS.object)}
               </span>
             </div>
             <button

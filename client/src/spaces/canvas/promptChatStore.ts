@@ -11,6 +11,8 @@ import {
 import type {
   AppendHistoryMessagesInput,
   AppendHistoryMessagesResult,
+  AssistantEffort,
+  AssistantMode,
   BeginTurnInput,
   BeginTurnResult,
   ConversationPage,
@@ -20,15 +22,20 @@ import type {
   PromptChatEstimate,
   PromptChatIndexEnvelope,
   PromptChatMessage,
+  PromptChatMessageStatus,
   PromptChatMetaV2,
   PromptChatSummary,
   RecordUserMessageInput,
   RecordUserMessageResult,
 } from './promptChatTypes'
 import { newId } from '../../ui/ids'
-import { createPromptChatTransport } from './promptChatTransport'
+import {
+  createEditionPromptChatTransport,
+  setBrowserCloudPromptChatTransport,
+} from './promptChatEditionAdapter'
 import { createPromptChatDelivery } from './promptChatDelivery'
 import { assistantCostConfirmation } from './folderReviewConfirmation'
+import { isScenarioGenerationRequest } from '../../../../packages/prompt-chat/scenarioGeneration'
 
 const DRAFT_DEBOUNCE_MS = 300
 
@@ -80,6 +87,9 @@ export interface PromptChatStoreDeps {
     generationTarget?: BeginTurnInput['generationTarget'],
     workspaceAgent?: boolean,
     packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<PromptChatEstimate>
   sendPromptChatMessage(
     projectId: string,
@@ -131,12 +141,21 @@ interface ProjectState {
   pages: Map<string, ConversationPage>
   listeners: Set<() => void>
   patchChains: Map<string, Promise<void>>
+  /** Fields with an optimistic patch still in flight for each conversation. */
+  pendingPatchFields: Map<string, Set<string>>
   draftTimers: Map<string, unknown>
   preparationRuns: Map<string, object>
+  preparationTimers: Map<string, { timer: unknown; wake: () => void }>
   unregisterSink?: () => void
   loadAttempt: number
+  /** Monotonic per-project user intent for active-chat navigation. */
+  navigationAttempt: number
+  /** User navigation operations that have not committed their UI yet. */
+  pendingNavigations: Set<number>
   boardMemoryPreferenceSave?: Promise<void>
   boardMemoryPreferenceRevision: number
+  /** Serializes server mutations that change the project's active chat. */
+  chatMutationChain?: Promise<void>
   /** Идущая загрузка доски: вторая её ждёт, а не начинается рядом. */
   loading?: Promise<void>
 }
@@ -160,6 +179,9 @@ export interface PromptChatStore {
     generationTarget?: BeginTurnInput['generationTarget'],
     workspaceAgent?: boolean,
     packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<BeginTurnResult>
   /** Send to a conversation chosen before any asynchronous preparation. */
   sendToConversation(
@@ -171,6 +193,9 @@ export interface PromptChatStore {
     generationTarget?: BeginTurnInput['generationTarget'],
     workspaceAgent?: boolean,
     packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<BeginTurnResult>
   recordUserMessage(
     projectId: string,
@@ -184,6 +209,9 @@ export interface PromptChatStore {
     boardMemoryEnabled?: boolean,
     workspaceAgent?: boolean,
     packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<PromptChatEstimate>
   setBoardMemoryEnabled(projectId: string, enabled: boolean): Promise<void>
   waitForBoardMemoryPreference(projectId: string): Promise<void>
@@ -283,34 +311,156 @@ function mergeMessages(
   ))
 }
 
+function sameValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+/**
+ * Apply only local fields that changed after a request began.  Unchanged
+ * cached fields intentionally come from the fresh response so a background
+ * refresh can still advance server state.
+ */
+function mergeChangedObject<T extends object>(
+  fresh: T,
+  current: T | undefined,
+  requestStart: T | undefined,
+  forcedKeys: Iterable<string> = [],
+): T {
+  const merged = structuredClone(fresh)
+  if (!current) return merged
+  const freshRecord = merged as Record<string, unknown>
+  const currentRecord = current as Record<string, unknown>
+  const startRecord = requestStart as Record<string, unknown> | undefined
+  const forced = new Set(forcedKeys)
+  const keys = new Set<string>([
+    ...Object.keys(currentRecord),
+    ...(startRecord ? Object.keys(startRecord) : []),
+    ...forced,
+  ])
+  for (const key of keys) {
+    const changed = (startRecord ? !sameValue(currentRecord[key], startRecord[key]) : false)
+      || forced.has(key)
+    if (!changed) continue
+    if (Object.prototype.hasOwnProperty.call(currentRecord, key)) {
+      freshRecord[key] = structuredClone(currentRecord[key])
+    } else {
+      delete freshRecord[key]
+    }
+  }
+  return merged
+}
+
+const TERMINAL_MESSAGE_STATUSES = new Set<PromptChatMessageStatus>(['done', 'error', 'cancelled'])
+
+function stripTransientProgressFields(message: PromptChatMessage): PromptChatMessage {
+  if (message.streamingReply === undefined && message.progressSteps === undefined) return message
+  const cleaned = { ...message }
+  delete cleaned.streamingReply
+  delete cleaned.progressSteps
+  return cleaned
+}
+
+function mergeMessagesDuringRequest(
+  fresh: PromptChatMessage[],
+  current: PromptChatMessage[],
+  requestStart: PromptChatMessage[] | undefined,
+): PromptChatMessage[] {
+  if (!requestStart) return mergeMessages(current, fresh)
+  const startById = new Map(requestStart.map(message => [message.id, message]))
+  const currentById = new Map(current.map(message => [message.id, message]))
+  const mergedById = new Map(fresh.map(message => [message.id, structuredClone(message)]))
+
+  // Preserve locally added/removed messages, and merge fields changed on a
+  // message while leaving unrelated fresh server fields untouched.
+  for (const [id, currentMessage] of currentById) {
+    const started = startById.get(id)
+    if (!started) {
+      mergedById.set(id, structuredClone(currentMessage))
+      continue
+    }
+    if (!sameValue(currentMessage, started)) {
+      const freshMessage = mergedById.get(id)
+      if (
+        freshMessage
+        && TERMINAL_MESSAGE_STATUSES.has(freshMessage.status ?? 'done')
+        && !TERMINAL_MESSAGE_STATUSES.has(currentMessage.status ?? 'done')
+      ) {
+        continue
+      }
+      mergedById.set(id, mergeChangedObject(
+        freshMessage ?? currentMessage,
+        currentMessage,
+        started,
+      ))
+    }
+  }
+  for (const id of startById.keys()) {
+    if (!currentById.has(id)) mergedById.delete(id)
+  }
+
+  return [...mergedById.values()]
+    .map((message) => (
+      message.status === 'done' || message.status === 'error' || message.status === 'cancelled'
+        ? stripTransientProgressFields(message)
+        : message
+    ))
+    .sort((left, right) => (
+      left.createdAt - right.createdAt || left.id.localeCompare(right.id)
+    ))
+}
+
 export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStore {
+  function cancelPreparation(state: ProjectState, conversationId?: string): void {
+    const keys = conversationId !== undefined
+      ? [conversationId]
+      : [...new Set([...state.preparationRuns.keys(), ...state.preparationTimers.keys()])]
+    for (const id of keys) {
+      state.preparationRuns.delete(id)
+      const pendingTimer = state.preparationTimers.get(id)
+      if (pendingTimer) {
+        state.preparationTimers.delete(id)
+        deps.unschedule(pendingTimer.timer)
+        pendingTimer.wake()
+      }
+    }
+  }
+
   async function preparedEstimate(...args: Parameters<PromptChatStoreDeps['estimatePromptChatMessage']>): Promise<PromptChatEstimate> {
     const deadline = Date.now() + 45 * 60_000
     const [projectId, conversationId] = args
     const state = stateFor(projectId)
+    cancelPreparation(state, conversationId)
     const run = {}
     state.preparationRuns.set(conversationId, run)
     try {
       for (;;) {
+        if (state.preparationRuns.get(conversationId) !== run) throw new Error('cancelled')
         try { return await deps.estimatePromptChatMessage(...args) }
         catch (error) {
+          if (state.preparationRuns.get(conversationId) !== run) throw new Error('cancelled')
           if (!(error instanceof ApiError) || error.code !== 'PROMPT_CHAT_SOURCES_PREPARING' || Date.now() > deadline) throw error
-          if (state.preparationRuns.get(conversationId) === run
-            && state.snapshot.preparations?.[conversationId] !== error.message) {
+          if (state.snapshot.preparations?.[conversationId] !== error.message) {
             notify(projectId, { preparations: { ...state.snapshot.preparations, [conversationId]: error.message } })
           }
-          await new Promise<void>(resolve => { deps.schedule(resolve, 1000) })
+          await new Promise<void>((resolve) => {
+            const timer = deps.schedule(() => {
+              state.preparationTimers.delete(conversationId)
+              resolve()
+            }, 1000)
+            state.preparationTimers.set(conversationId, { timer, wake: resolve })
+          })
+          if (state.preparationRuns.get(conversationId) !== run) throw new Error('cancelled')
         }
       }
     } finally {
       // A previous attempt must not clear progress owned by a newer request.
       if (state.preparationRuns.get(conversationId) === run) {
         state.preparationRuns.delete(conversationId)
-        if (state.snapshot.preparations?.[conversationId]) {
-          const preparations = { ...state.snapshot.preparations }
-          delete preparations[conversationId]
-          notify(projectId, { preparations })
-        }
+      }
+      if (!state.preparationRuns.has(conversationId) && state.snapshot.preparations?.[conversationId]) {
+        const preparations = { ...state.snapshot.preparations }
+        delete preparations[conversationId]
+        notify(projectId, { preparations })
       }
     }
   }
@@ -338,9 +488,13 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
         pages: new Map(),
         listeners: new Set(),
         patchChains: new Map(),
+        pendingPatchFields: new Map(),
         draftTimers: new Map(),
         preparationRuns: new Map(),
+        preparationTimers: new Map(),
         loadAttempt: 0,
+        navigationAttempt: 0,
+        pendingNavigations: new Set(),
         boardMemoryPreferenceRevision: 0,
       }
     }
@@ -353,15 +507,23 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   function evictStaleStates(): void {
     for (const [projectId, state] of states) {
       if (states.size <= MAX_PROJECT_STATES) return
-      // Вытесняем только «спящий» проект: с активным UI, летящими патчами,
-      // черновиками на таймере или зарегистрированным sink ничего не делаем.
+      // Вытесняем только «спящий» проект: с активным UI, активными генерациями,
+      // летящими патчами или черновиками на таймере ничего не делаем.
+      const hasActiveJobs = [...state.pages.values()].some((page) => page.meta.activeJobIds.length > 0)
       if (
         state.listeners.size > 0
         || state.patchChains.size > 0
+        || state.pendingPatchFields.size > 0
         || state.draftTimers.size > 0
         || state.preparationRuns.size > 0
-        || state.unregisterSink
+        || state.chatMutationChain
+        || state.loading
+        || state.pendingNavigations.size > 0
+        || hasActiveJobs
       ) continue
+      cancelPreparation(state)
+      state.unregisterSink?.()
+      state.unregisterSink = undefined
       states.delete(projectId)
     }
   }
@@ -372,6 +534,81 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     next.active = next.activeId ? state.pages.get(next.activeId) : undefined
     state.snapshot = next
     for (const listener of state.listeners) listener()
+  }
+
+  function beginNavigation(state: ProjectState): number {
+    const attempt = ++state.navigationAttempt
+    state.pendingNavigations.add(attempt)
+    return attempt
+  }
+
+  function finishNavigation(state: ProjectState, attempt: number): void {
+    state.pendingNavigations.delete(attempt)
+  }
+
+  function navigationIsCurrent(state: ProjectState, attempt: number): boolean {
+    return state.navigationAttempt === attempt
+  }
+
+  /**
+   * The local token protects the UI, while this chain protects the server's
+   * project index. Without it, two activate requests could complete in the
+   * opposite order and a later reload would resurrect the older chat.
+   */
+  function enqueueChatMutation<T>(state: ProjectState, operation: () => Promise<T>): Promise<T> {
+    const previous = state.chatMutationChain ?? Promise.resolve()
+    const next = previous.then(operation, operation)
+    const settled = next.then(() => undefined, () => undefined)
+    state.chatMutationChain = settled
+    void settled.then(() => {
+      if (state.chatMutationChain === settled) state.chatMutationChain = undefined
+    })
+    return next
+  }
+
+  interface PageRequestStart {
+    page?: ConversationPage
+    forcedMetaFields: Set<string>
+  }
+
+  function capturePageRequest(state: ProjectState, conversationId: string): PageRequestStart {
+    const page = state.pages.get(conversationId)
+    const forcedMetaFields = new Set(state.pendingPatchFields.get(conversationId) ?? [])
+    if (state.draftTimers.has(conversationId)) forcedMetaFields.add('draft')
+    return {
+      page: page ? clonePage(page) : undefined,
+      forcedMetaFields,
+    }
+  }
+
+  /**
+   * Merge a network page into a locally visible page without discarding work
+   * that was added while the request was in flight. Unchanged cached fields
+   * still come from the fresh response, while optimistic patches and local
+   * message updates keep their fields until they settle.
+   */
+  function mergeLoadedPage(
+    fresh: ConversationPage,
+    current: ConversationPage | undefined,
+    requestStart: PageRequestStart | undefined,
+    preserveDraft = false,
+  ): ConversationPage {
+    if (!current) return clonePage(fresh)
+    const merged = mergeChangedObject(fresh, current, requestStart?.page)
+    merged.meta = mergeChangedObject(
+      fresh.meta,
+      current.meta,
+      requestStart?.page?.meta,
+      preserveDraft
+        ? new Set([...requestStart?.forcedMetaFields ?? [], 'draft'])
+        : requestStart?.forcedMetaFields,
+    )
+    merged.messages = mergeMessagesDuringRequest(
+      fresh.messages,
+      current.messages,
+      requestStart?.page?.messages,
+    )
+    return merged
   }
 
   function setPage(projectId: string, value: ConversationPage): void {
@@ -386,6 +623,9 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     patch: ConversationPatch,
   ): Promise<void> {
     const state = stateFor(projectId)
+    const pendingFields = state.pendingPatchFields.get(conversationId) ?? new Set<string>()
+    for (const field of Object.keys(patch)) pendingFields.add(field)
+    state.pendingPatchFields.set(conversationId, pendingFields)
     const previous = state.patchChains.get(conversationId) ?? Promise.resolve()
     const run = async () => {
       notify(projectId, { localError: undefined })
@@ -418,6 +658,7 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     void next.finally(() => {
       if (state.patchChains.get(conversationId) === next) {
         state.patchChains.delete(conversationId)
+        state.pendingPatchFields.delete(conversationId)
       }
     }).catch(() => {})
     return next
@@ -454,12 +695,10 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     preserveDraft = false,
   ): Promise<ConversationPage> {
     const state = stateFor(projectId)
+    const requestStart = capturePageRequest(state, conversationId)
     const fresh = await deps.loadPromptChatPage(projectId, conversationId)
     const cached = state.pages.get(conversationId)
-    const merged = cached
-      ? { ...fresh, ...(preserveDraft ? { meta: { ...fresh.meta, draft: cached.meta.draft } } : {}),
-        messages: mergeMessages(cached.messages, fresh.messages) }
-      : fresh
+    const merged = mergeLoadedPage(fresh, cached, requestStart, preserveDraft)
     setPage(projectId, merged)
     registerJobs(projectId, merged)
     return clonePage(merged)
@@ -468,12 +707,22 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   async function handleJob(projectId: string, job: Job, target: GenerationTarget): Promise<void> {
     if (target.kind !== 'prompt-chat') return
     if (job.status !== 'done' && job.status !== 'error') return
-    const page = await refreshConversation(projectId, target.conversationId)
-    const response = page.messages.find((message) => message.id === target.messageId || message.jobId === job.id)
+    let page = await refreshConversation(projectId, target.conversationId)
+    let response = page.messages.find((message) => message.id === target.messageId || message.jobId === job.id)
+    if (job.status === 'done' && response && ['submitting', 'queued', 'running'].includes(response.status ?? '')) {
+      for (const delayMs of [200, 400, 800, 1_200]) {
+        await new Promise<void>(resolve => { deps.schedule(resolve, delayMs) })
+        page = await refreshConversation(projectId, target.conversationId)
+        response = page.messages.find((message) => message.id === target.messageId || message.jobId === job.id)
+        if (!response || !['submitting', 'queued', 'running'].includes(response.status ?? '')) break
+      }
+    }
     if (response && ['submitting', 'queued', 'running'].includes(response.status ?? '')) {
       if (job.status === 'error') {
         response.status = 'error'
         response.error = job.error ?? "Failed to get response"
+        delete response.streamingReply
+        delete response.progressSteps
         setPage(projectId, page)
       } else throw new Error("The response is being prepared for delivery. Let's check again...")
     } else if (response?.status === 'error' && job.status === 'error' && !response.error && job.error) {
@@ -512,12 +761,64 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     }
   }
 
+  function applyJobProgress(projectId: string, job: Job, target: GenerationTarget): void {
+    if (target.kind !== 'prompt-chat') return
+    if (job.status !== 'queued' && job.status !== 'running') return
+    const state = stateFor(projectId)
+    const page = state.pages.get(target.conversationId)
+    if (!page) return
+    let changed = false
+    const messages = page.messages.map((message) => {
+      if (message.id !== target.messageId && message.jobId !== job.id) return message
+      if (message.status !== 'submitting' && message.status !== 'queued' && message.status !== 'running') {
+        return message
+      }
+      const nextStatus = job.status
+      const keepStopping = message.progressText === 'Stopping…' && job.progressText !== 'cancelling…'
+      const nextProgressText = keepStopping ? 'Stopping…' : job.progressText
+      const nextSteps = job.progressSteps
+      const nextStreamingReply = job.partialReply
+      if (
+        message.status === nextStatus
+        && message.progressText === nextProgressText
+        && sameValue(message.progressSteps, nextSteps)
+        && message.streamingReply === nextStreamingReply
+      ) {
+        return message
+      }
+      changed = true
+      const nextMessage: PromptChatMessage = {
+        ...message,
+        status: nextStatus,
+      }
+      if (nextProgressText !== undefined) nextMessage.progressText = nextProgressText
+      else delete nextMessage.progressText
+      if (nextSteps !== undefined) nextMessage.progressSteps = structuredClone(nextSteps)
+      else delete nextMessage.progressSteps
+      if (nextStreamingReply !== undefined) nextMessage.streamingReply = nextStreamingReply
+      else delete nextMessage.streamingReply
+      return nextMessage
+    })
+    if (!changed) return
+    setPage(projectId, { ...page, messages })
+  }
+
+  function handleSinkEvent(projectId: string): GenerationSink {
+    return (job, target) => {
+      if (target.kind === 'prompt-chat' && (job.status === 'queued' || job.status === 'running')) {
+        applyJobProgress(projectId, job, target)
+        return
+      }
+      return delivery.deliver(job, target)
+    }
+  }
+
   // Подписка на результаты заводится один раз: после сбоя загрузки её мог ещё не
   // завести никто, а оживший помощник (выбрали другой диалог, завели новый) без
   // неё не получил бы ни одного ответа.
   function ensureSink(projectId: string, state: ProjectState): void {
     if (!state.unregisterSink) {
-      state.unregisterSink = deps.registerSink(projectId, delivery.deliver)
+      state.unregisterSink = deps.registerSink(projectId, handleSinkEvent(projectId))
     }
   }
 
@@ -536,6 +837,10 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
 
   async function loadProjectNow(projectId: string, state: ProjectState): Promise<void> {
     const attempt = ++state.loadAttempt
+    // Reloads are background reads. They observe the latest user navigation
+    // token but must not advance it or cancel a create/select already in flight.
+    const navigationAttempt = state.navigationAttempt
+    const userNavigationPendingAtStart = state.pendingNavigations.size > 0
     notify(projectId, { loadState: 'loading', localError: undefined })
     // Что уже получено до сбоя: список — это дорога к исправным диалогам, и
     // выбрасывать его из-за одной негодной страницы нельзя.
@@ -547,49 +852,91 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
       ])
       let { index } = listed
       if (index.conversations.length === 0) {
-        await deps.createPromptChat(projectId, deps.id())
+        await enqueueChatMutation(state, () => deps.createPromptChat(projectId, deps.id()))
         listed = await deps.listPromptChats(projectId)
         ;({ index } = listed)
       }
       if (attempt !== state.loadAttempt) return
       known = { list: index.conversations, trash: deleted.conversations }
-      const activeId = index.activeConversationId ?? index.conversations[0]?.id ?? null
+      const currentActiveId = state.snapshot.activeId
+      const activeId = currentActiveId && index.conversations.some((item) => item.id === currentActiveId)
+        ? currentActiveId
+        : index.activeConversationId ?? index.conversations[0]?.id ?? null
       state.unregisterSink?.()
-      state.unregisterSink = deps.registerSink(projectId, delivery.deliver)
+      state.unregisterSink = deps.registerSink(projectId, handleSinkEvent(projectId))
 
       const idsToLoad = new Set(
         index.conversations
           .filter((item) => item.id === activeId || item.attention === 'running')
           .map((item) => item.id),
       )
+      const requestStarts = new Map<string, PageRequestStart>(
+        [...idsToLoad].map(id => [id, capturePageRequest(state, id)]),
+      )
       const pages = await Promise.all(
         [...idsToLoad].map((id) => deps.loadPromptChatPage(projectId, id)),
       )
       if (attempt !== state.loadAttempt) return
       for (const loaded of pages) {
-        state.pages.set(loaded.meta.id, clonePage(loaded))
-        registerJobs(projectId, loaded)
+        const merged = mergeLoadedPage(
+          loaded,
+          state.pages.get(loaded.meta.id),
+          requestStarts.get(loaded.meta.id),
+        )
+        state.pages.set(loaded.meta.id, merged)
+        registerJobs(projectId, merged)
       }
       if (activeId) {
-        const { meta } = await deps.activatePromptChat(projectId, activeId, deps.id())
+        const meta = await enqueueChatMutation(state, async () => {
+          if (userNavigationPendingAtStart || !navigationIsCurrent(state, navigationAttempt)) return null
+          const result = await deps.activatePromptChat(projectId, activeId, deps.id())
+          return result.meta
+        })
         const loaded = state.pages.get(activeId)
-        if (loaded) loaded.meta = structuredClone(meta)
+        if (meta && loaded && navigationIsCurrent(state, navigationAttempt)) {
+          loaded.meta = mergeChangedObject(
+            structuredClone(meta),
+            loaded.meta,
+            requestStarts.get(activeId)?.page?.meta,
+            requestStarts.get(activeId)?.forcedMetaFields,
+          )
+        }
       }
       if (attempt !== state.loadAttempt) return
+      const canCommitNavigation = !userNavigationPendingAtStart
+        && navigationIsCurrent(state, navigationAttempt)
       notify(projectId, {
         loadState: 'ready',
-        list: index.conversations.map((item) => (
-          item.id === activeId && item.attention === 'unread'
-            ? { ...item, attention: 'idle' as const }
-            : item
-        )),
-        activeId,
-        trash: deleted.conversations,
+        ...(canCommitNavigation ? {
+          list: index.conversations.map((item) => (
+            item.id === activeId && item.attention === 'unread'
+              ? { ...item, attention: 'idle' as const }
+              : item
+          )),
+          activeId,
+          trash: deleted.conversations,
+        } : {}),
         localError: undefined,
         ...(state.snapshot.boardMemorySaving ? {} : boardMemoryEnvelope(listed)),
       })
     } catch (error) {
       if (attempt !== state.loadAttempt) return
+      if (!navigationIsCurrent(state, navigationAttempt)) {
+        // A newer select/create owns the visible state.  Do not let a stale
+        // reload replace it with an error (or leave the loading banner stuck).
+        notify(projectId, {
+          loadState: 'ready',
+          localError: undefined,
+        })
+        return
+      }
+      if (userNavigationPendingAtStart) {
+        notify(projectId, {
+          loadState: 'ready',
+          localError: undefined,
+        })
+        return
+      }
       notify(projectId, {
         loadState: 'error',
         localError: errorText(error, "Failed to load chats"),
@@ -602,63 +949,140 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
 
   async function selectConversation(projectId: string, conversationId: string): Promise<void> {
     const state = stateFor(projectId)
-    if (!state.snapshot.list.some((item) => item.id === conversationId)) {
-      throw new Error("Chat not found")
+    // The drawer can issue a selection while the first project load is still
+    // resolving. Wait for that shared load instead of rejecting against its
+    // temporary empty list; once it completes, the normal navigation token
+    // ordering below applies to all queued selections.
+    if (!state.snapshot.list.some((item) => item.id === conversationId) && state.loading) {
+      await state.loading
     }
-    if (!state.pages.has(conversationId)) {
-      const loaded = await deps.loadPromptChatPage(projectId, conversationId)
-      state.pages.set(conversationId, clonePage(loaded))
-      registerJobs(projectId, loaded)
+    const navigationAttempt = beginNavigation(state)
+    try {
+      const requestStart = capturePageRequest(state, conversationId)
+      if (!state.snapshot.list.some((item) => item.id === conversationId)) {
+        throw new Error("Chat not found")
+      }
+      if (!state.pages.has(conversationId)) {
+        try {
+          const loaded = await deps.loadPromptChatPage(projectId, conversationId)
+          const merged = mergeLoadedPage(loaded, state.pages.get(conversationId), requestStart)
+          state.pages.set(conversationId, merged)
+          registerJobs(projectId, merged)
+        } catch (error) {
+          // A late failure for a selection the user has already superseded is
+          // irrelevant and must not replace the newer chat/error state.
+          if (!navigationIsCurrent(state, navigationAttempt)) return
+          throw error
+        }
+      }
+      if (!navigationIsCurrent(state, navigationAttempt)) return
+      let meta: PromptChatMetaV2
+      try {
+        const activated = await enqueueChatMutation(state, async () => {
+          if (!navigationIsCurrent(state, navigationAttempt)) return null
+          const result = await deps.activatePromptChat(projectId, conversationId, deps.id())
+          return result.meta
+        })
+        if (!activated) return
+        meta = activated
+      } catch (error) {
+        if (!navigationIsCurrent(state, navigationAttempt)) return
+        throw error
+      }
+      if (!navigationIsCurrent(state, navigationAttempt)) return
+      const page = state.pages.get(conversationId)
+      if (page) {
+        page.meta = mergeChangedObject(
+          meta,
+          page.meta,
+          requestStart.page?.meta,
+          requestStart.forcedMetaFields,
+        )
+      }
+      notify(projectId, {
+        ...recoveredFromLoadError(projectId, state),
+        ...(state.snapshot.loadState === 'loading' ? { loadState: 'ready', localError: undefined } : {}),
+        activeId: conversationId,
+        list: state.snapshot.list.map((item) => (
+          item.id === conversationId && item.attention === 'unread'
+            ? { ...item, attention: 'idle' as const }
+            : item
+        )),
+      })
+    } finally {
+      finishNavigation(state, navigationAttempt)
     }
-    const { meta } = await deps.activatePromptChat(projectId, conversationId, deps.id())
-    const page = state.pages.get(conversationId)
-    if (page) page.meta = structuredClone(meta)
-    notify(projectId, {
-      ...recoveredFromLoadError(projectId, state),
-      activeId: conversationId,
-      list: state.snapshot.list.map((item) => (
-        item.id === conversationId && item.attention === 'unread'
-          ? { ...item, attention: 'idle' as const }
-          : item
-      )),
-    })
   }
 
   async function createConversation(projectId: string): Promise<PromptChatMetaV2> {
-    await flush(projectId)
-    const { conversation } = await deps.createPromptChat(projectId, deps.id())
-    const loaded = await deps.loadPromptChatPage(projectId, conversation.id)
     const state = stateFor(projectId)
-    state.pages.set(conversation.id, clonePage(loaded))
-    await refreshList(projectId)
-    notify(projectId, {
-      ...recoveredFromLoadError(projectId, state),
-      activeId: conversation.id,
-    })
-    return structuredClone(conversation)
+    const navigationAttempt = beginNavigation(state)
+    const requestId = deps.id()
+    try {
+      const { conversation } = await enqueueChatMutation(state, async () => {
+        await flush(projectId)
+        return deps.createPromptChat(projectId, requestId)
+      })
+      const requestStart = capturePageRequest(state, conversation.id)
+      const loaded = await deps.loadPromptChatPage(projectId, conversation.id)
+      const merged = mergeLoadedPage(loaded, state.pages.get(conversation.id), requestStart)
+      state.pages.set(conversation.id, merged)
+      registerJobs(projectId, merged)
+      await refreshList(projectId)
+      if (!navigationIsCurrent(state, navigationAttempt)) return structuredClone(conversation)
+      notify(projectId, {
+        ...recoveredFromLoadError(projectId, state),
+        ...(state.snapshot.loadState === 'loading' ? { loadState: 'ready', localError: undefined } : {}),
+        activeId: conversation.id,
+      })
+      return structuredClone(conversation)
+    } finally {
+      finishNavigation(state, navigationAttempt)
+    }
   }
 
   async function loadOlder(projectId: string): Promise<void> {
     const state = stateFor(projectId)
     const active = state.snapshot.active
     if (!active?.before) return
-    const older = await deps.loadPromptChatPage(projectId, active.meta.id, active.before)
-    setPage(projectId, {
-      ...active,
-      meta: older.meta,
-      contextHealth: older.contextHealth,
-      before: older.before,
-      messages: mergeMessages(older.messages, active.messages),
-    })
+    const conversationId = active.meta.id
+    const requestStart = capturePageRequest(state, conversationId)
+    const older = await deps.loadPromptChatPage(projectId, conversationId, active.before)
+    const current = state.pages.get(conversationId)
+    if (!current) return
+    const merged = mergeLoadedPage(
+      {
+        ...older,
+        messages: mergeMessages(older.messages, current.messages),
+      },
+      current,
+      requestStart,
+    )
+    setPage(projectId, merged)
   }
 
   async function setModel(projectId: string, modelId: string): Promise<void> {
     const state = stateFor(projectId)
     const active = state.snapshot.active
     if (!active) throw new Error("No chat selected")
-    active.meta = { ...active.meta, selectedModelId: modelId }
-    setPage(projectId, active)
-    await enqueuePatch(projectId, active.meta.id, { selectedModelId: modelId })
+    const conversationId = active.meta.id
+    const previousModelId = active.meta.selectedModelId
+    setPage(projectId, {
+      ...active,
+      meta: { ...active.meta, selectedModelId: modelId },
+    })
+    try {
+      await enqueuePatch(projectId, conversationId, { selectedModelId: modelId })
+    } catch (error) {
+      const current = state.pages.get(conversationId)
+      if (current && current.meta.selectedModelId === modelId) {
+        setPage(projectId, {
+          ...current,
+          meta: { ...current.meta, selectedModelId: previousModelId },
+        })
+      }
+      throw error
+    }
   }
 
   async function patchDraft(projectId: string, draft: PromptChatDraft): Promise<void> {
@@ -666,8 +1090,10 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const active = state.snapshot.active
     if (!active) throw new Error("No chat selected")
     const conversationId = active.meta.id
-    active.meta = { ...active.meta, draft: structuredClone(draft) }
-    setPage(projectId, active)
+    setPage(projectId, {
+      ...active,
+      meta: { ...active.meta, draft: structuredClone(draft) },
+    })
     const oldTimer = state.draftTimers.get(conversationId)
     if (oldTimer !== undefined) deps.unschedule(oldTimer)
     const timer = deps.schedule(() => {
@@ -743,6 +1169,9 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     boardMemoryEnabled?: boolean,
     workspaceAgent?: boolean,
     packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<PromptChatEstimate> {
     await waitForBoardMemoryPreference(projectId)
     const activeId = stateFor(projectId).snapshot.activeId
@@ -753,7 +1182,8 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     // additional media review; server capability alone does not imply a review.
     return deps.estimatePromptChatMessage(projectId, activeId, text, structuredClone(attachments), enabled,
       stateFor(projectId).snapshot.projectContextSupported ? false : undefined,
-      undefined, undefined, workspaceAgent || undefined)
+      undefined, undefined, workspaceAgent || undefined, packageRefinement, assistantMode, effort,
+      ...(folderContextEnabled === false ? [false] as const : []))
   }
 
   async function sendToConversation(
@@ -765,6 +1195,9 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     generationTarget?: BeginTurnInput['generationTarget'],
     workspaceAgent = false,
     packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<BeginTurnResult> {
     await waitForBoardMemoryPreference(projectId)
     const state = stateFor(projectId)
@@ -775,26 +1208,45 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const trimmed = text.trim()
     if (!trimmed) throw new Error("Message is empty")
     const requestId = deps.id()
+    const isPlanMode = assistantMode === 'plan'
+    const scenarioGeneration = workspaceAgent && !isPlanMode && isScenarioGenerationRequest(trimmed)
+    const workspaceGenerationTarget = scenarioGeneration ? generationTarget : undefined
     const input: BeginTurnInput = {
       requestId,
       text: trimmed,
-      ...(packageRefinement?{packageRefinement}:{}),
+      ...(packageRefinement&&!isPlanMode?{packageRefinement}:{}),
       attachments: structuredClone(attachments),
       ...(workspaceAgent ? { workspaceAgent: true } : {}),
-      ...(generationTarget && !workspaceAgent ? { generationTarget: structuredClone(generationTarget) } : {}),
+      ...(assistantMode ? { assistantMode } : {}),
+      ...(effort ? { effort } : {}),
+      ...(folderContextEnabled === false ? { folderContextEnabled: false } : {}),
+      // A normal Plan turn is read-only, but its selected media target is
+      // durable plan metadata.  Keep it on the user message so a later
+      // explicit approval can execute the same kind/model/params even after
+      // the composer selection changed.  Workspace plans remain text/file
+      // plans and intentionally do not carry a generation target.
+      ...(generationTarget && (!workspaceAgent || scenarioGeneration) ? { generationTarget: structuredClone(generationTarget) } : {}),
       boardMemoryEnabled: boardMemoryEnabled ?? state.snapshot.boardMemoryEnabled,
     }
     if (!workspaceAgent && state.snapshot.automaticProjectMemorySupported && input.boardMemoryEnabled) input.projectMemoryEnabled = true
     if (workspaceAgent) {
       const estimate = await preparedEstimate(projectId, active.meta.id, trimmed,
-        structuredClone(attachments), input.boardMemoryEnabled, false, false, undefined, true, packageRefinement)
+        structuredClone(attachments), input.boardMemoryEnabled, false, false, workspaceGenerationTarget, true, isPlanMode ? undefined : packageRefinement, assistantMode, effort,
+        ...(folderContextEnabled === false ? [false] as const : []))
       if (!estimate.workspaceAgent?.quoteId || estimate.costUsd === null) throw new Error('File tasks are not available for the selected model.')
-      if (!await deps.confirmCost(estimate)) throw new Error('File task was cancelled')
-      input.confirmedCostUsd = estimate.costUsd
+      // A continuation quote is a Host-proven residue of the original
+      // approval.  It is still sent with its opaque quoteId and revalidated on
+      // the server; only the confirmation dialog is omitted.  A forged client
+      // flag cannot bypass the server-side quote/lineage checks.
+      if (estimate.workspaceAgent.continuation?.approved !== true) {
+        if (!await deps.confirmCost(estimate)) throw new Error('File task was cancelled')
+        input.confirmedCostUsd = estimate.costUsd
+      }
       input.workspaceAgentQuoteId = estimate.workspaceAgent.quoteId
     } else if (state.snapshot.projectContextSupported) {
       const estimate = await preparedEstimate(projectId, active.meta.id, trimmed,
-        structuredClone(attachments), input.boardMemoryEnabled, true, input.projectMemoryEnabled, input.generationTarget, input.workspaceAgent)
+        structuredClone(attachments), input.boardMemoryEnabled, true, input.projectMemoryEnabled, input.generationTarget, input.workspaceAgent, undefined, assistantMode, effort,
+        ...(folderContextEnabled === false ? [false] as const : []))
       if (!estimate.contextHash) throw new Error('Could not prepare the project sources. Try sending again.')
       input.projectContextEnabled = true
       input.contextHash = estimate.contextHash
@@ -812,6 +1264,7 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
         && error.code === 'PROMPT_CHAT_COST_CONFIRM_REQUIRED'
         && error.estimate
         && error.estimate.costUsd !== null
+        && error.estimate.workspaceAgent?.continuation?.approved !== true
         && await deps.confirmCost(error.estimate)
       ) {
         result = await deps.sendPromptChatMessage(projectId, active.meta.id, {
@@ -828,26 +1281,31 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
       const draftStillMatchesSent =
         current.meta.draft.text.trim() === trimmed
         && JSON.stringify(current.meta.draft.attachments) === JSON.stringify(attachments)
-      current.messages = mergeMessages(current.messages, [result.userMessage, result.assistantMessage])
-      current.meta = {
-        ...current.meta,
-        revision: result.revision,
-        // Кто ответит, решает сервер (на сетевой доске — включённый помощник):
-        // в шапке диалога обязана стоять модель, которой вопрос ушёл на деле.
-        ...(result.modelId ? { selectedModelId: result.modelId } : {}),
-        activeJobIds: [result.jobId],
-        ...(draftStillMatchesSent
-          ? {
-              draft: {
-                text: '',
-                attachments: [],
-                selectionStart: 0,
-                selectionEnd: 0,
-              },
-            }
-          : {}),
-      }
-      setPage(projectId, current)
+      const userMessage: PromptChatMessage = folderContextEnabled === false
+        ? { ...result.userMessage, folderContextEnabled: false }
+        : result.userMessage
+      setPage(projectId, {
+        ...current,
+        messages: mergeMessages(current.messages, [userMessage, result.assistantMessage]),
+        meta: {
+          ...current.meta,
+          revision: result.revision,
+          // Кто ответит, решает сервер (на сетевой доске — включённый помощник):
+          // в шапке диалога обязана стоять модель, которой вопрос ушёл на деле.
+          ...(result.modelId ? { selectedModelId: result.modelId } : {}),
+          activeJobIds: [result.jobId],
+          ...(draftStillMatchesSent
+            ? {
+                draft: {
+                  text: '',
+                  attachments: [],
+                  selectionStart: 0,
+                  selectionEnd: 0,
+                },
+              }
+            : {}),
+        },
+      })
     }
     deps.trackGeneration(
       targetFor(projectId, active.meta.id, result.assistantMessage.id),
@@ -863,13 +1321,17 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     boardMemoryEnabled?: boolean,
     generationTarget?: BeginTurnInput['generationTarget'],
     workspaceAgent = false,
+    packageRefinement?:BeginTurnInput['packageRefinement'],
+    assistantMode?: AssistantMode,
+    effort?: AssistantEffort,
+    folderContextEnabled?: boolean,
   ): Promise<BeginTurnResult> {
     // Pin the active conversation before waiting for a preference save. The
     // assistant uses sendToConversation directly because frame preparation can
     // add another asynchronous gap before this call.
     const conversationId = stateFor(projectId).snapshot.activeId
     if (!conversationId) throw new Error("No chat selected")
-    return sendToConversation(projectId, conversationId, text, attachments, boardMemoryEnabled, generationTarget, workspaceAgent)
+    return sendToConversation(projectId, conversationId, text, attachments, boardMemoryEnabled, generationTarget, workspaceAgent, packageRefinement, assistantMode, effort, folderContextEnabled)
   }
 
   async function recordUserMessage(
@@ -927,14 +1389,20 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   }
 
   function cancel(projectId: string, messageId: string): void {
-    const active = stateFor(projectId).snapshot.active
-    const message = active?.messages.find((item) => item.id === messageId)
-    if (!active || !message?.jobId) return
+    const state = stateFor(projectId)
+    const active = state.snapshot.active
+    if (!active) return
+    cancelPreparation(state, active.meta.id)
+    const message = active.messages.find((item) => item.id === messageId)
+    if (!message?.jobId) return
     // Keep polling until in-flight file commits and their receipts settle.
-    if (message.agentTaskId) message.progressText = 'Stopping…'
-    else message.status = 'cancelled'
-    message.error = "Stopping…"
-    setPage(projectId, active)
+    const nextMessage: PromptChatMessage = message.agentTaskId
+      ? { ...message, progressText: 'Stopping…', error: 'Stopping…' }
+      : { ...message, status: 'cancelled', error: 'Stopping…' }
+    setPage(projectId, {
+      ...active,
+      messages: active.messages.map((item) => (item.id === messageId ? nextMessage : item)),
+    })
     void Promise.resolve(deps.cancelGeneration(message.jobId)).catch((error) => {
       notify(projectId, {
         localError: errorText(error, "Failed to stop reply"),
@@ -943,12 +1411,17 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   }
 
   async function retry(projectId: string, messageId: string): Promise<void> {
-    const active = stateFor(projectId).snapshot.active
+    const snapshot = stateFor(projectId).snapshot
+    const workspaceSupported = snapshot.workspaceAgentSupported === true
+    const active = snapshot.active
     const assistant = active?.messages.find((item) => item.id === messageId)
     const user = active?.messages.find((item) => item.id === assistant?.requestMessageId)
     if (!user) throw new Error("Original request not found")
     await send(projectId, user.text, user.attachments ?? [], user.boardMemoryEnabled ?? assistant?.boardMemoryEnabled,
-      user.generationTarget ?? assistant?.generationTarget, user.workspaceAgent ?? assistant?.workspaceAgent)
+      user.generationTarget ?? assistant?.generationTarget, workspaceSupported ? (user.workspaceAgent ?? assistant?.workspaceAgent) : false,
+      undefined, user.assistantMode ?? assistant?.assistantMode ?? assistant?.workspaceTask?.assistantMode,
+      user.effort ?? assistant?.effort ?? assistant?.workspaceTask?.effort,
+      workspaceSupported ? (user.folderContextEnabled ?? assistant?.folderContextEnabled) : false)
   }
 
   async function rename(
@@ -959,8 +1432,10 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     const state = stateFor(projectId)
     const current = state.pages.get(conversationId)
     if (current) {
-      current.meta = { ...current.meta, title: title.trim() }
-      setPage(projectId, current)
+      setPage(projectId, {
+        ...current,
+        meta: { ...current.meta, title: title.trim() },
+      })
     }
     notify(projectId, {
       list: state.snapshot.list.map((item) => (
@@ -972,6 +1447,8 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
 
   async function trashConversation(projectId: string, conversationId: string): Promise<void> {
     await flush(projectId)
+    const stateBeforeTrash = stateFor(projectId)
+    cancelPreparation(stateBeforeTrash, conversationId)
     await deps.trashPromptChat(projectId, conversationId, deps.id())
     delivery.cancel(projectId, conversationId)
     const state = stateFor(projectId)
@@ -988,11 +1465,33 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   }
 
   async function restore(projectId: string, conversationId: string): Promise<void> {
-    const { conversation } = await deps.restorePromptChat(projectId, conversationId, deps.id())
-    const loaded = await deps.loadPromptChatPage(projectId, conversation.id)
-    stateFor(projectId).pages.set(conversation.id, clonePage(loaded))
-    await refreshList(projectId)
-    notify(projectId, { activeId: conversation.id })
+    const state = stateFor(projectId)
+    const navigationAttempt = beginNavigation(state)
+    try {
+      // Restoring a chat changes the same server-side activeConversationId as
+      // selecting one. Queue it with the other active-chat mutations so a
+      // restore cannot race a newer selection and later resurrect itself on
+      // the next reload.
+      const { conversation } = await enqueueChatMutation(state, () => (
+        deps.restorePromptChat(projectId, conversationId, deps.id())
+      ))
+      const requestStart = capturePageRequest(state, conversation.id)
+      const loaded = await deps.loadPromptChatPage(projectId, conversation.id)
+      // A newer selection may have loaded and mutated this page while the
+      // restore read was in flight. Its page is authoritative; do not replace
+      // it with the stale restore response (the merge below handles ordinary
+      // cached-page races when this restore still owns navigation).
+      if (navigationIsCurrent(state, navigationAttempt)) {
+        const merged = mergeLoadedPage(loaded, state.pages.get(conversation.id), requestStart)
+        state.pages.set(conversation.id, merged)
+        registerJobs(projectId, merged)
+      }
+      await refreshList(projectId)
+      if (!navigationIsCurrent(state, navigationAttempt)) return
+      notify(projectId, { activeId: conversation.id })
+    } finally {
+      finishNavigation(state, navigationAttempt)
+    }
   }
 
   async function permanentDelete(projectId: string, conversationId: string): Promise<void> {
@@ -1021,7 +1520,10 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
     subscribe(projectId, listener) {
       const state = stateFor(projectId)
       state.listeners.add(listener)
-      return () => state.listeners.delete(listener)
+      return () => {
+        state.listeners.delete(listener)
+        if (state.listeners.size === 0) evictStaleStates()
+      }
     },
     loadProject,
     refreshList,
@@ -1073,9 +1575,9 @@ export function createPromptChatStore(deps: PromptChatStoreDeps): PromptChatStor
   }
 }
 
-export function setBrowserCloudPromptChatTransport(_next: unknown): void {}
+export { setBrowserCloudPromptChatTransport }
 
-const promptTransport = createPromptChatTransport(api, api)
+const promptTransport = createEditionPromptChatTransport(api)
 
 const browserDeps: PromptChatStoreDeps = {
   ...promptTransport,

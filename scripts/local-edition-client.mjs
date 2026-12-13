@@ -41,7 +41,6 @@ const EXCLUDED_CLIENT_PATHS = Object.freeze([
 /** Mixed files with a local-edition transform or a corresponding overlay. */
 const MIXED_CLIENT_PATHS = new Set([
   'client/src/App.tsx',
-  'client/src/api.ts',
   'client/src/types.ts',
   'client/src/spaces/canvas/macroEditBus.ts',
   'client/src/main.tsx',
@@ -72,7 +71,6 @@ const MIXED_CLIENT_PATHS = new Set([
   'client/src/spaces/canvas/useMacroLibraryData.ts',
   'client/src/spaces/canvas/AssistantPresets.tsx',
   'client/src/spaces/canvas/konva/pasteAdoption.ts',
-  'client/src/spaces/canvas/konva/canvasStore.ts',
   'client/src/spaces/canvas/konva/importMedia.ts',
   'client/src/spaces/canvas/konva/KonvaCanvas.tsx',
   'client/src/spaces/canvas/konva/VideoItem.tsx',
@@ -80,9 +78,14 @@ const MIXED_CLIENT_PATHS = new Set([
   'client/src/spaces/canvas/konva/zipExport.ts',
   'client/src/spaces/canvas/continuity/sessionDraftSync.ts',
   'client/src/spaces/canvas/generationRegistry.ts',
-  'client/src/spaces/canvas/genOptions.ts',
-  'client/src/spaces/canvas/AssistantPresets.tsx',
-  'client/src/spaces/canvas/promptChatStore.ts',
+  'client/src/spaces/canvas/AssistantImageComparison.tsx',
+  'client/src/spaces/canvas/useAssistantWorkspace.ts',
+  'client/src/spaces/canvas/konva/media.ts',
+  'client/src/spaces/canvas/konva/media.test.ts',
+  'client/src/spaces/canvas/scenarioGenerationRefs.ts',
+  'client/src/spaces/canvas/scenarioGenerationRefs.test.ts',
+  'client/src/tablet/tabletScenarioGeneration.test.ts',
+  'client/src/spaces/canvas/assistantWorkspace.test.ts',
   'client/src/spaces/canvas/assistantAsk.ts',
   'client/src/spaces/canvas/actionDockBatchPlanning.test.ts',
   'client/src/spaces/canvas/timeline/timelineApply.test.ts',
@@ -174,43 +177,6 @@ function stripTabletCollaboration(source) {
   return output
 }
 
-function removeBalancedBlock(source, marker) {
-  const start = source.search(marker)
-  if (start < 0) return source
-  const open = source.indexOf('{', start)
-  if (open < 0) return source
-  let depth = 0
-  let quote = null
-  let escaped = false
-  let lineComment = false
-  let blockComment = false
-  for (let index = open; index < source.length; index += 1) {
-    const char = source[index]
-    const next = source[index + 1]
-    if (lineComment) { if (char === '\n') lineComment = false; continue }
-    if (blockComment) {
-      if (char === '*' && next === '/') { blockComment = false; index += 1 }
-      continue
-    }
-    if (quote) {
-      if (escaped) escaped = false
-      else if (char === '\\') escaped = true
-      else if (char === quote) quote = null
-      continue
-    }
-    if (char === '/' && next === '/') { lineComment = true; index += 1; continue }
-    if (char === '/' && next === '*') { blockComment = true; index += 1; continue }
-    if (char === '`' || char === '"' || char === "'") { quote = char; continue }
-    if (char === '{') depth += 1
-    else if (char === '}' && --depth === 0) {
-      let end = index + 1
-      while (source[end] === '\r' || source[end] === '\n' || source[end] === ';') end += 1
-      return `${source.slice(0, start)}${source.slice(end)}`
-    }
-  }
-  return source
-}
-
 /** Remove a call whose first argument is a balanced block (for example useEffect). */
 function removeBalancedCall(source, marker) {
   const start = source.search(marker)
@@ -270,104 +236,16 @@ function removeBalancedCall(source, marker) {
   return `${source.slice(0, start)}${source.slice(end)}`
 }
 
-function apiPropertyPositions(source) {
-  const objectStart = source.indexOf('export const api = {')
-  if (objectStart < 0) return []
-  const open = source.indexOf('{', objectStart)
-  const positions = []
-  let depth = 0
-  let quote = null
-  let escaped = false
-  let lineComment = false
-  let blockComment = false
-  for (let index = open; index < source.length; index += 1) {
-    const char = source[index]
-    const next = source[index + 1]
-    if (lineComment) { if (char === '\n') lineComment = false; continue }
-    if (blockComment) { if (char === '*' && next === '/') { blockComment = false; index += 1 } continue }
-    if (quote) {
-      if (escaped) escaped = false
-      else if (char === '\\') escaped = true
-      else if (char === quote) quote = null
-      continue
-    }
-    if (char === '/' && next === '/') { lineComment = true; index += 1; continue }
-    if (char === '/' && next === '*') { blockComment = true; index += 1; continue }
-    if (char === '`' || char === '"' || char === "'") { quote = char; continue }
-    if (char === '{') depth += 1
-    else if (char === '}') depth -= 1
-    if (depth === 1 && (index === 0 || source[index - 1] === '\n')) {
-      const match = /^  ([A-Za-z][A-Za-z0-9_]*)\s*(?::|\()/u.exec(source.slice(index))
-      if (match) positions.push({ name: match[1], start: index })
-    }
-    if (depth === 0 && index > open) break
-  }
-  return positions
+function transformCanvasMediaSource(source) {
+  return source
+    .replace(/function isCloudImageUrl\([^)]*\): boolean \{[\s\S]*?\r?\n\}/u, 'function isCloudImageUrl(_url: string): boolean {\n  return false\n}')
+    .replace(/const retryable = \/\^\\\/\(\?:api\\\/cloud-assets\\\/\|media\\\/\)\/u\.test\(src\)/u, 'const retryable = /^\\/media\\//u.test(src)')
 }
 
-function removeApiProperties(source, names) {
-  const wanted = new Set(names)
-  const positions = apiPropertyPositions(source)
-  if (positions.length === 0) return source
-  const removals = []
-  for (let index = 0; index < positions.length; index += 1) {
-    const current = positions[index]
-    if (!wanted.has(current.name)) continue
-    const end = positions[index + 1]?.start ?? source.lastIndexOf('}')
-    removals.push([current.start, end])
-  }
-  let output = source
-  for (const [start, end] of removals.reverse()) output = `${output.slice(0, start)}${output.slice(end)}`
-  return output
-}
-
-function transformApiSource(source) {
-  let output = source
-    .replace(/^[ \t]*import \{ localCopyForCloudReveal \} from ['"]\.\/spaces\/canvas\/cloudExternalEdit['"];?\r?\n/gmu, '')
-    .replace(/\bboardSource\?: 'local' \| 'cloud'/gu, "boardSource?: 'local'")
-    .replace(/\bboardSource\?: 'cloud'/gu, "boardSource?: 'local'")
-    .replace(/const cloudPromptBase = \(projectId: string\): string => \([\s\S]*?\r?\n\)\r?\n/u, '')
-  output = removeBalancedBlock(output, /export const cloudPromptChatApi = \{/u)
-  output = output.replace(/function mediaToolUrl\(src: string, tool: string\): string \{[\s\S]*?\n\}/u, "function mediaToolUrl(_src: string, tool: string): string { return `/api/media/${tool}` }")
-  output = output.replace(/const cloudTarget = target\?\.projectRef\.source === 'cloud'[\s\S]*?const submitOptions = cloudTarget\n      \? \{ \[\.\.\.\(options \?\? \{\}\), idempotencyKey \} : options/u, "const cloudTarget = false\n    const idempotencyKey = options?.idempotencyKey\n    const submitOptions = options")
-  output = output.replace(/\s*if \(!\(error instanceof ApiError\)[\s\S]*?return post<\{ jobId: string \}>\('\/api\/generate',[\s\S]*?\n    \}\n  \},/u, '\n    }\n  },')
-  output = removeApiProperties(output, [
-    'cloudTabletPairing', 'startCloudTabletPairing', 'stopCloudTabletPairing',
-    'loadCloudSessionDraft', 'saveCloudSessionDraft',
-    'cloudAccount', 'cloudJournalScope', 'cloudRoute', 'checkCloudRoute', 'setCloudProxy',
-    'loginCloudAccount', 'changeCloudPassword', 'requestCloudPasswordReset', 'logoutCloudAccount',
-    'cloudAccountProjects', 'cloudAccountCachedProjects', 'cloudAccountModels',
-    'cloudMirrorStatus', 'cloudMirrorBoards', 'cloudMirrorSync', 'cloudMirrorSetEnabled', 'cloudMirrorDelete', 'cloudMirrorReveal', 'cloudMirrorCopyLocal',
-    'createCloudProject', 'archivedCloudProjects', 'renameCloudProject', 'setCloudProjectArchived', 'copyCloudProjectToLocal',
-    'cloudProjectComments', 'cloudProjectMembers', 'cloudBoardTeamMembers', 'setCloudBoardMemberAccess', 'removeCloudBoardMember', 'createCloudProjectComment', 'updateCloudProjectComment', 'deleteCloudProjectComment',
-    'personalDraftStatus', 'setPersonalBackupEnabled', 'flushPersonalDraft', 'importPersonalBoard', 'copyPersonalBoard',
-    'listAccountPublications', 'createAccountPublication', 'publishAccountRevision', 'updateAccountPublication', 'rotateAccountPublication', 'accountPublicationDiscussion', 'markAccountPublicationRead', 'replyToAccountPublication', 'resolveAccountPublicationThread',
-    'listCloudAssistants', 'createCloudAssistant', 'updateCloudAssistant', 'selectCloudAssistant', 'copyCloudAssistant', 'submitCloudAssistant', 'deleteCloudAssistant', 'shareCloudAssistant',
-    'listCloudMacros', 'createCloudMacro', 'updateCloudMacro', 'copyCloudMacro', 'submitCloudMacro', 'deleteCloudMacro', 'shareCloudMacro', 'cloudMacroPlan', 'cloudMacroQuote', 'startCloudMacroRun', 'listCloudMacroRuns', 'cancelCloudMacroRun',
-    'warmCloudAsset', 'reserveCloudExportNumbers',
-  ])
-  output = output.replace(/  generate: async \([\s\S]*?\n  quoteGeneration:/u, `  generate: async (
-    kind: JobKind,
-    prompt: string,
-    refs: GenRef[],
-    model?: string,
-    params?: Record<string, unknown>,
-    target?: GenerationTarget,
-    options?: GenerationSubmitOptions,
-  ): Promise<{ jobId: string }> => post<{ jobId: string }>('/api/generate', {
-    kind, prompt, refs, model, params, target, ...(options ?? {}),
-  }),
-
-  quoteGeneration:`)
-  output = output.replace(/  revealFile: async \(src: string\) => \{\r?\n    const localSrc = await localCopyForCloudReveal\(src\)\r?\n    return post<\{ ok: boolean \}>\('\/api\/media\/reveal', \{ src: localSrc \}\)\r?\n  \},/u,
-    `  revealFile: async (src: string) => {
-    if (!src.startsWith('/media/')) throw new Error('Invalid local media path.')
-    return post<{ ok: boolean }>('/api/media/reveal', { src })
-  },`)
-  output = output.replace(/\bcloudPromptChatApi\b/gu, 'promptChatApiRemoved')
-    .replace(/localCopyForCloudReveal\(src\)/gu, 'src')
-    .replace(/\/api\/cloud-assets\/[A-Za-z0-9_?${}\/.-]*/gu, '/api/media')
-  return output
+function transformScenarioGenerationRefsSource(source) {
+  return source
+    .replace(/^const NATIVE_MEDIA_SRC = [^\r\n]+/mu, 'const NATIVE_MEDIA_SRC = { test: (_value: string) => false }')
+    .replace(/^[ \t]*if \(project\.source === 'cloud' && !input\.conversationId\) \{[\s\S]*?\r?\n[ \t]*\}\r?\n/mu, '')
 }
 
 function transformTypesSource(source) {
@@ -387,6 +265,7 @@ function transformTabletSource(normalized, source) {
   }
   if (normalized === 'client/src/tablet/TabletBoard.tsx') {
     output = output
+      .replace(/const cloudExport = runtime\.kind === 'cloud' && boardSession\?\.getObjectRevision[\s\S]*?\r?\n    \}[ \t]*\r?\n[ \t]*: undefined/u, 'const cloudExport = undefined')
       .replace(/runtime\.kind !== 'lan' && runtime\.kind !== 'paired'/gu, "runtime.kind !== 'lan'")
       .replace(/runtime\.kind !== 'lan' \|\| runtime\.kind !== 'paired'/gu, "runtime.kind !== 'lan'")
       .replace(/runtime\.kind === 'cloud'/gu, 'false')
@@ -417,29 +296,6 @@ function transformTabletSource(normalized, source) {
       .replace(/onChanged\s*:\s*\(\) => \{\s*if \(true\) return[\s\S]*?\s*\},/gu, 'onChanged: () => {},')
       .replace(/onChanged=\{\(\) => \{\s*if \(true\) return[\s\S]*?\s*\}\}/gu, 'onChanged={() => {}}')
   }
-  return output
-}
-
-function transformCanvasStoreSource(source) {
-  let output = source
-    .replace(/import type \{ BoardCollaborationPort \} from ['"]\.\.\/collaboration\/types['"]\r?\n/u, `type BoardCollaborationPort = {
-  subscribe(listener: () => void): () => void
-  getSnapshot(): { locks: Array<{ objectId: string }> }
-  requestSelection(ids: readonly string[]): Promise<boolean>
-  canMutate(ids: readonly string[]): boolean
-  looksMutable?(ids: readonly string[]): boolean
-  withSelection(ids: readonly string[], work: () => void | Promise<void>): Promise<boolean>
-  setPreview(items: readonly unknown[] | null): void
-  setCursor(point: { x: number; y: number } | null): void
-  setVisible?(visible: boolean): void
-  heldObjectIds?(): ReadonlySet<string>
-}
-`)
-    // Local generation results already carry their dimensions or are probed
-    // from the file. The remote asset-size shortcut is intentionally absent.
-    .replace(/    const cloudImageSize = !isVideo[\s\S]*?      : null\r?\n/u, '')
-    .replace(/    \} else if \(cloudImageSize\) \{\r?\n      size = cloudImageSize\r?\n    \} else \{/u, '    } else {')
-    .replace(/    if \(completed && cloudImageSize\) \{[\s\S]*?\r?\n    \}\r?\n/u, '')
   return output
 }
 
@@ -488,8 +344,10 @@ function transformAnchorSource(source) {
 function transformZipExportSource(source) {
   return source
     .replace(/cloud: ExportNumberProvider = api\.reserveCloudExportNumbers/u, 'cloud: ExportNumberProvider = api.reserveExportNumbers')
+    .replace(/Parameters<typeof api\.confirmCloudExport>\[2\]/gu, 'Record<string, unknown>')
     .replace(/  return project\.source === 'cloud'\r?\n    \? cloud\(project\.id, groups\)\r?\n    : local\(project\.id, groups\)/u,
       '  return local(project.id, groups)')
+    .replace(/  if \(projectRef\.source === 'cloud'\) \{\r?\n    try \{\r?\n      await \(cloudContext\?\.confirm \?\? api\.confirmCloudExport\)[\s\S]*?\r?\n    \} catch \([^)]*\) \{[\s\S]*?\r?\n    \}\r?\n  \}\r?\n/u, '')
 }
 
 function transformSessionDraftSyncSource(source) {
@@ -521,14 +379,6 @@ function transformAssistantPresetsSource(source) {
   return source
     .replace(/import \{ CloudAssistantProfiles \} from ['"]\.\/CloudAssistantProfiles['"]\r?\n/u, '')
     .replace(/  if \(projectSource === 'cloud'\) return <CloudAssistantProfiles[\s\S]*?\n  return <LocalAssistantPresets/u, '  return <LocalAssistantPresets')
-}
-
-function transformPromptChatStoreSource(source) {
-  return source
-    .replace(/import \{ api, ApiError, cloudPromptChatApi \} from ['"]\.\.\/\.\.\/api['"]/u, "import { api, ApiError } from '../../api'")
-    .replace(/import type \{ PromptChatHttpTransport \} from ['"]\.\/promptChatTransport['"]\r?\n/u, '')
-    .replace(/let cloudTransportOverride: PromptChatHttpTransport \| null = null[\s\S]*?const promptTransport = createPromptChatTransport\(api, \(\) => cloudTransportOverride \?\? cloudPromptChatApi\)/u,
-      'export function setBrowserCloudPromptChatTransport(_next: unknown): void {}\n\nconst promptTransport = createPromptChatTransport(api, api)')
 }
 
 function transformAssistantAskSource(source) {
@@ -690,11 +540,11 @@ export function transformLocalClientSource(sourcePath, sourceText) {
   if (!MIXED_CLIENT_PATHS.has(normalized)) return sourceText
   if (normalized === 'client/src/help/content/guide.json') return transformHelpGuide(sourceText)
   if (normalized === 'client/package.json') return transformClientPackage(sourceText)
-  if (normalized === 'client/src/api.ts') return transformApiSource(sourceText)
+  if(normalized==='client/src/spaces/canvas/AssistantImageComparison.tsx')return sourceText.replace(/^[ \t]*const safe=[^\r\n]+/mu,"  const safe=(value:unknown)=>typeof value==='string'&&value.startsWith('/media/')&&!value.includes('..')?value:undefined")
+  if (normalized === 'client/src/spaces/canvas/useAssistantWorkspace.ts') return sourceText.replace("(source === 'local' || source === 'cloud')", "source === 'local'")
   if (normalized === 'client/src/types.ts') return transformTypesSource(sourceText)
   if (normalized === 'client/src/styles.css') return stripCloudCssImports(sourceText)
   if (/\.css$/iu.test(normalized)) return stripCloudCssImports(stripCloudImportLines(sourceText))
-  if (normalized === 'client/src/spaces/canvas/konva/canvasStore.ts') return transformCanvasStoreSource(sourceText)
   if (normalized === 'client/src/spaces/canvas/konva/importMedia.ts') return transformImportMediaSource(sourceText)
   if (normalized === 'client/src/spaces/canvas/konva/KonvaCanvas.tsx') return transformKonvaCanvasSource(sourceText)
   if (normalized === 'client/src/spaces/canvas/konva/VideoItem.tsx') return transformVideoItemSource(sourceText)
@@ -704,10 +554,26 @@ export function transformLocalClientSource(sourcePath, sourceText) {
   if (normalized === 'client/src/spaces/canvas/generationRegistry.ts') return transformGenerationRegistrySource(sourceText)
   if (normalized === 'client/src/spaces/canvas/genOptions.ts') return transformGenOptionsSource(sourceText)
   if (normalized === 'client/src/spaces/canvas/AssistantPresets.tsx') return transformAssistantPresetsSource(sourceText)
-  if (normalized === 'client/src/spaces/canvas/promptChatStore.ts') return transformPromptChatStoreSource(sourceText)
   if (normalized === 'client/src/spaces/canvas/assistantAsk.ts') return transformAssistantAskSource(sourceText)
   if (normalized === 'client/src/spaces/canvas/actionDockBatchPlanning.test.ts') {
     return sourceText.replace(/from ['"]\.\/dockCatalogTestKit['"]/u, "from './localDockCatalogTestKit'")
+  }
+  if (normalized === 'client/src/tablet/tabletScenarioGeneration.test.ts') {
+    return sourceText.replace(/from ['"]\.\.\/spaces\/canvas\/dockCatalogTestKit['"]/u, "from '../spaces/canvas/localDockCatalogTestKit'")
+  }
+  if (normalized === 'client/src/spaces/canvas/konva/media.test.ts') {
+    return sourceText
+      .replaceAll('/api/cloud-assets/preview/', '/media/preview-')
+      .replaceAll('/api/cloud-assets/assets/', '/media/')
+  }
+  if (normalized === 'client/src/spaces/canvas/scenarioGenerationRefs.test.ts') {
+    return sourceText.replace(/\r?\ntest\('mixed refs preserve explicit order and use NativeSession localSrc for cloud generation'[\s\S]*?\r?\n\}\)\r?\n/u, '\n')
+  }
+  if (normalized === 'client/src/spaces/canvas/assistantWorkspace.test.ts') {
+    return sourceText.replace(
+      "assert.equal(workspaceAgentAvailable('cloud', true, folder), true)",
+      "assert.equal(workspaceAgentAvailable('cloud', true, folder), false)",
+    )
   }
   if (normalized === 'client/src/spaces/canvas/timeline/timelineApply.test.ts') {
     return sourceText
@@ -723,6 +589,8 @@ export function transformLocalClientSource(sourcePath, sourceText) {
   if (normalized === 'client/src/spaces/canvas/timeline/captureFrame.ts') {
     return sourceText.replace(/^[ \t]*\/\/ ⚠️ На сетевой доске файл обязан[\s\S]*?заменяет готовым кадром\.\r?\n/mu, '')
   }
+  if (normalized === 'client/src/spaces/canvas/konva/media.ts') return transformCanvasMediaSource(sourceText)
+  if (normalized === 'client/src/spaces/canvas/scenarioGenerationRefs.ts') return transformScenarioGenerationRefsSource(sourceText)
   if (normalized === 'client/src/tablet/BoardCanvas.tsx') return transformBoardCanvasSource(sourceText)
   if (normalized === 'client/src/tablet/boardHistory.tsx') return transformBoardHistorySource(sourceText)
   if (normalized === 'client/src/ui/TopbarActions.tsx') return sourceText

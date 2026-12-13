@@ -33,7 +33,11 @@ test('системный промпт сюда не вмешивается', () 
   // подмешиваются, поэтому старое поле настроек не может изменить контракт.
   const source = fs.readFileSync(new URL('./promptChatDelivery.ts', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /hasOwnPersona/)
-  assert.doesNotMatch(source, /system_prompt/)
+  assert.doesNotMatch(source, /assistantSystemPrompt/)
+  const instructionsFn = /export function promptChatInstructions\(\): string \{[\s\S]*?\n\}/.exec(source)?.[0] ?? ''
+  assert.ok(instructionsFn.length > 0)
+  assert.doesNotMatch(instructionsFn, /system_prompt/)
+  assert.match(source, /const prompt = `\$\{rules\}\\n\$\{knowledge\}\\n\\n\$\{built\.prompt\}`/)
 })
 
 test('правило выбора промпта — ровно одно и целиком в одном месте', () => {
@@ -141,13 +145,15 @@ test('profile knowledge cannot create unquoted app-rule or current-request block
   assert.throws(() => quoteAssistantData(undefined), TypeError)
 })
 
-test('folder work proposes file preparation and choices without automatic paid generation', () => {
+test('action proposals stay studio-scoped and direct local folder tasks to MCP', () => {
   const example = promptChatInstructions().split('\n').find(line => line.startsWith('{"reply"') && line.includes('"actions"'))!
   const parsed = parsePromptChatResponse(example)
   assert.equal(parsed.prompts.length, 0)
   assert.equal(parsed.actions?.[0]?.kind, 'prepare-generation')
   assert.equal(parsed.actions?.[1]?.kind, 'reply')
-  assert.match(promptChatInstructions(), /Do not ask to reattach available folder media/)
+  assert.match(promptChatInstructions(), /Settings → MCP/)
+  assert.match(promptChatInstructions(), /canai:\/\/guide/)
+  assert.doesNotMatch(promptChatInstructions(), /CanAI can read the folder selected on this computer/)
   assert.match(promptChatInstructions(), /without launching it/)
   assert.match(promptChatInstructions(), /Only cite IDs actually supplied in this turn/)
 })
@@ -156,6 +162,8 @@ test('feedback on a generated result leads straight to a corrected card, without
   const rules = fs.readFileSync(new URL('../../packages/assistant-rules/canvas-assistant.md', import.meta.url), 'utf8')
   assert.match(rules, /complete corrected prompt, the same references, the result's board `modelId`/)
   assert.match(rules, /instead of asking to attach it again/)
+  assert.match(rules, /3x3 nine-grid storyboard sheet/)
+  assert.ok(promptChatInstructions().length <= ASSISTANT_RULES_MAX_CHARS)
   assert.doesNotMatch(rules, /Cite S1, S2, etc\. in `reply`/)
   assert.doesNotMatch(rules, /Report the actual state/)
 })

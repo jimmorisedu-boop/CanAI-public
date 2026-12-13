@@ -15,6 +15,9 @@ async function readCatalog(projectSource: ProjectSource): Promise<CatalogSnapsho
   if (!Array.isArray(r.models)) throw new Error('Invalid model catalog response')
   // The team catalog needs its price fields translated before quoting.
   const models = r.models
+  if (projectSource === 'cloud' && catalogs.local.getSnapshot().phase === 'ready') {
+    catalogs.local.invalidate(false)
+  }
   const localResponse = r as { models: CatalogModel[]; defaults?: CatalogDefaults }
   return { models, defaults: projectSource === 'local' ? localResponse.defaults : undefined }
 }

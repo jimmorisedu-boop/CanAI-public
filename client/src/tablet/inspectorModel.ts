@@ -20,6 +20,7 @@ export type InspectorAction =
   | 'front'
   | 'back'
   | 'download'
+  | 'copy-link'
   | 'archive'
   | 'delete'
 
@@ -42,7 +43,7 @@ export function actionNeedsMutationLease(action: InspectorAction | 'grid'): bool
 
 export function actionSection(action: InspectorAction): InspectorSection {
   if (action === 'delete') return 'danger'
-  if (action === 'download' || action === 'archive' || action === 'pin') return 'file'
+  if (action === 'download' || action === 'copy-link' || action === 'archive' || action === 'pin') return 'file'
   if (action === 'resize' || action === 'duplicate' || action === 'front' || action === 'back') return 'arrange'
   return 'edit'
 }
@@ -54,6 +55,9 @@ export interface InspectorSubject {
 
 /** Действия для одного объекта — в том порядке, в каком они стоят на экране. */
 export function actionsForItem(item: CanvasItem): InspectorAction[] {
+  if (item.kind === 'ink') {
+    return ['duplicate', 'front', 'back', 'delete']
+  }
   const actions: InspectorAction[] = []
   if (item.kind === 'image' || item.kind === 'video') actions.push('view')
   actions.push('resize')
@@ -71,13 +75,21 @@ export function actionsForItem(item: CanvasItem): InspectorAction[] {
 
 /** Действия для нескольких объектов: только то, что осмысленно для группы. */
 export function actionsForMany(items: CanvasItem[]): InspectorAction[] {
+  if (items.every((item) => item.kind === 'ink')) {
+    return ['duplicate', 'front', 'back', 'delete']
+  }
   const actions: InspectorAction[] = ['duplicate']
   // Первый выбранный кадр становится исходником, остальные — кандидатами,
   // которые можно листать в полноэкранном сравнении.
   if (items.length >= 2 && items.every((item) => item.kind === 'image' || item.kind === 'video')) {
     actions.push('compare')
   }
-  actions.push('front', 'back', 'download', 'archive', 'delete')
+  const hasNonInk = items.some((item) => item.kind !== 'ink')
+  if (hasNonInk) {
+    actions.push('front', 'back', 'download', 'archive', 'delete')
+  } else {
+    actions.push('front', 'back', 'delete')
+  }
   return actions
 }
 
@@ -95,6 +107,7 @@ export const ACTION_LABEL: Record<InspectorAction, string> = {
   front: 'Bring to front',
   back: 'Send to back',
   download: 'Download',
+  'copy-link': 'Copy link',
   archive: 'Move to archive',
   delete: 'Delete',
 }
@@ -118,6 +131,7 @@ export function subjectDetails(item: CanvasItem, modelName?: string): string {
 
 export function subjectTitle(item: CanvasItem): string {
   if (item.kind === 'text') return item.text?.slice(0, 40) || 'Text'
+  if (item.kind === 'ink') return 'Drawing'
   return item.name || (
     item.kind === 'image' ? 'Image'
       : item.kind === 'video' ? 'Video'

@@ -23,6 +23,7 @@ export interface ParsedPromptChatResponse {
   reply: string
   prompts: PromptChatSuggestion[]
   referenceNotes: string[]
+  truncated?: boolean
 }
 
 function safeText(value: string, max: number): string {
@@ -48,7 +49,12 @@ function fallback(raw: string): ParsedPromptChatResponse {
   // обязаны стать карточками с кнопками: правило продукта «есть промпты —
   // есть кнопки». Признак узкий (см. salvage.ts), обычный ответ карточками не
   // становится, а сам текст остаётся нетронутым.
-  return { reply: text, prompts: salvagePrompts(text), referenceNotes: [] }
+  return {
+    reply: text,
+    prompts: salvagePrompts(text),
+    referenceNotes: [],
+    ...(salvaged ? { truncated: true } : {}),
+  }
 }
 
 function parseSuggestion(value: unknown): PromptChatSuggestion | null {

@@ -72,6 +72,7 @@ if ($canAiUsesProxy) {
     }
     # No ?? here: Windows PowerShell 5.1 has no null-coalescing operator.
     $shownProxy = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } elseif ($env:https_proxy) { $env:https_proxy } elseif ($env:HTTP_PROXY) { $env:HTTP_PROXY } else { $env:http_proxy }
+    $shownProxy = [Regex]::Replace($shownProxy, '://[^/@\s]+@', '://[redacted]@')
     Write-Host "[CanAI] Using proxy $shownProxy"
 }
 
@@ -159,10 +160,29 @@ function Sync-CanAiDependencies([string]$Package) {
     $marker = Join-Path $dir 'node_modules\.canai-lock.sha256'
     $lockHash = Get-CanAiFileSha256 $lock
     Write-Host "[CanAI] Syncing dependencies in '$Package'…"
+    $maxAttempts = 3
+    $retryDelaysMs = @(1500, 3000)
+    $exitCode = 1
     Push-Location $dir
-    npm ci --no-fund --no-audit
-    if ($LASTEXITCODE -ne 0) { Pop-Location; throw "Could not install dependencies in '$Package' (npm ci, see the error above). For EPERM/EACCES, close development or preview servers using this folder and retry; also check file permissions or antivirus. For network errors, check your internet connection, VPN, or proxy." }
-    Pop-Location
+    try {
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            $global:LASTEXITCODE = 0
+            npm ci --no-fund --no-audit
+            $exitCode = [int]$LASTEXITCODE
+            if ($exitCode -eq 0) { break }
+            if ($attempt -lt $maxAttempts) {
+                $delayMs = $retryDelaysMs[$attempt - 1]
+                $delayLabel = [Math]::Round($delayMs / 1000.0, 1)
+                Write-Host "[CanAI] Dependency sync in '$Package' failed (code $exitCode). Waiting ${delayLabel}s for Windows file locks to release and retrying ($($attempt + 1)/$maxAttempts)…"
+                Start-Sleep -Milliseconds $delayMs
+            }
+        }
+    } finally {
+        Pop-Location
+    }
+    if ($exitCode -ne 0) {
+        throw "Could not install dependencies in '$Package' (npm ci, see the error above). For EPERM/EACCES, close development or preview servers using this folder and retry; also check file permissions or antivirus. For network errors, check your internet connection, VPN, or proxy."
+    }
     Set-Content -Path $marker -Value $lockHash -Encoding Ascii
 }
 
@@ -317,7 +337,77 @@ function Get-CanAiStatus([string]$u) {
     }
 }
 
+function Get-CanAiShutdownTrackedPids([int]$ServerPid) {
+    if ($ServerPid -le 0 -or $ServerPid -eq $PID) { return @() }
+    if ($null -eq (Get-Process -Id $ServerPid -ErrorAction SilentlyContinue)) { return @() }
+    try {
+        if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return @() }
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $ServerPid" -ErrorAction SilentlyContinue
+        if ($null -eq $proc) { return @() }
+        $cmd = [string]$proc.CommandLine
+        $exe = [string]$proc.ExecutablePath
+        if ($cmd -match '(?i)(?:^|\s)--test(?:\s|$)|launcher\.test\.ts') { return @() }
+        $serverModules = (Join-Path $root 'server\node_modules').TrimEnd('\') + '\'
+        $isCanAiServer = (
+            ($cmd -match '(?i)(?:^|[\s"''\\/])src[\\/]index\.ts(?:$|[\s"''])') -or
+            ($cmd.IndexOf($serverModules, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+            ($exe.StartsWith($serverModules, [StringComparison]::OrdinalIgnoreCase))
+        )
+        if (-not $isCanAiServer) { return @() }
+
+        $tracked = @($ServerPid)
+        $parentPid = [int]$proc.ParentProcessId
+        if ($parentPid -gt 0 -and $parentPid -ne $PID) {
+            $parentProc = Get-CimInstance Win32_Process -Filter "ProcessId = $parentPid" -ErrorAction SilentlyContinue
+            if ($null -ne $parentProc) {
+                $parentCmd = [string]$parentProc.CommandLine
+                if (
+                    ($parentCmd -match '(?i)\btsx\b') -and
+                    (
+                        ($parentCmd -match '(?i)(?:^|[\s"''\\/])src[\\/]index\.ts(?:$|[\s"''])') -or
+                        ($parentCmd.IndexOf($serverModules, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                    ) -and
+                    ($parentCmd -notmatch '(?i)(?:^|\s)--test(?:\s|$)|launcher\.test\.ts')
+                ) {
+                    $tracked += $parentPid
+                }
+            }
+        }
+
+        $filterClauses = @($tracked | ForEach-Object { "ParentProcessId = $_" }) -join ' OR '
+        if (-not [string]::IsNullOrWhiteSpace($filterClauses)) {
+            $children = @(Get-CimInstance Win32_Process -Filter $filterClauses -ErrorAction SilentlyContinue)
+            foreach ($child in $children) {
+                $childPid = [int]$child.ProcessId
+                if ($childPid -le 0 -or $childPid -eq $PID) { continue }
+                $childCmd = [string]$child.CommandLine
+                $childExe = [string]$child.ExecutablePath
+                if (
+                    $childExe.StartsWith($serverModules, [StringComparison]::OrdinalIgnoreCase) -or
+                    ($childCmd.IndexOf($serverModules, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                ) {
+                    $tracked += $childPid
+                }
+            }
+        }
+
+        return @($tracked | Select-Object -Unique)
+    } catch {
+        return @()
+    }
+}
+
+function Test-AnyCanAiProcessRunning([int[]]$ProcessIds) {
+    if ($null -eq $ProcessIds -or $ProcessIds.Count -eq 0) { return $false }
+    foreach ($procId in $ProcessIds) {
+        if ($procId -le 0) { continue }
+        if ($null -ne (Get-Process -Id $procId -ErrorAction SilentlyContinue)) { return $true }
+    }
+    return $false
+}
+
 function Request-CanAiShutdown([string]$u, [object]$status, [string]$file, [int]$p) {
+    $trackedPids = @()
     try {
         if (-not (Test-Path -LiteralPath $file)) { throw 'control file is missing' }
         $controlItem = Get-Item -LiteralPath $file
@@ -332,6 +422,10 @@ function Request-CanAiShutdown([string]$u, [object]$status, [string]$file, [int]
             $token.Length -gt 256
         ) {
             throw 'control file does not match the running server'
+        }
+        $controlPid = 0
+        if ([int]::TryParse([string]$control.pid, [ref]$controlPid)) {
+            $trackedPids = @(Get-CanAiShutdownTrackedPids $controlPid)
         }
     } catch {
         Write-Host '[CanAI] Could not verify that the demo server belongs to this CanAI copy.'
@@ -353,11 +447,19 @@ function Request-CanAiShutdown([string]$u, [object]$status, [string]$file, [int]
 
     $deadline = (Get-Date).AddSeconds(15)
     while ((Get-Date) -lt $deadline) {
-        if (-not (Test-PortListening $p)) { return $true }
+        if (-not (Test-PortListening $p) -and -not (Test-AnyCanAiProcessRunning $trackedPids)) {
+            if ($trackedPids.Count -gt 0) { Start-Sleep -Milliseconds 300 }
+            return $true
+        }
         Start-Sleep -Milliseconds 250
     }
-    Write-Host '[CanAI] The demo server did not release its port within 15 seconds.'
-    Write-Host '[CanAI] The production server was not started so no process would be killed forcefully.'
+    if (-not (Test-PortListening $p)) {
+        Write-Host '[CanAI] The previous CanAI process did not finish exiting within 15 seconds.'
+        Write-Host '[CanAI] The updated server was not started so no process would be killed forcefully.'
+    } else {
+        Write-Host '[CanAI] The demo server did not release its port within 15 seconds.'
+        Write-Host '[CanAI] The production server was not started so no process would be killed forcefully.'
+    }
     return $false
 }
 
@@ -461,6 +563,7 @@ if ($port -ne $requestedPort) {
 # Launcher всегда запускает production. Переменная могла остаться в родительской
 # PowerShell-сессии после ручного npm run dev и не должна воскресить demo-режим.
 Remove-Item Env:CANAI_MOCK -ErrorAction SilentlyContinue
+if (-not $env:NODE_ENV) { $env:NODE_ENV = 'production' }
 
 Write-Host ''
 Write-Host "[CanAI] Starting… The browser will open at $url, when the app is ready."
@@ -547,7 +650,8 @@ if ((-not $env:NODE_OPTIONS) -or ($env:NODE_OPTIONS -notmatch '(?:^|\s)--use-sys
 # the reason, the stacks and the memory when it is not.
 $logDir = Join-Path $dataRoot 'logs'
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
-foreach ($reportFlag in @('--report-on-fatalerror', "--report-directory=`"$logDir`"")) {
+$safeLogDir = ($logDir -replace '\\', '/')
+foreach ($reportFlag in @('--report-on-fatalerror', "--report-directory=`"$safeLogDir`"")) {
     $escaped = [Regex]::Escape($reportFlag.Split('=')[0])
     if ((-not $env:NODE_OPTIONS) -or ($env:NODE_OPTIONS -notmatch "(?:^|\s)$escaped(?:=|\s|$)")) {
         if ($env:NODE_OPTIONS) { $env:NODE_OPTIONS = "$($env:NODE_OPTIONS) $reportFlag" }

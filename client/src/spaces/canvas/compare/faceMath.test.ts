@@ -243,3 +243,21 @@ test('битый размер кадра не роняет отрисовку', 
   assert.deepEqual(faceBoxFraction({ x: 1, y: 1, w: 1, h: 1 }, 0, 0), { x: 0, y: 0, w: 0, h: 0 })
   assert.deepEqual(faceBoxFraction({ x: 1, y: 1, w: 1, h: 1 }, Number.NaN, 100), { x: 0, y: 0, w: 0, h: 0 })
 })
+
+test('при отсутствии лиц на обоих кадрах чип молчит и ORT-сессии подавляют предупреждения', () => {
+  const html = renderToStaticMarkup(createElement(FaceSimilarityChip, {
+    state: {
+      kind: 'result',
+      value: { kind: 'no-face', where: 'both' },
+    },
+    threshold: DEFAULT_FACE_THRESHOLD,
+    onThreshold: () => {},
+    onEnable: () => {},
+  }))
+  assert.equal(html, '')
+
+  const similaritySource = readFileSync(new URL('./faceSimilarity.ts', import.meta.url), 'utf8')
+  assert.match(similaritySource, /logSeverityLevel:\s*3/)
+  assert.match(similaritySource, /InferenceSession\.create\(modelUrl\(DETECTOR_FILE\),\s*SESSION_OPTIONS\)/)
+  assert.match(similaritySource, /InferenceSession\.create\(modelUrl\(EMBEDDER_FILE\),\s*SESSION_OPTIONS\)/)
+})

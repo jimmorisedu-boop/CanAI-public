@@ -20,14 +20,18 @@ import {
 
 // Движок ищет .wasm рядом с собой; мы кладём его в public/ort, поэтому путь
 // задаём явно — иначе он полезет на CDN, а приложение обязано работать офлайн.
-ort.env.wasm.wasmPaths = '/ort/'
+const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/'
+ort.env.wasm.wasmPaths = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}ort/`
 // Потоки браузер даёт только страницам с особыми заголовками (COOP/COEP).
 // Их у нас нет и заводить ради этого нельзя: они ломают загрузку сторонних
 // картинок. Один поток на пару лиц — доли секунды.
 ort.env.wasm.numThreads = 1
+ort.env.logLevel = 'error'
 
 const DETECTOR_FILE = 'face_detection_yunet_2023mar.onnx'
 const EMBEDDER_FILE = 'face_recognition_sface_2021dec.onnx'
+const DETECTOR_MIN_SCORE = 0.75
+const SESSION_OPTIONS: ort.InferenceSession.SessionOptions = { logSeverityLevel: 3 }
 const modelUrl = (name: string) => `/api/face-models/file/${name}`
 
 export class FaceModelsMissingError extends Error {
@@ -37,26 +41,92 @@ export class FaceModelsMissingError extends Error {
   }
 }
 
-let sessions: Promise<{ detector: ort.InferenceSession; embedder: ort.InferenceSession }> | null = null
+const IDLE_RELEASE_MS = 120_000
+const MAX_FACE_CACHE = 128
 
-async function loadSessions() {
-  sessions ??= (async () => {
+interface LoadedSessions {
+  detector: ort.InferenceSession
+  embedder: ort.InferenceSession
+}
+
+let sessions: Promise<LoadedSessions> | null = null
+let activeSessions: LoadedSessions | null = null
+let sessionGeneration = 0
+let wasmChain: Promise<unknown> = Promise.resolve()
+let idleTimer: ReturnType<typeof setTimeout> | null = null
+let activeWasmOps = 0
+
+function clearIdleTimer(): void {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+}
+
+function scheduleIdleRelease(): void {
+  clearIdleTimer()
+  if (!sessions && !activeSessions) return
+  idleTimer = setTimeout(() => {
+    idleTimer = null
+    if (activeWasmOps === 0) resetFaceSessions()
+  }, IDLE_RELEASE_MS)
+  ;(idleTimer as { unref?: () => void }).unref?.()
+}
+
+function runSerialized<T>(work: () => Promise<T>): Promise<T> {
+  clearIdleTimer()
+  activeWasmOps += 1
+  const next = wasmChain.then(work, work)
+  wasmChain = next.then(() => undefined, () => undefined).finally(() => {
+    activeWasmOps = Math.max(0, activeWasmOps - 1)
+    if (activeWasmOps === 0) scheduleIdleRelease()
+  })
+  return next
+}
+
+async function releaseSessions(pair: LoadedSessions | null | undefined): Promise<void> {
+  if (!pair) return
+  await pair.detector.release?.().catch(() => undefined)
+  await pair.embedder.release?.().catch(() => undefined)
+}
+
+async function loadSessions(): Promise<LoadedSessions> {
+  if (sessions) return sessions
+  const gen = ++sessionGeneration
+  const pending = runSerialized(async () => {
     const [detector, embedder] = await Promise.all([
-      ort.InferenceSession.create(modelUrl(DETECTOR_FILE)),
-      ort.InferenceSession.create(modelUrl(EMBEDDER_FILE)),
+      ort.InferenceSession.create(modelUrl(DETECTOR_FILE), SESSION_OPTIONS),
+      ort.InferenceSession.create(modelUrl(EMBEDDER_FILE), SESSION_OPTIONS),
     ])
-    return { detector, embedder }
-  })().catch((error) => {
-    // Неудачную загрузку не запоминаем: скачает модели — попробует снова.
-    sessions = null
+    const loaded = { detector, embedder }
+    if (gen !== sessionGeneration) {
+      await releaseSessions(loaded)
+      throw new FaceModelsMissingError()
+    }
+    activeSessions = loaded
+    return loaded
+  }).catch((error) => {
+    if (sessions === pending) sessions = null
     throw error instanceof Error ? error : new FaceModelsMissingError()
   })
-  return sessions
+  sessions = pending
+  return pending
 }
 
 /** Забыть загруженные модели — например, после докачки или смены версии. */
 export function resetFaceSessions(): void {
+  clearIdleTimer()
+  sessionGeneration += 1
+  const current = activeSessions
+  const pending = sessions
+  activeSessions = null
   sessions = null
+  cache.clear()
+  if (current) {
+    void runSerialized(() => releaseSessions(current)).catch(() => undefined)
+  } else if (pending) {
+    void pending.then((loaded) => runSerialized(() => releaseSessions(loaded))).catch(() => undefined)
+  }
 }
 
 /** Порядок каналов — НЕ косметика, и у двух моделей он РАЗНЫЙ.
@@ -108,10 +178,13 @@ export async function detectFaces(src: string): Promise<DetectedFace[]> {
     // Вписываем без искажения пропорций: растянутое лицо сдвигает точки.
     ctx.drawImage(bitmap, 0, 0, bitmap.width * scale, bitmap.height * scale)
     const pixels = ctx.getImageData(0, 0, DETECTOR_SIZE, DETECTOR_SIZE).data
-    const output = await detector.run({ input: toTensor(pixels, DETECTOR_SIZE, 'bgr') })
-    const heads: Record<string, ArrayLike<number>> = {}
-    for (const name of detector.outputNames) heads[name] = output[name].data as Float32Array
-    return decodeFaces(heads, scale)
+    const tensor = toTensor(pixels, DETECTOR_SIZE, 'bgr')
+    return await runSerialized(async () => {
+      const output = await detector.run({ input: tensor })
+      const heads: Record<string, ArrayLike<number>> = {}
+      for (const name of detector.outputNames) heads[name] = output[name].data as Float32Array
+      return decodeFaces(heads, scale, DETECTOR_MIN_SCORE)
+    })
   } finally {
     bitmap.close()
   }
@@ -137,18 +210,31 @@ const cache = new Map<string, Promise<FaceVector | null>>()
 export function embedFace(src: string, faceIndex = 0): Promise<FaceVector | null> {
   const key = `${src}#${faceIndex}`
   const known = cache.get(key)
-  if (known) return known
+  if (known) {
+    cache.delete(key)
+    cache.set(key, known)
+    return known
+  }
   const pending = compute(src, faceIndex).catch((error) => {
     cache.delete(key)
     throw error
   })
   cache.set(key, pending)
+  while (cache.size > MAX_FACE_CACHE) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
   return pending
 }
 
 async function run(session: ort.InferenceSession, pixels: Uint8ClampedArray): Promise<Float32Array> {
-  const output = await session.run({ data: toTensor(pixels, 112, 'rgb') })
-  const raw = output[session.outputNames[0]].data as Float32Array
+  const tensor = toTensor(pixels, 112, 'rgb')
+  const raw = await runSerialized(async () => {
+    const output = await session.run({ data: tensor })
+    const data = output[session.outputNames[0]].data as Float32Array
+    return new Float32Array(data)
+  })
   let norm = 0
   for (const value of raw) norm += value * value
   norm = Math.sqrt(norm) || 1
@@ -170,16 +256,14 @@ async function compute(src: string, faceIndex: number): Promise<FaceVector | nul
     ctx.setTransform(t.a, t.b, -t.b, t.a, t.tx, t.ty)
     ctx.drawImage(bitmap, 0, 0)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-        const direct = ctx.getImageData(0, 0, 112, 112).data
+    const direct = ctx.getImageData(0, 0, 112, 112).data
     // Зеркалим сам выровненный кадр, а не исходник: детекцию повторять незачем.
     ctx.setTransform(-1, 0, 0, 1, 112, 0)
     ctx.drawImage(canvas, 0, 0)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     const flipped = ctx.getImageData(0, 0, 112, 112).data
-    const [vector, mirrored] = await Promise.all([
-      run(embedder, direct),
-      run(embedder, flipped),
-    ])
+    const vector = await run(embedder, direct)
+    const mirrored = await run(embedder, flipped)
     return { vector, mirrored, face, faces: faces.length }
   } finally {
     bitmap.close()

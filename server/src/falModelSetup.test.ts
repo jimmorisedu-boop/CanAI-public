@@ -99,6 +99,77 @@ test('unknown megapixel billing stays blocked when fal has no historical estimat
   assert.equal(result.persist, undefined)
 })
 
+test('Seedream 5.5 edit prepares a unit quote with resolution tiers and per-reference fee even when fal has no historical call price', async () => {
+  const model = imageModel({
+    endpoint: 'bytedance/seedream/v5.5/edit',
+    params: [{ name: 'image_size', label: 'Image Size', widget: 'select', default: 'auto_2K', options: ['square_hd', 'auto_1K', 'auto_1.5K', 'auto_2K'].map(value => ({ value, label: value })) }],
+  })
+  const requests: string[] = []
+  const result = await prepareFalModelSetup(model, {
+    falKey: 'test-key',
+    buildSamples: async () => ({
+      ...samples([{ kind: 'image', src: '/media/flower.jpg' }]),
+      input: { prompt: 'Edit flowers', refs: [{ kind: 'image', src: '/media/flower.jpg' }], params: { image_size: 'auto_2K' } },
+    }),
+    fetcher: async (_url, init) => {
+      requests.push(String(init?.method ?? 'GET'))
+      return new Response(JSON.stringify(init?.method === 'POST'
+        ? { estimate_type: 'historical_api_price', total_cost: 0, currency: 'USD' }
+        : { prices: [{ endpoint_id: model.endpoint, unit_price: 0.03, unit: 'units', currency: 'USD' }] }))
+    },
+  })
+  assert.equal(result.pricing?.amountUsd, 0.0525)
+  assert.equal(result.pricing?.approximate, true)
+  assert.equal(result.pricing?.unit, 'image')
+  assert.deepEqual(result.warnings, [])
+  assert.deepEqual(result.persist?.pricing, {
+    unit: 'image',
+    usd: 0.0405,
+    perReferenceUsd: 0.012,
+    byParam: { name: 'image_size', usd: { auto_1K: 0.03, 'auto_1.5K': 0.03, auto_2K: 0.0405 } },
+  })
+  assert.deepEqual(requests, ['GET'])
+})
+
+test('Seedream 5.5 text-to-image prepares a unit quote without a per-reference fee', async () => {
+  const model = imageModel({
+    endpoint: 'bytedance/seedream/v5.5/text-to-image',
+    params: [{ name: 'image_size', label: 'Image Size', widget: 'select', default: 'auto_2K', options: ['square_hd', 'auto_1K', 'auto_1.5K', 'auto_2K'].map(value => ({ value, label: value })) }],
+  })
+  const requests: string[] = []
+  const result = await prepareFalModelSetup(model, {
+    falKey: 'test-key',
+    buildSamples: async () => ({
+      ...samples(),
+      input: { prompt: 'Yellow flowers', refs: [], params: { image_size: 'auto_2K' } },
+    }),
+    fetcher: async (_url, init) => {
+      requests.push(String(init?.method ?? 'GET'))
+      return new Response(JSON.stringify(init?.method === 'POST'
+        ? { estimate_type: 'historical_api_price', total_cost: 0, currency: 'USD' }
+        : { prices: [{ endpoint_id: model.endpoint, unit_price: 0.03, unit: 'units', currency: 'USD' }] }))
+    },
+  })
+  assert.equal(result.pricing?.amountUsd, 0.0405)
+  assert.equal(result.persist?.pricing?.perReferenceUsd, undefined)
+  assert.equal(result.persist?.pricing?.byParam?.usd['auto_1.5K'], 0.03)
+  assert.deepEqual(result.warnings, [])
+  assert.deepEqual(requests, ['GET'])
+})
+
+test('unknown units billing stays blocked when fal has no historical estimate', async () => {
+  for (const endpoint of ['bytedance/seedream/v5.5/layerize', 'vendor/setup-image']) {
+    const result = await prepareFalModelSetup(imageModel({ endpoint }), {
+      falKey: 'test-key', buildSamples: async () => samples(),
+      fetcher: async (_url, init) => new Response(JSON.stringify(init?.method === 'POST'
+        ? { estimate_type: 'historical_api_price', total_cost: 0, currency: 'USD' }
+        : { prices: [{ endpoint_id: endpoint, unit_price: 0.03, unit: 'units', currency: 'USD' }] })),
+    })
+    assert.equal(result.pricing, null)
+    assert.equal(result.persist, undefined)
+  }
+})
+
 test('unsupported token pricing exposes an approximate call estimate without inventing media or token rates', async () => {
   const methods: string[] = []
   const result = await prepareFalModelSetup(imageModel({ kind: 'text', endpoint: 'vendor/setup-text' }), {

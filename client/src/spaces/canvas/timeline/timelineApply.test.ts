@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import * as model from './timelineModel'
+import * as plural from '../../../i18n/plural.js'
 
 const require = createRequire(import.meta.url)
 const ts = require('typescript')
@@ -62,7 +63,8 @@ async function fixture(src = '/media/source.mp4') {
       onTimelineTarget: fn => { onTarget = fn; return () => {} },
       setTimelineTarget: value => { target = value; onTarget(value) },
     },
-    '../../../i18n/context.js': { useT: () => message => message },
+    '../../../i18n/context.js': { useLocale: () => 'en', useT: () => message => message },
+    '../../../i18n/plural.js': plural,
   }
   const exports = {}
   vm.runInNewContext(`(function(require, exports) { ${code}\n })`, { console })(

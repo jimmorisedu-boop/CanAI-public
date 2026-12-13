@@ -1,5 +1,7 @@
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { retryJournalFileOperation } from './agents/journal-file-operation.js'
 import type { MediaImportTask, MediaImportStatus } from './mediaImportTypes.js'
 
 interface MediaImportDocument {
@@ -93,16 +95,18 @@ export class MediaImportStore {
         return this.tasks
       }
       // Основной файл битый — пробуем резервную копию (обновляется при каждой
-      // записи) и восстанавливаем из неё основной файл.
+      // записи) и восстанавливаем из неё основной файл, не затирая рабочий .bak.
+      let recovered: MediaImportTask[]
       try {
-        this.tasks = await parse(`${this.file}.bak`)
-        await this.write(this.tasks)
-        return this.tasks
+        recovered = await parse(`${this.file}.bak`)
       } catch {
         // Ошибку НЕ кэшируем: после ручной починки/удаления файла импорты
         // оживают без перезапуска сервера (раньше loadError прилипал навсегда).
         throw new Error(`File queue import corrupted: ${error instanceof Error ? error.message : String(error)}`)
       }
+      await fs.rename(this.file, `${this.file}.corrupt-${Date.now()}`).catch(() => undefined)
+      await this.write(recovered, { skipBackup: true })
+      return this.tasks!
     }
   }
 
@@ -117,16 +121,18 @@ export class MediaImportStore {
     return tasks.filter((task) => kept.has(task.id))
   }
 
-  private async write(tasks: MediaImportTask[]): Promise<void> {
+  private async write(tasks: MediaImportTask[], options: { skipBackup?: boolean } = {}): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true })
-    const tmp = `${this.file}.${process.pid}.tmp`
+    const tmp = `${this.file}.${process.pid}.${crypto.randomUUID()}.tmp`
     try {
-      await fs.copyFile(this.file, `${this.file}.bak`).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error
-      })
+      if (!options.skipBackup) {
+        await retryJournalFileOperation(() => fs.copyFile(this.file, `${this.file}.bak`)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
       const document: MediaImportDocument = { version: 1, tasks }
       await fs.writeFile(tmp, JSON.stringify(document, null, 2), 'utf8')
-      await fs.rename(tmp, this.file)
+      await retryJournalFileOperation(() => fs.rename(tmp, this.file))
       this.tasks = clone(tasks)
     } catch (error) {
       await fs.rm(tmp, { force: true }).catch(() => undefined)

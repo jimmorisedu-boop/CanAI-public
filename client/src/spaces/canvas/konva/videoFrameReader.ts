@@ -1,11 +1,18 @@
 export interface VideoFrame { blob: Blob; width: number; height: number }
 
+function readerAbortError(): Error {
+  const error = new Error('Frame capture canceled')
+  error.name = 'AbortError'
+  return error
+}
+
 /** Готовый видимый кадр читаем сразу. Отдельный декодер освобождаем на любом исходе. */
 export function frameBlob(src: string, time: number, options: {
-  video?: HTMLVideoElement | null; timeoutMs?: number
+  video?: HTMLVideoElement | null; timeoutMs?: number; signal?: AbortSignal
   /** По умолчанию PNG в натуральном размере — так кадр встаёт на холст. */
   mime?: 'image/png' | 'image/jpeg'; quality?: number; maxSide?: number
 } = {}): Promise<VideoFrame> {
+  if (options.signal?.aborted) return Promise.reject(readerAbortError())
   return new Promise((resolve, reject) => {
     const visible = options.video
     const reuse = visible && visible.readyState >= 2 && !visible.seeking
@@ -19,9 +26,11 @@ export function frameBlob(src: string, time: number, options: {
     // Читаем её в следующем цикле отрисовки, иначе PNG бывает прозрачным
     // или содержит первый кадр вместо запрошенного.
     const afterSeek = () => { paint = requestAnimationFrame(draw) }
+    const onAbort = () => finish(readerAbortError())
     const cleanup = () => {
       clearTimeout(timer)
       if (paint) cancelAnimationFrame(paint)
+      options.signal?.removeEventListener('abort', onAbort)
       video.removeEventListener('error', fail)
       video.removeEventListener('loadedmetadata', prepare)
       video.removeEventListener('loadeddata', prepare)
@@ -39,6 +48,7 @@ export function frameBlob(src: string, time: number, options: {
       if (frame) resolve(frame)
       else reject(error instanceof Error ? error : new Error('Failed to read a video frame'))
     }
+    options.signal?.addEventListener('abort', onAbort, { once: true })
     const fail = () => finish(new Error('Failed to read the video. Try again after the clip loads.'))
     const timer = setTimeout(() => finish(new Error('Video did not load in time. Try capturing the frame again.')), options.timeoutMs ?? 15_000)
     const draw = () => {

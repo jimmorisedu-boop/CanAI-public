@@ -4,10 +4,12 @@ import { logNote } from './log.js'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { config } from './config.js'
-import { DurableFileMissingError, readDurableJson } from './durableJsonRecovery.js'
+import { workspaceBoardPort } from './workspaceBoardPort.js'
+import { DurableFileMissingError, readDurableJson, retryFsLock } from './durableJsonRecovery.js'
 import { projectPreviewFromSnapshot, snapshotItemCount, type ProjectPreview } from './projectPreview.js'
 import { redeliverProjectJobs } from './runner.js'
 import { notifyWorkspaceSource } from './workspaceSourceEvents.js'
+import { emitBoardUpdated } from './projectEvents.js'
 
 // Доски (проекты). Каждая доска — отдельный снапшот холста в
 // data/projects/<id>/project.json. Индекс досок — data/projects.json.
@@ -58,6 +60,7 @@ interface StoredProjectMeta extends ProjectMeta {
 export type LastWriter =
   | { kind: 'other-tab'; key: string; base: number }
   | { kind: 'server' }
+  | { kind: 'mcp' }
   | { kind: 'external' }
   | { kind: 'unknown' }
 
@@ -136,6 +139,7 @@ function lastWriterOf(meta: StoredProjectMeta): LastWriter {
   const writer = meta.writer
   if (!writer) return { kind: 'unknown' }
   if (writer.key === 'server') return { kind: 'server' }
+  if (writer.key === 'mcp') return { kind: 'mcp' }
   if (writer.key === 'external') return { kind: 'external' }
   return { kind: 'other-tab', key: writer.key, base: writer.base }
 }
@@ -175,12 +179,12 @@ async function readIndex(): Promise<StoredProjectMeta[]> {
 async function writeIndex(list: StoredProjectMeta[]): Promise<void> {
   const tmp = `${indexFile}.tmp`
   try {
-    await fs.copyFile(indexFile, `${indexFile}.bak`)
+    await retryFsLock(() => fs.copyFile(indexFile, `${indexFile}.bak`))
   } catch (err) {
     if (!isNotFound(err)) throw err
   }
   await fs.writeFile(tmp, JSON.stringify(list, null, 2))
-  await fs.rename(tmp, indexFile)
+  await retryFsLock(() => fs.rename(tmp, indexFile))
 }
 
 function fingerprintSnapshot(snapshotText: string | null): string {
@@ -230,6 +234,10 @@ function withIndexLock<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined,
   )
   return next
+}
+
+export function withProjectsIndexLock<T>(fn: () => Promise<T>): Promise<T> {
+  return withIndexLock(fn)
 }
 
 // ── роллинг-бэкапы холста ────────────────────────────────────────────────
@@ -335,8 +343,10 @@ export async function ensureProjects(): Promise<void> {
 }
 
 export async function listProjects(): Promise<ProjectMeta[]> {
-  const list = await readIndex()
-  return list.slice().sort((a, b) => b.updatedAt - a.updatedAt).map(publicProjectMeta)
+  return withIndexLock(async () => {
+    const list = await readIndex()
+    return list.slice().sort((a, b) => b.updatedAt - a.updatedAt).map(publicProjectMeta)
+  })
 }
 
 export async function createProject(name: string, initialSnapshot?: unknown): Promise<ProjectMeta> {
@@ -547,7 +557,7 @@ export async function listTrashedProjectFiles(): Promise<TrashedProjectMeta[]> {
 
 export async function restoreTrashedProjectFiles(id: string): Promise<ProjectMeta | null> {
   if (!isSafeProjectId(id)) return null
-  return withIndexLock(async () => {
+  const restored = await withIndexLock(async (): Promise<ProjectMeta | null> => {
     const source = path.join(trashDir, id)
     assertInside(trashDir, source)
     let trashed: StoredTrashedProjectMeta
@@ -607,10 +617,9 @@ export async function restoreTrashedProjectFiles(id: string): Promise<ProjectMet
       await writeIndex(index)
       indexWritten = true
       await fs.rm(source, { recursive: true, force: true })
-      await redeliverProjectJobs(restoredId)
       return publicProjectMeta(restored)
     } catch (error) {
-      // Ð’ Ð¸Ð½Ð´ÐµÐºÑÐµ ÐµÑ‰Ñ‘ Ð½ÐµÑ‚ Ð´Ð¾ÑÐºÐ¸ â€” Ð²Ð¾Ð·Ð²Ñ€Ð°Ñ‰Ð°ÐµÐ¼ Ð²ÑÑ‘ Ð² ÐºÐ¾Ñ€Ð·Ð¸Ð½Ñƒ, Ñ‡Ñ‚Ð¾Ð±Ñ‹ Ð²Ð¾ÑÑÑ‚Ð°Ð½Ð¾Ð²Ð»ÐµÐ½Ð¸Ðµ Ð¼Ð¾Ð¶Ð½Ð¾ Ð±Ñ‹Ð»Ð¾ Ð¿Ð¾Ð²Ñ‚Ð¾Ñ€Ð¸Ñ‚ÑŒ.
+      // В индексе ещё нет доски — возвращаем всё в корзину, чтобы восстановление можно было повторить.
       if (!indexWritten) {
         for (const suffix of movedLegacySuffixes.reverse()) {
           await fs.rename(
@@ -631,6 +640,8 @@ export async function restoreTrashedProjectFiles(id: string): Promise<ProjectMet
       throw error
     }
   })
+  if (restored) await redeliverProjectJobs(restored.id)
+  return restored
 }
 
 export async function deleteTrashedProjectFiles(id: string): Promise<boolean> {
@@ -818,6 +829,8 @@ export interface LoadedProjectSnapshot {
 }
 
 export async function loadProjectSnapshot(id: string): Promise<LoadedProjectSnapshot | null> {
+  const port = workspaceBoardPort()
+  if (port) return port.load(id)
   if (!isSafeProjectId(id)) return null
   return withIndexLock(async () => {
     const index = await readIndex()
@@ -826,7 +839,7 @@ export async function loadProjectSnapshot(id: string): Promise<LoadedProjectSnap
     let snapshotText: string | null = null
     let snapshot: unknown | null = null
     try {
-      snapshotText = await fs.readFile(projectFileFor(id), 'utf8')
+      snapshotText = await retryFsLock(() => fs.readFile(projectFileFor(id), 'utf8'))
       snapshot = JSON.parse(snapshotText) as unknown
     } catch (err) {
       if (!isNotFound(err)) throw err
@@ -839,6 +852,7 @@ export async function loadProjectSnapshot(id: string): Promise<LoadedProjectSnap
 export type SaveProjectResult =
   | { status: 'saved'; revision: number; repeatedFrom?: number }
   | { status: 'not-found' }
+  | { status: 'rebase-required'; revision: number; lastWriter: LastWriter }
   | { status: 'conflict'; revision: number; recoveryProject: ConflictRecoveryProject; lastWriter: LastWriter }
 
 async function saveConflictCopy(
@@ -857,7 +871,7 @@ async function saveConflictCopy(
   let previousSnapshot: string | null = null
   if (existing) {
     try {
-      previousSnapshot = await fs.readFile(file, 'utf8')
+      previousSnapshot = await retryFsLock(() => fs.readFile(file, 'utf8'))
     } catch (error) {
       if (!isNotFound(error)) throw error
     }
@@ -883,7 +897,7 @@ async function saveConflictCopy(
   try {
     const serialized = JSON.stringify(snapshot)
     await fs.writeFile(tmp, serialized)
-    await fs.rename(tmp, file)
+    await retryFsLock(() => fs.rename(tmp, file))
     meta.snapshotFingerprint = fingerprintSnapshot(serialized)
     await writeIndex(index)
     return { id: meta.id, name: meta.name, revision: meta.revision }
@@ -895,7 +909,7 @@ async function saveConflictCopy(
           await fs.rm(file, { force: true })
         } else {
           await fs.writeFile(rollbackTmp, previousSnapshot, 'utf8')
-          await fs.rename(rollbackTmp, file)
+          await retryFsLock(() => fs.rename(rollbackTmp, file))
         }
       } else {
         index.splice(index.indexOf(meta), 1)
@@ -926,6 +940,7 @@ async function writeSnapshotLocked(
   previousSnapshot: string | null,
   /** Кто пишет: ключ сеанса вкладки, 'server' или null — неизвестно кто. */
   writerKey: string | null = null,
+  emitEvent: boolean = true,
 ): Promise<number> {
   // Сторож на молчаливую потерю: если доска худеет, записываем это в лог
   // вместе с именами файлов, ссылок на которые больше нет. Само по себе
@@ -942,7 +957,7 @@ async function writeSnapshotLocked(
   try {
     const serialized = JSON.stringify(snapshot)
     await fs.writeFile(tmp, serialized)
-    await fs.rename(tmp, file)
+    await retryFsLock(() => fs.rename(tmp, file))
 
     meta.updatedAt = Date.now()
     const previousWriter = meta.writer
@@ -953,6 +968,7 @@ async function writeSnapshotLocked(
     else if (previousWriter?.key !== writerKey) meta.writer = { key: writerKey, base: meta.revision - 1 }
     await writeIndex(index)
     notifyWorkspaceSource({ projectId: id, dataRoot: dataDir })
+    if (emitEvent) emitBoardUpdated({ projectId: id, revision: meta.revision, writer: writerKey })
     return meta.revision
   } catch (error) {
     try {
@@ -960,7 +976,7 @@ async function writeSnapshotLocked(
         await fs.rm(file, { force: true })
       } else {
         await fs.writeFile(rollbackTmp, previousSnapshot, 'utf8')
-        await fs.rename(rollbackTmp, file)
+        await retryFsLock(() => fs.rename(rollbackTmp, file))
       }
     } catch (rollbackError) {
       throw new AggregateError(
@@ -992,7 +1008,7 @@ export async function saveProjectSnapshot(
     const file = projectFileFor(id)
     let previousSnapshot: string | null = null
     try {
-      previousSnapshot = await fs.readFile(file, 'utf8')
+      previousSnapshot = await retryFsLock(() => fs.readFile(file, 'utf8'))
     } catch (error) {
       if (!isNotFound(error)) throw error
     }
@@ -1007,6 +1023,9 @@ export async function saveProjectSnapshot(
       && expectedRevision < meta.revision
     if (meta.revision !== expectedRevision && !repeated) {
       const lastWriter = lastWriterOf(meta)
+      if (lastWriter.kind === 'mcp') {
+        return { status: 'rebase-required', revision: meta.revision, lastWriter }
+      }
       const recoveryProject = await saveConflictCopy(index, meta, snapshot, conflictKey)
       return { status: 'conflict', revision: meta.revision, recoveryProject, lastWriter }
     }
@@ -1026,10 +1045,19 @@ export async function saveProjectSnapshot(
  *
  * `mutate` возвращает null, если делать нечего.
  */
+export interface MutateSnapshotOptions {
+  emitEvent?: boolean
+  onSavedRevision?: (revision: number) => void
+}
+
 export async function mutateProjectSnapshot(
   id: string,
   mutate: (snapshot: unknown, revision: number) => unknown | null | Promise<unknown | null>,
+  writerKey: string = 'server',
+  options?: MutateSnapshotOptions,
 ): Promise<'saved' | 'not-found' | 'skipped'> {
+  const port = workspaceBoardPort()
+  if (port) return port.mutate(id, mutate)
   if (!isSafeProjectId(id)) return 'not-found'
   return withIndexLock(async () => {
     const index = await readIndex()
@@ -1038,7 +1066,7 @@ export async function mutateProjectSnapshot(
     let snapshotText: string | null = null
     let snapshot: unknown = null
     try {
-      snapshotText = await fs.readFile(projectFileFor(id), 'utf8')
+      snapshotText = await retryFsLock(() => fs.readFile(projectFileFor(id), 'utf8'))
       snapshot = JSON.parse(snapshotText) as unknown
     } catch (error) {
       if (!isNotFound(error)) throw error
@@ -1047,7 +1075,16 @@ export async function mutateProjectSnapshot(
     const next = await mutate(snapshot, meta.revision)
     if (next === null || next === undefined) return 'skipped'
     await fs.mkdir(projectDir(id), { recursive: true })
-    await writeSnapshotLocked(index, meta, id, next, snapshotText, 'server')
+    const savedRevision = await writeSnapshotLocked(
+      index,
+      meta,
+      id,
+      next,
+      snapshotText,
+      writerKey,
+      options?.emitEvent !== false,
+    )
+    options?.onSavedRevision?.(savedRevision)
     return 'saved'
   })
 }
@@ -1055,7 +1092,7 @@ export async function mutateProjectSnapshot(
 export async function projectPreview(id: string): Promise<ProjectPreview | null> {
   if (!isSafeProjectId(id)) return null
   try {
-    return projectPreviewFromSnapshot(JSON.parse(await fs.readFile(projectFileFor(id), 'utf8')))
+    return projectPreviewFromSnapshot(JSON.parse(await retryFsLock(() => fs.readFile(projectFileFor(id), 'utf8'))))
   } catch {
     return null
   }
@@ -1086,6 +1123,12 @@ export async function allProjectFiles(): Promise<string[]> {
     for (const entry of trashed) {
       if (!entry.isDirectory() || !isSafeProjectId(entry.name)) continue
       const root = path.join(trashDir, entry.name, 'project')
+      try {
+        await fs.access(root)
+      } catch (error) {
+        if (isNotFound(error)) continue
+        throw error
+      }
       files.push(path.join(root, 'project.json'), path.join(root, 'project.json.bak'))
       try {
         const backups = await fs.readdir(path.join(root, 'backups'))
@@ -1116,7 +1159,7 @@ export async function boardMediaFiles(): Promise<Array<{ id: string; name: strin
   for (const project of index) {
     let text: string
     try {
-      text = await fs.readFile(projectFileFor(project.id), 'utf8')
+      text = await retryFsLock(() => fs.readFile(projectFileFor(project.id), 'utf8'))
     } catch {
       // Доска без холста (только что создана) — материала за ней нет.
       boards.push({ id: project.id, name: project.name, files: [] })

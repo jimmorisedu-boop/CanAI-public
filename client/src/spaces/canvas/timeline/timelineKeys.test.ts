@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dispatchTimelineKey, type TimelineKeyContext } from './timelineKeys'
+import { classifyTimelineKeyTarget, dispatchTimelineKey, type TimelineKeyContext } from './timelineKeys'
 
 function hit(code: string, key: string, over: Partial<TimelineKeyContext> = {}) {
   return dispatchTimelineKey({ code, key, context: over })
@@ -110,4 +110,18 @@ test('повтор: только движение (стрелки/склейки
   assert.equal(hit('KeyW', 'w', { repeat: true }), null)
   assert.equal(hit('Enter', 'Enter', { repeat: true }), null)
   assert.equal(hit('Space', ' ', { repeat: true }), null)
+})
+
+test('classifyTimelineKeyTarget распознаёт select, role=textbox/button, ссылки и вложенные элементы', () => {
+  assert.deepEqual(classifyTimelineKeyTarget(null), { inInput: false, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'INPUT' }), { inInput: true, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'textarea' }), { inInput: true, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'SELECT' }), { inInput: true, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'DIV', isContentEditable: true }), { inInput: true, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'DIV', getAttribute: (n) => (n === 'role' ? 'textbox' : null) }), { inInput: true, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'BUTTON' }), { inInput: false, onNativeButton: true })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'A', getAttribute: (n) => (n === 'href' ? '#clip' : null) }), { inInput: false, onNativeButton: true })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'A', getAttribute: () => null }), { inInput: false, onNativeButton: false })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'DIV', getAttribute: (n) => (n === 'role' ? 'button' : null) }), { inInput: false, onNativeButton: true })
+  assert.deepEqual(classifyTimelineKeyTarget({ tagName: 'SPAN', closest: (sel) => (sel.includes('button') ? {} : null) }), { inInput: false, onNativeButton: true })
 })

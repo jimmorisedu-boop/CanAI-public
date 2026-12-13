@@ -21,6 +21,59 @@ export class NoAudioTrackError extends Error {
   }
 }
 
+const HEADER_BYTES = 64
+const SAFE_MEDIA_DEMUXERS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,ogg,flac,aac'
+export const FFMPEG_INPUT_GUARDS = [
+  '-protocol_whitelist', 'file',
+  '-format_whitelist', SAFE_MEDIA_DEMUXERS,
+  '-probesize', '10000000',
+  '-analyzeduration', '10000000',
+  '-max_streams', '16',
+] as const
+const MOV_ATOMS = new Set(['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot'])
+
+async function readHeader(file: string): Promise<Buffer> {
+  const handle = await fs.open(file, 'r')
+  try {
+    const buffer = Buffer.alloc(HEADER_BYTES)
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    return buffer.subarray(0, bytesRead)
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
+}
+
+function startsWithBytes(bytes: Buffer, prefix: readonly number[]): boolean {
+  return bytes.length >= prefix.length && prefix.every((value, index) => bytes[index] === value)
+}
+
+export async function assertSafeMediaFile(file: string): Promise<void> {
+  const header = await readHeader(file)
+  const text = header.toString('latin1').replace(/^\xef\xbb\xbf/u, '').trimStart()
+  if (/^(?:#EXTM3U|#EXT-X-|ffconcat\s+version)/iu.test(text)) {
+    throw new Error('Playlists and concatenations are not supported')
+  }
+  const ext = path.extname(file).toLowerCase()
+  const ascii = (from: number, to: number) => header.subarray(from, to).toString('latin1')
+  if (ext === '.mp4' || ext === '.mov' || ext === '.m4v' || ext === '.m4a') {
+    if (!MOV_ATOMS.has(ascii(4, 8))) throw new Error('Media contents do not match container format')
+  } else if (ext === '.webm' || ext === '.weba' || ext === '.mkv') {
+    if (!startsWithBytes(header, [0x1a, 0x45, 0xdf, 0xa3])) throw new Error('Media contents do not match WebM/Matroska format')
+  } else if (ext === '.wav') {
+    if (ascii(0, 4) !== 'RIFF' || ascii(8, 12) !== 'WAVE') throw new Error('Media contents do not match WAV format')
+  } else if (ext === '.ogg' || ext === '.opus') {
+    if (ascii(0, 4) !== 'OggS') throw new Error('Media contents do not match OGG format')
+  } else if (ext === '.flac') {
+    if (ascii(0, 4) !== 'fLaC') throw new Error('Media contents do not match FLAC format')
+  } else if (ext === '.mp3') {
+    const validMp3 = ascii(0, 3) === 'ID3' || (header.length >= 2 && header[0] === 0xff && (header[1] & 0xe0) === 0xe0)
+    if (!validMp3) throw new Error('Media contents do not match MP3 format')
+  } else if (ext === '.aac') {
+    const validAac = ascii(0, 4) === 'ADIF' || (header.length >= 2 && header[0] === 0xff && (header[1] & 0xf0) === 0xf0)
+    if (!validAac) throw new Error('Media contents do not match AAC format')
+  }
+}
+
 /** Есть ли в файле звук и сколько он длится.
  *
  * Спрашиваем ДО извлечения: без этого ffmpeg падает с текстом про
@@ -30,13 +83,15 @@ export async function probeAudio(src: string): Promise<{ hasAudio: boolean; dura
   return probeAudioFile(mediaFilePath(src))
 }
 
-async function probeAudioFile(file: string): Promise<{ hasAudio: boolean; duration: number | undefined }> {
+export async function probeAudioFile(file: string): Promise<{ hasAudio: boolean; duration: number | undefined }> {
+  await assertSafeMediaFile(file)
   const { ffprobe } = await requireFfmpeg()
   const { stdout } = await runTool(ffprobe, [
     '-v', 'error',
     '-select_streams', 'a:0',
     '-show_entries', 'stream=codec_type:format=duration',
     '-of', 'json',
+    ...FFMPEG_INPUT_GUARDS,
     file,
   ], { timeoutMs: 30_000, maxStdoutBytes: 1024 * 1024 })
 
@@ -69,8 +124,10 @@ export async function audioPeaks(src: string): Promise<number[] | undefined> {
 export async function audioPeaksFile(file: string): Promise<number[] | undefined> {
   const { ffmpeg } = await requireFfmpeg()
   try {
+    await assertSafeMediaFile(file)
     const { stdout } = await runTool(ffmpeg, [
       '-v', 'error',
+      ...FFMPEG_INPUT_GUARDS,
       '-i', file,
       '-vn', '-ac', '1', '-ar', '8000',
       '-f', 's16le', '-',
@@ -110,6 +167,7 @@ export async function extractAudioFile(file: string): Promise<ExtractedAudio> {
   const { ffmpeg } = await requireFfmpeg()
   const { stdout } = await runTool(ffmpeg, [
     '-v', 'error',
+    ...FFMPEG_INPUT_GUARDS,
     '-i', file,
     '-vn', '-map', '0:a:0',
     '-c:a', 'libmp3lame', '-b:a', '192k',
@@ -143,20 +201,33 @@ export interface MuxedVideo {
  *  `-shortest` обязателен: без него дорожка длиннее видео растягивает файл
  *  чёрным хвостом, а короче — оставляет тишину до конца. */
 export async function muxAudio(videoSrc: string, audioSrc: string): Promise<MuxedVideo> {
+  const videoFile = mediaFilePath(videoSrc)
+  const audioFile = mediaFilePath(audioSrc)
+  await assertSafeMediaFile(videoFile)
+  await assertSafeMediaFile(audioFile)
   const { ffmpeg } = await requireFfmpeg()
   const target = await mediaWritePath(`mux-${randomUUID()}.mp4`)
+  const temporary = `${target}.tmp.mp4`
 
-  await runTool(ffmpeg, [
-    '-v', 'error',
-    '-i', mediaFilePath(videoSrc),
-    '-i', mediaFilePath(audioSrc),
-    '-map', '0:v:0', '-map', '1:a:0',
-    '-c:v', 'copy',
-    '-c:a', 'aac', '-b:a', '192k',
-    '-shortest',
-    '-movflags', '+faststart',
-    '-y', target,
-  ], { timeoutMs: 300_000, maxStdoutBytes: 1024 * 1024 })
+  try {
+    await runTool(ffmpeg, [
+      '-v', 'error',
+      ...FFMPEG_INPUT_GUARDS,
+      '-i', videoFile,
+      ...FFMPEG_INPUT_GUARDS,
+      '-i', audioFile,
+      '-map', '0:v:0', '-map', '1:a:0',
+      '-c:v', 'copy',
+      '-c:a', 'aac', '-b:a', '192k',
+      '-shortest',
+      '-movflags', '+faststart',
+      '-y', temporary,
+    ], { timeoutMs: 300_000, maxStdoutBytes: 1024 * 1024 })
+    await fs.rename(temporary, target)
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => undefined)
+    throw error
+  }
 
   return { url: `/media/${path.basename(target)}`, mime: 'video/mp4' }
 }
@@ -174,11 +245,14 @@ export async function probeVideoTimeline(src: string): Promise<VideoTimeline> {
 
 /** Внутренний путь из media или проверенного кэша облачного аккаунта. */
 export async function probeVideoFile(file: string): Promise<VideoTimeline> {
+  await assertSafeMediaFile(file)
   const { ffprobe } = await requireFfmpeg()
   const facts = await runTool(ffprobe, [
     '-v', 'error',
     '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate:format=duration',
-    '-of', 'json', file,
+    '-of', 'json',
+    ...FFMPEG_INPUT_GUARDS,
+    file,
   ], { timeoutMs: 30_000, maxStdoutBytes: 1024 * 1024 })
 
   const json = facts.stdout.toString('utf8')
@@ -199,9 +273,11 @@ export async function detectShots(src: string): Promise<ShotCandidate[]> {
 
 /** Внутренний путь к уже проверенному файлу, в том числе кэшу командного ассета. */
 export async function detectShotsFile(file: string): Promise<ShotCandidate[]> {
+  await assertSafeMediaFile(file)
   const { ffmpeg } = await requireFfmpeg()
   const { stdout } = await runTool(ffmpeg, [
     '-v', 'error',
+    ...FFMPEG_INPUT_GUARDS,
     '-i', file,
     '-vf', 'scdet=threshold=0,metadata=print:key=lavfi.scd.score:file=-',
     '-an', '-f', 'null', '-',
@@ -276,6 +352,7 @@ export async function cutVideoFile(
   segments: readonly CutSegment[],
   crop?: NormalizedCrop,
 ): Promise<CutPiece[]> {
+  await assertSafeMediaFile(input)
   const { ffmpeg } = await requireFfmpeg()
   // Видео всегда перекодируется в H.264: контейнер исходника (например,
   // WebM) может его не поддерживать. Выход имеет единый браузерный формат.
@@ -313,6 +390,7 @@ export async function cutVideoFile(
         // -ss ДО -i: быстрая перемотка по контейнеру. После -i ffmpeg
         // декодировал бы всё от начала файла до точки реза.
         '-ss', segment.start.toFixed(3),
+        ...FFMPEG_INPUT_GUARDS,
         '-i', input,
         // -t после -i задаёт длительность; -to перед -i считался бы
         // по исходной шкале и удлинял дробные резы.

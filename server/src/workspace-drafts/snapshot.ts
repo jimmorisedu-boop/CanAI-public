@@ -7,6 +7,10 @@ import type { DraftChange, DraftManifest } from './types.js'
 
 const MAX_FILES = 7000, MAX_BYTES = 512 * 1024 * 1024, MAX_FILE = 64 * 1024 * 1024
 const fail = (text: string) => new WorkspaceError(text, 409, 'WORKSPACE_DRAFT_LIMIT')
+const SOURCE_LINK_RETRY_DELAYS_MS = [100, 200, 400, 800, 1000] as const
+const SOURCE_LINK_RETRY = Symbol('source-link-retry')
+const isErrorCode = (error: unknown, code: string): boolean => typeof error === 'object' && error !== null && (error as { code?: unknown }).code === code
+const wait = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds))
 export async function putBlob(owner: string, body: Buffer): Promise<string> {
   const checksum = hash(body), file = path.join(owner, 'blobs', checksum)
   await fs.mkdir(path.dirname(file), { recursive: true })
@@ -31,9 +35,82 @@ export async function captureDraft(source: string, project: string, withDependen
   if (manifest.version !== 1 || !Array.isArray(manifest.files)) throw fail('The draft capture progress is invalid')
   manifest.copiedFiles = manifest.files.length; manifest.copiedBytes = manifest.files.reduce((sum, row) => sum + row.bytes, 0)
   const frozen = new Map(manifest.files.map(row => [row.path, row]))
+  type SourceInspection = { path: string; info: Awaited<ReturnType<typeof fs.lstat>> } | null | typeof SOURCE_LINK_RETRY
+  /**
+   * A folder sync can replace a generated file while safePath is walking it.
+   * In that small window safePath may report the old inode as linked, while a
+   * subsequent lstat already sees the replacement as an ordinary file.  Keep
+   * the retry narrow to regular files (never symlinks), and let the bounded
+   * retry loop still reject a hardlink that remains in place.
+   */
+  const isRetryableSourceFile = async (file: string): Promise<boolean> => {
+    const info = await fs.lstat(file).catch(() => null)
+    return Boolean(info?.isFile() && !info.isSymbolicLink())
+  }
+  const inspectSource = async (input: string, relative: string, missing: boolean): Promise<SourceInspection> => {
+    let resolved: string
+    try { resolved = await safePath(source, relative, missing, true) } catch (error) {
+      if (isErrorCode(error, 'WORKSPACE_EXEC_LINK_BLOCKED') && await isRetryableSourceFile(input)) return SOURCE_LINK_RETRY
+      throw error
+    }
+    const info = await fs.lstat(resolved).catch(error => {
+      if (missing && (error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    })
+    if (!info) return null
+    if (info.isSymbolicLink()) throw fail(`A draft dependency or file is a link: ${relative}`)
+    if (info.isFile() && info.nlink > 1) return SOURCE_LINK_RETRY
+    return { path: resolved, info }
+  }
+  const settleSourcePath = async (input: string, relative: string, missing: boolean): Promise<Exclude<SourceInspection, typeof SOURCE_LINK_RETRY>> => {
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) { await wait(SOURCE_LINK_RETRY_DELAYS_MS[attempt - 1]); await assertActive?.() }
+      const inspected = await inspectSource(input, relative, missing)
+      if (inspected !== SOURCE_LINK_RETRY) return inspected
+      if (attempt >= SOURCE_LINK_RETRY_DELAYS_MS.length) throw fail(`A draft dependency or file is a link: ${relative}`)
+    }
+  }
+  const readSourceFile = async (input: string, relative: string, maxBytes: number, missing = false): Promise<Buffer | null> => {
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) { await wait(SOURCE_LINK_RETRY_DELAYS_MS[attempt - 1]); await assertActive?.() }
+      const inspected = await inspectSource(input, relative, missing)
+      if (inspected === SOURCE_LINK_RETRY) {
+        if (attempt >= SOURCE_LINK_RETRY_DELAYS_MS.length) throw fail(`A draft dependency or file is a link: ${relative}`)
+        continue
+      }
+      if (!inspected || !inspected.info.isFile()) return null
+      if (maxBytes === MAX_FILE && inspected.info.size > maxBytes) throw fail(`A project file exceeds the 64 MB draft limit: ${relative}`)
+      let body: Buffer
+      try { body = await boundedRead(inspected.path, maxBytes) } catch (error) {
+        if ((isErrorCode(error, 'WORKSPACE_EXEC_LINK_BLOCKED') || isErrorCode(error, 'WORKSPACE_EXEC_FILE_INVALID') || isErrorCode(error, 'WORKSPACE_EXEC_FILE_CHANGED') || isErrorCode(error, 'ENOENT')) && await isRetryableSourceFile(input)) {
+          // Sync can replace a regular file between lstat and open. A changed
+          // read is not evidence that the source is a link.
+          const current = await inspectSource(input, relative, missing)
+          if (current && current !== SOURCE_LINK_RETRY && current.info.size > maxBytes) throw error
+          if (attempt >= SOURCE_LINK_RETRY_DELAYS_MS.length) {
+            if (current === SOURCE_LINK_RETRY) throw fail(`A draft dependency or file is a link: ${relative}`)
+            throw fail(`The project changed while its draft was copied: ${relative}`)
+          }
+          continue
+        }
+        throw error
+      }
+      const after = await fs.lstat(inspected.path)
+      if (after.isFile() && !after.isSymbolicLink() && after.nlink > 1) {
+        if (attempt >= SOURCE_LINK_RETRY_DELAYS_MS.length) throw fail(`A draft dependency or file is a link: ${relative}`)
+        continue
+      }
+      if (!after.isFile() || after.isSymbolicLink()) throw fail(`A draft dependency or file is a link: ${relative}`)
+      if (inspected.info.size !== after.size || inspected.info.mtimeMs !== after.mtimeMs || inspected.info.ino !== after.ino) {
+        if (attempt >= SOURCE_LINK_RETRY_DELAYS_MS.length) throw fail(`The project changed while its draft was copied: ${relative}`)
+        continue
+      }
+      return body
+    }
+  }
   const copyFile = async (input: string, output: string, relative: string, base: boolean) => {
     await assertActive?.()
-    await safePath(source, relative, false, true)
+    const sourcePath = await settleSourcePath(input, relative, false)
     await safePath(project, relative, true, true)
     const existing = base ? frozen.get(relative) : undefined
     if (existing) {
@@ -43,11 +120,9 @@ export async function captureDraft(source: string, project: string, withDependen
       }
       return
     }
-    const before = await fs.lstat(input)
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink > 1) throw fail(`A draft dependency or file is a link: ${relative}`)
-    if (before.size > MAX_FILE) throw fail(`A project file exceeds the 64 MB draft limit: ${relative}`)
-    const body = await boundedRead(input, MAX_FILE), after = await fs.stat(input)
-    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino) throw fail(`The project changed while its draft was copied: ${relative}`)
+    if (!sourcePath || !sourcePath.info.isFile()) throw fail(`A draft dependency or file is a link: ${relative}`)
+    const body = await readSourceFile(input, relative, MAX_FILE)
+    if (!body) throw fail(`A draft dependency or file is a link: ${relative}`)
     manifest.copiedBytes += body.length; manifest.copiedFiles++
     if (manifest.copiedBytes > MAX_BYTES || manifest.copiedFiles > MAX_FILES) throw fail('The draft exceeds 7000 files or 512 MB. Select a smaller project folder.')
     if (base) {
@@ -80,10 +155,9 @@ export async function captureDraft(source: string, project: string, withDependen
     await fs.mkdir(path.join(policy, relative), { recursive: true })
     manifest.policyDirectories ??= []
     if (!manifest.policyDirectories.includes(relative)) {
-      const ignoreFile = await safePath(source, relative ? `${relative}/.gitignore` : '.gitignore', true, true), info = await fs.lstat(ignoreFile).catch(() => null)
-      if (info?.isFile() && !info.isSymbolicLink() && info.nlink === 1) {
-        const data = await boundedRead(ignoreFile, 256 * 1024)
-        await safePath(project, relative ? `${relative}/.gitignore` : '.gitignore', true, true)
+      const ignoreRelative = relative ? `${relative}/.gitignore` : '.gitignore', data = await readSourceFile(path.join(source, ignoreRelative), ignoreRelative, 256 * 1024, true)
+      if (data) {
+        await safePath(project, ignoreRelative, true, true)
         await fs.mkdir(path.join(project, relative), { recursive: true })
         await fs.writeFile(path.join(project, relative, '.gitignore'), data)
         await fs.writeFile(path.join(policy, relative, '.gitignore'), data)

@@ -117,7 +117,6 @@ export function FalModelsSettingsSection({
       tone="warning"
       title={t('fal.ai key is not set')}
       detail={t('Close the wizard and save a key in Settings to run the paid test.')}
-      action={{ label: t('Close wizard'), onClick: () => setWizardOpen(false) }}
     />}
     {library && (wizardOpen
       ? <FalModelWizard

@@ -18,7 +18,11 @@
   overflow: hidden;
 }
 
-.cloud-board-readonly {
+/* Обе полоски объясняют, почему доску здесь не правят, и дают выход одной
+   кнопкой: облачная — «только просмотр», соседская — доску редактируют в
+   другой вкладке этого браузера. */
+.cloud-board-readonly,
+.board-passive-strip {
   position: absolute;
   z-index: 24;
   top: 14px;
@@ -38,11 +42,24 @@
   font-size: var(--text-secondary);
 }
 
-.cloud-board-readonly span {
+.cloud-board-readonly span,
+.board-passive-strip span {
   min-width: 0;
 }
 
-.cloud-board-readonly button {
+.board-passive-strip strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Текст полоски — одна строка или две; две держим ровными, иначе в широкой
+   вкладке остаётся висящий хвост из двух слов. */
+.board-passive-strip span {
+  text-wrap: balance;
+}
+
+.cloud-board-readonly button,
+.board-passive-strip button {
   flex: 0 0 auto;
   min-height: var(--control-h-compact);
   padding: 0 12px;
@@ -56,11 +73,13 @@
   cursor: pointer;
 }
 
-.cloud-board-readonly button:hover:not(:disabled) {
+.cloud-board-readonly button:hover:not(:disabled),
+.board-passive-strip button:hover:not(:disabled) {
   background: var(--surface-3);
 }
 
-.cloud-board-readonly button:disabled {
+.cloud-board-readonly button:disabled,
+.board-passive-strip button:disabled {
   opacity: .55;
   cursor: progress;
 }
@@ -330,22 +349,28 @@
   opacity: 0.45;
 }
 
-/* Board memory shares the window controls' icon geometry. */
-.assistant-memory-toggle[aria-checked="true"] {
+/* Assistant context switches share the window controls' icon geometry. */
+.assistant-context-toggle[aria-checked="true"] {
   border-color: var(--accent-soft-border);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
 
-.assistant-memory-toggle:hover:not(:disabled),
-.assistant-memory-toggle:focus-visible {
+.assistant-context-toggle:hover:not(:disabled),
+.assistant-context-toggle:focus-visible {
   border-color: var(--accent);
   color: var(--text);
 }
 
-.assistant-memory-toggle:disabled {
+.assistant-context-toggle:disabled,
+.assistant-attach-selection:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.assistant-attach-selection:disabled:hover {
+  color: var(--text-3);
+  background: transparent;
 }
 
 @media (max-width: 560px) {
@@ -425,7 +450,7 @@
   place-items: center;
 }
 
-.prompt-chat-drawer .icon-btn:hover,
+.prompt-chat-drawer .icon-btn:hover:not(:disabled):not([aria-disabled='true']),
 .prompt-chat-drawer .icon-btn:focus-visible {
   background: var(--surface-3);
   color: var(--text);
@@ -617,7 +642,7 @@
   text-align: left;
 }
 
-.prompt-chat-row-actions button:hover { background: var(--surface-3); color: var(--text); }
+.prompt-chat-row-actions button:hover:not(:disabled):not([aria-disabled='true']) { background: var(--surface-3); color: var(--text); }
 .prompt-chat-row-actions button.danger { color: var(--danger); }
 
 .prompt-chat-rename {

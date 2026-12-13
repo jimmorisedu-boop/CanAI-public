@@ -52,6 +52,13 @@ export function textModelExists(id: string): boolean {
   return CATALOG.some((model) => model.id === id && model.kind === 'text')
 }
 
+// Document IDs are generated UUIDs, but older libraries may contain another
+// opaque identifier. Keep accepting simple legacy IDs while refusing path
+// separators and dot segments before a value can reach assistant-docs/*.txt.
+export function isSafeAssistantDocId(value: string): boolean {
+  return /^[A-Za-z0-9_-]{1,200}$/u.test(value)
+}
+
 // ⚠️ Запись без id — признак испорченного файла, а не «лишняя строка»: молча
 // выбросить её значило бы потерять помощника (или документ — вместе с его
 // текстом на диске) при следующей же записи. Всё, что приложение пишет само,
@@ -59,7 +66,7 @@ export function textModelExists(id: string): boolean {
 function parseDoc(raw: unknown): AssistantDoc {
   if (!raw || typeof raw !== 'object') throw new Error('document entry is not an object')
   const value = raw as Record<string, unknown>
-  if (typeof value.id !== 'string' || !value.id) throw new Error('document has no id')
+  if (typeof value.id !== 'string' || !isSafeAssistantDocId(value.id)) throw new Error('document has invalid id')
   return {
     id: value.id,
     name: typeof value.name === 'string' ? value.name : 'document',

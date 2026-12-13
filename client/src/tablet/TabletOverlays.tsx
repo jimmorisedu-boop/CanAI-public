@@ -3,7 +3,6 @@ import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import { TabletArchive } from './TabletArchive'
 import { TabletCrop } from './TabletCrop'
 import { TabletSettings } from './TabletSettings'
-import { TabletHelp } from './TabletHelp'
 import { TabletSketch } from './TabletSketch'
 import { TabletTextEditor } from './TabletTextEditor'
 import { tabletMediaUploader, type TabletRuntime } from './runtime'
@@ -12,6 +11,7 @@ import { useT } from '../i18n/context.js'
 
 const TabletClip = lazy(() => import('./TabletClip').then((module) => ({ default: module.TabletClip })))
 const TabletCompare = lazy(() => import('./TabletCompare').then((module) => ({ default: module.TabletCompare })))
+const TabletHelp = lazy(() => import('./TabletHelp').then((module) => ({ default: module.TabletHelp })))
 
 export type TabletEditor =
   | null
@@ -39,7 +39,7 @@ export function TabletOverlays({ editor, store, projectId, runtime, onClose }: {
   if (editor.kind === 'crop') return <TabletCrop store={store} itemId={editor.itemId} upload={tabletMediaUploader(runtime, projectId)} onClose={onClose} />
   if (editor.kind === 'archive') return <TabletArchive store={store} onClose={onClose} />
   if (editor.kind === 'settings') return <TabletSettings onClose={onClose} />
-  if (editor.kind === 'help') return <TabletHelp onClose={onClose} />
+  if (editor.kind === 'help') return <Suspense fallback={<div className="tablet-modal-loading" role="status">{t('Opening…')}</div>}><TabletHelp onClose={onClose} /></Suspense>
   return <Suspense fallback={<div className="tablet-modal-loading" role="status">{t('Opening…')}</div>}>
     {editor.kind === 'clip'
       ? <TabletClip store={store} upload={tabletMediaUploader(runtime, projectId)} itemId={editor.itemId} tool={editor.tool} onClose={onClose} />

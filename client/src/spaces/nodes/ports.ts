@@ -59,6 +59,7 @@ export const NODE_PORTS: Record<NodeKind, { inputs: PortDef[]; outputs: PortDef[
       { id: 'in-text', type: 'text', label: 'text' },
       { id: 'in-image', type: 'image', label: 'image' },
       { id: 'in-video', type: 'video', label: 'video' },
+      { id: 'in-audio', type: 'audio', label: 'audio' },
     ],
     outputs: [],
   },

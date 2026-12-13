@@ -17,6 +17,40 @@ export interface WorkspaceFolderPickerCommand {
   args: string[]
 }
 
+type PickerOutput = string | Buffer
+
+function textOutput(value: PickerOutput): string {
+  return typeof value === 'string' ? value : value.toString('utf8')
+}
+
+function isMacFolderPickerCancellation(stderr: string): boolean {
+  // osascript currently writes exactly this diagnostic for choosing Cancel.
+  // Keep the complete diagnostic anchored so an unrelated failure mentioning
+  // "-128" or "User canceled" cannot be mistaken for a normal cancellation.
+  return /^\s*(?:\d+:\d+:\s*)?(?:execution error:\s*)?user cancel(?:ed|led)\.?\s*\(-128\)\s*$/iu.test(stderr.trim())
+}
+
+/**
+ * Interpret the native picker's process result.  A selected path is valid only
+ * when the child exited successfully; otherwise a broken picker must not be
+ * hidden by stale or partial stdout.  The function is exported for focused
+ * regression tests without opening a native dialog.
+ */
+export function workspaceFolderPickerResult(
+  platform: NodeJS.Platform,
+  error: unknown,
+  stdout: PickerOutput,
+  stderr: PickerOutput = '',
+): string | null {
+  const selected = textOutput(stdout).trim()
+  const diagnostics = textOutput(stderr)
+  if (error) {
+    if (platform === 'darwin' && isMacFolderPickerCancellation(diagnostics)) return null
+    throw new WorkspaceFolderPickError('Could not open the project-folder picker')
+  }
+  return selected || null
+}
+
 // Windows PowerShell 5.1 ships with the legacy WinForms folder tree. Use the
 // Common Item Dialog directly; no additional .NET runtime or package is needed.
 // https://learn.microsoft.com/windows/win32/shell/common-file-dialog
@@ -129,19 +163,8 @@ export function pickWorkspaceFolder(platform: NodeJS.Platform = os.platform()): 
   const { command, args } = workspaceFolderPickerCommand(platform)
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout: 300_000, maxBuffer: 1_000_000, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
-      const selected = stdout.trim()
-      if (selected) {
-        resolve(selected)
-        return
-      }
-      // Both native dialogs report cancellation with no selected path.  A
-      // process error with no output is only a picker failure on Windows; on
-      // macOS osascript uses a non-zero exit code for Cancel.
-      if (error && !(platform === 'darwin' && /(-128|User canceled|User cancelled)/u.test(stderr))) {
-        reject(new WorkspaceFolderPickError('Could not open the project-folder picker'))
-        return
-      }
-      resolve(null)
+      try { resolve(workspaceFolderPickerResult(platform, error, stdout, stderr)) }
+      catch (cause) { reject(cause) }
     })
   })
 }

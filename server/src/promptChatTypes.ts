@@ -1,4 +1,6 @@
 export type PromptChatAttention = 'idle' | 'running' | 'unread' | 'error'
+export type AssistantMode = 'act' | 'plan'
+export type AssistantEffort = 'low' | 'medium' | 'high'
 
 // shapeId ссылается либо на объект холста (uuid), либо на слот полки ассетов
 // («asset:3»), поэтому двоеточие допустимо. В отличие от id диалогов и досок,
@@ -32,6 +34,7 @@ export type PromptChatMessageStatus =
 
 export interface PromptChatMessageV2 {
   workspaceAgent?: boolean
+  scenarioGeneration?: import('../../packages/prompt-chat/scenario.js').WorkspaceScenarioGeneration
   workspaceChecksEnabled?: boolean
   agentTaskId?: string
   workspaceTask?: import('../../packages/workspace-tasks/contract.js').WorkspaceChatTaskView
@@ -48,17 +51,23 @@ export interface PromptChatMessageV2 {
     bytes?: number
   }>
   actions?: import('../../packages/prompt-chat/actions.js').AssistantAction[]
+  /** Verified source-only PPTX original selection used by this turn. */
+  originalSelection?: import('../../packages/project-context/originals.js').OriginalSelection
   generationTarget?: import('../../packages/assistant-generation/contract.js').GenerationTarget
   projectMemoryFailed?: boolean
   id: string
   role: 'user' | 'assistant'
   text: string
   createdAt: number
+  completedAt?: number
+  assistantMode?: AssistantMode
+  effort?: AssistantEffort
   status?: PromptChatMessageStatus
   jobId?: string
   requestMessageId?: string
   requestId?: string
   reply?: string
+  truncated?: boolean
   prompts?: PromptChatSuggestion[]
   attachments?: PromptChatAttachment[]
   error?: string
@@ -186,7 +195,7 @@ export interface PromptChatRequestReceipt {
 export interface PromptChatEstimate {
   // The whole package cycle is disclosed before its first provider request.
   workspaceAgent?: { packageCycle?:import('../../packages/workspace-drafts/cycle.js').PackageCycleQuote; imageSeries?: import('../../packages/workspace-changes/image.js').WorkspaceImageSeriesQuote
-    imageEdit?: import('../../packages/workspace-changes/image.js').WorkspaceImageEditQuote; supported: true; maxCalls: number; estimatedCostUsd: number | null; quoteId: string; checksEnabled?: boolean; maxCheckRuns?: number }
+    imageEdit?: import('../../packages/workspace-changes/image.js').WorkspaceImageEditQuote; supported: true; maxCalls: number; estimatedCostUsd: number | null; quoteId: string; checksEnabled?: boolean; maxCheckRuns?: number; continuation?: { approved: boolean; taskId: string; lineageId: string; remainingCalls: number; remainingCostMicros: number; requiresConfirmation?: boolean }; workspaceScenarioGeneration?: { version: 1; kind: 'image' | 'video'; target: import('../../packages/assistant-generation/contract.js').GenerationTarget } }
   mediaReview?: import('../../packages/project-context/media.js').MediaReviewSummary
   modelId: string
   inputTokens: number
@@ -210,10 +219,14 @@ export interface BeginTurnInput {
   requestId: string
   text: string
   attachments: PromptChatAttachment[]
+  assistantMode?: AssistantMode
+  effort?: AssistantEffort
   confirmedCostUsd?: number
   /** Explicit value freezes this turn; omitted resolves the project preference. */
   boardMemoryEnabled?: boolean
   projectContextEnabled?: boolean
+  /** Optional local folder context toggle; omitted defaults to enabled when board memory is on. */
+  folderContextEnabled?: boolean
   contextHash?: string
 }
 
@@ -257,6 +270,8 @@ export interface RepositoryDeps {
   rootDir: string
   now: () => number
   id: () => string
+  /** Optional durable wrapper lookup used to repair crash-window markers. */
+  jobExists?: (jobId: string) => Promise<boolean> | boolean
 }
 
 export const EMPTY_PROMPT_CHAT_CONTEXT: PromptChatContextV1 = {

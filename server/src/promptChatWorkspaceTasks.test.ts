@@ -17,12 +17,26 @@ test('chat delivery accepts durable context operation IDs containing task and ex
   assert.doesNotThrow(() => assertMessages([message]))
   assert.throws(() => assertMessages([{ ...message, workspaceOperations: [{ ...message.workspaceOperations[0], operationId: '../outside' }] }]), /invalid message/u)
 })
+test('message validation keeps the multi-shot generation budget separate from ancillary actions', () => {
+  const generation = (count: number) => Array.from({ length: count }, (_, index) => ({
+    kind: 'prepare-generation' as const, title: `Shot ${index + 1}`, mediaKind: 'image' as const,
+    prompt: `Independent shot ${index + 1}`, references: [],
+  }))
+  const replies = (count: number) => Array.from({ length: count }, (_, index) => ({
+    kind: 'reply' as const, title: `Choice ${index + 1}`, text: `Review choice ${index + 1}`,
+  }))
+  const base = { id: 'actions01', role: 'assistant' as const, text: '', status: 'done' as const, createdAt: 1 }
+  assert.doesNotThrow(() => assertMessages([{ ...base, actions: [...generation(16), ...replies(6)] }]))
+  assert.throws(() => assertMessages([{ ...base, actions: [...generation(17), ...replies(5)] }]), /invalid message/u)
+  assert.throws(() => assertMessages([{ ...base, actions: [...generation(16), ...replies(7)] }]), /invalid message/u)
+})
 function fixture() {
   const task = {
     taskId: 'task01', packageId: 'canai.workspace-assistant', taskType: 'workspace-chat', state: 'paused', revision: 3,
     projectRef: { source: 'local', id: location.projectId },
     input: { conversationId: location.conversationId, responseMessageId: location.messageId },
     workspaceBinding: { projectId: location.projectId, root: 'C:/private-root', bindingId: 'binding01' },
+    reviews: [],
     receipts: [{ operationId: 'read01', tool: 'workspace.read_text', status: 'succeeded', result: { text: 'PRIVATE FILE CONTENT' } }],
     checkpoint: { state: { messages: ['PRIVATE MODEL CONTEXT'] } }, controlReceipts: {},
     llmBudget: { calls: 2, maxCalls: 4 }, recoveryCount: 1, lastRecoveryAt: 123,
@@ -169,4 +183,73 @@ test('budget extension quotes are pinned, durable and idempotent across resume r
   const retry = await service.extendBudget({ ...location, requestId: 'budget-extend', quoteId: quote.quote.quoteId, confirmedCostUsd: quote.quote.estimatedCostUsd! })
   assert.equal(retry.resumed, true)
   assert.equal(extensionCalls, 1)
+})
+
+test('budget extension accepts catalog revision zero while rejecting absent pins', async () => {
+  const task = {
+    taskId: 'budget-zero-task', packageId: 'canai.workspace-assistant', taskType: 'workspace-chat', state: 'paused', revision: 3,
+    projectRef: { source: 'local', id: location.projectId },
+    input: { conversationId: location.conversationId, responseMessageId: location.messageId },
+    workspaceBinding: {
+      projectId: location.projectId, root: 'C:/private-root', bindingId: 'binding-zero',
+      requestFingerprint: 'b'.repeat(64), conversationId: location.conversationId, modelId: 'gemini', catalogRevision: 0,
+    },
+    receipts: [], checkpoint: { state: { phase: 'budget-exhausted' } }, controlReceipts: {},
+    llmBudget: {
+      calls: 4, maxCalls: 4, maxCostMicros: 4_000, reservedMicros: 0, chargedMicros: 4_000, overshootMicros: 0,
+      modelId: 'gemini', catalogRevision: 0, pricing: { inputPerMillion: 1, outputPerMillion: 1 }, status: 'exhausted',
+    },
+  } as unknown as AgentTaskRecord
+  const host = {
+    get: async () => structuredClone(task),
+    assertWorkspaceBinding: async () => undefined,
+    llmCatalog: () => ({ revision: 0, connection: { id: 'local-fal', kind: 'llm', status: 'ready' }, models: [{ id: 'gemini', active: true, textPricing: { inputPerMillion: 1, outputPerMillion: 1 } }] }),
+  }
+  const service = new PromptChatWorkspaceTasks({
+    repository: { findMessage: async () => ({ id: location.messageId, role: 'assistant', agentTaskId: task.taskId, text: '', createdAt: 1 }) },
+    host: host as never,
+  })
+  const quote = await service.estimateBudget({ ...location, requestId: 'budget-zero-estimate', additionalCalls: 1 })
+  assert.equal(quote.quote.maxCalls, 5)
+
+  for (const missing of ['undefined', 'null'] as const) {
+    if (missing === 'undefined') delete task.workspaceBinding!.catalogRevision
+    else task.workspaceBinding!.catalogRevision = null as unknown as number
+    await assert.rejects(
+      service.estimateBudget({ ...location, requestId: `budget-zero-missing-${missing}`, additionalCalls: 1 }),
+      (error: unknown) => error instanceof WorkspaceError && error.code === 'WORKSPACE_BUDGET_STALE',
+    )
+    task.workspaceBinding!.catalogRevision = 0
+  }
+})
+
+
+test('chat review approval binds the exact conversation and ignores browser actor grants',async()=>{
+  const fixtureValue=fixture(),task=fixtureValue.task
+  task.state='awaiting_review'
+  task.reviews=[{reviewId:'review01',stageId:'workspace-content-package',status:'pending',revision:1}] as AgentTaskRecord['reviews']
+  const calls:unknown[]=[]
+  const service=new PromptChatWorkspaceTasks({repository:{findMessage:async(p,c,m)=>p===location.projectId&&c===location.conversationId&&m===location.messageId?{id:m,role:'assistant',agentTaskId:task.taskId,text:'',createdAt:1}:null},host:{get:async()=>task,control:async()=>task,decide:async(...args)=>{calls.push(args);return task}}})
+  const request={requestId:'decision01',expectedRevision:3,revision:1,decision:'approved' as const,actorId:'FORGED',grants:['FORGED']} as unknown as Parameters<PromptChatWorkspaceTasks['decideReview']>[2]
+  for(const input of [{...location,messageId:'other'},{...location,conversationId:'other'},{...location,projectId:'other'}])await assert.rejects(service.decideReview(input,'review01',request),/not found/)
+  await assert.rejects(service.decideReview(location,'other',request),/not found/)
+  assert.equal(calls.length,0)
+  await service.decideReview(location,'review01',request)
+  assert.equal(calls.length,1)
+  assert.doesNotMatch(JSON.stringify(calls),/FORGED/)
+  assert.equal((calls[0] as unknown[])[0],task.taskId)
+})
+
+
+test('chat review HTTP route rejects tablet approval and preserves the scoped request',async t=>{
+  let calls=0
+  const app=express();app.use(express.json());app.use((req,res,next)=>{res.locals.remoteTablet=req.headers['x-tablet']==='yes';next()})
+  const router=express.Router()
+  mountPromptChatWorkspaceTaskRoutes(router,{tasks:{view:async()=>workspaceChatTaskView(fixture().task),control:async()=>workspaceChatTaskView(fixture().task),decideReview:async(input,id,body)=>{calls++;assert.deepEqual(input,location);assert.equal(id,'review01');assert.equal(body.requestId,'decision01');return workspaceChatTaskView(fixture().task)}},requireProject:async()=>location.projectId,sendError:(res,error)=>res.status(500).json({error:String(error)})})
+  app.use(router)
+  const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections()}))
+  const url=`http://127.0.0.1:${(server.address() as AddressInfo).port}/prompt-chats/chat01/messages/reply01/workspace-task/reviews/review01/decision`
+  const headers={'content-type':'application/json','x-tablet':'yes'},body=JSON.stringify({requestId:'decision01'})
+  assert.equal((await fetch(url,{method:'POST',headers,body})).status,403);assert.equal(calls,0)
+  assert.equal((await fetch(url,{method:'POST',headers:{...headers,'x-tablet':'no'},body})).status,200);assert.equal(calls,1)
 })

@@ -1,4 +1,5 @@
 import type { ParamSpec } from '../types'
+import { t } from '../i18n/translate.js'
 
 // Display only: preserve the provider's keys, values and dependency rules.
 export function paramPresentationKey(spec: ParamSpec): string {
@@ -43,7 +44,7 @@ export function paramOptionLabel(spec: ParamSpec, option: { value: string; label
   }
   if (key === 'quality_mode') return value === 'berry' ? 'Quality' : value === 'jam' ? 'Speed' : option.label
   if (key === 'reasoning_level' || key === 'quality') return ({ low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra', hd: 'HD', standard: 'Standard' } as Record<string, string>)[value] ?? option.label
-  if (key === 'duration' && /^\d+(?:\.\d+)?$/u.test(value)) return `${value} sec`
+  if (key === 'duration' && /^\d+(?:\.\d+)?$/u.test(value)) return t('{0} sec', { 0: value })
   if (value === 'auto' && /^auto$/iu.test(option.label)) return 'Auto'
   return option.label
 }

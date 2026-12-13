@@ -43,6 +43,14 @@ test('шаблоны чистки ловят и кириллические им�
   assert.equal(redactReportText('пароль: qwerty12345'), 'пароль: [hidden]')
   assert.equal(redactReportText('authorization: Bearer abcdefghijklmnop123'), 'authorization: [hidden]')
   assert.equal(
+    redactReportText('Cookie: session=abc; secret=xyz; csrf=token123\nSet-Cookie: a=1; b=2; HttpOnly'),
+    'Cookie: [hidden]\nSet-Cookie: [hidden]',
+  )
+  assert.equal(
+    redactReportText('{"cookie": "session=abc; second=xyz", "other": "ok"}'),
+    '{"cookie": "[hidden]", "other": "ok"}',
+  )
+  assert.equal(
     redactReportText('token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.xyzxyzxyzxyzxyz готово'),
     'token=[hidden] готово',
   )

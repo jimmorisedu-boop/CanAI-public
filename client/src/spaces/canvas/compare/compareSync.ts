@@ -10,6 +10,7 @@ export const DRIFT_THRESHOLD = 0.12 // секунды: меньше — на г�
 // тип, поэтому логика тестируется без DOM.
 export type VideoLike = {
   currentTime: number
+  duration?: number
   playbackRate: number
   paused: boolean
   readyState: number
@@ -49,15 +50,20 @@ export function syncPlan(
       touched = true
     }
 
+    const hasDuration = typeof video.duration === 'number' && Number.isFinite(video.duration) && video.duration > 0
+    const clampedTarget = hasDuration ? clampToDuration(target, video.duration!) : target
+    const atEnd = !resetTime && hasDuration && target >= video.duration! - 0.02
+
     // readyState < 1 — метаданных ещё нет, currentTime писать некуда:
     // присвоение молча потеряется, а видео потом стартует не с того места
-    if (video.readyState >= 1 && shouldSeek(video.currentTime, target, { resetTime, force, threshold })) {
-      command.seekTo = target
+    if (video.readyState >= 1 && shouldSeek(video.currentTime, clampedTarget, { resetTime, force, threshold })) {
+      command.seekTo = clampedTarget
       touched = true
     }
 
-    if (video.paused !== primary.paused) {
-      command.play = !primary.paused
+    const wantPaused = primary.paused || atEnd
+    if (video.paused !== wantPaused) {
+      command.play = !wantPaused
       touched = true
     }
 

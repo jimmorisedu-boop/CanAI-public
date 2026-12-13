@@ -24,6 +24,12 @@ Open Group export and choose Download ZIP to download every marked object as one
 
 ![Export groups panel with Group 1, Group 7, three marked objects, and Download ZIP](../../client/public/help/export-3.svg)
 
+### 4. Assemble video and export NLE
+
+Select 2+ videos or a video with audio, then choose Assemble video to preview clips, trim, reorder, mix audio, render a combined MP4, or export Premiere XML and EDL.
+
+![Assemble video dialog with ordered clips, audio track offsets, Premiere XML, EDL, ZIP package, and Assemble MP4](../../client/public/help/export-4.svg)
+
 ## Notes
 
 - Export copies user content. It does not publish a board or grant provider rights.

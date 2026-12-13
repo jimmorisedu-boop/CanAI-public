@@ -346,3 +346,28 @@ test('отмена ждёт только свою задачу, а dispose до�
     await context.cleanup()
   }
 })
+
+test('rejects disallowed yt-dlp output extensions such as .svg and deletes the downloaded file', async () => {
+  const source = resolved()
+  source.entries[0].download = { type: 'yt-dlp', url: 'https://cdn.test/evil.svg' }
+  let downloadedFile = ''
+  const context = await setup({
+    resolve: async () => source,
+    locateTool: async () => 'yt-dlp',
+    runYtDlp: async () => {
+      downloadedFile = path.join(context.mediaDir, 'downloaded-evil.svg')
+      await fs.writeFile(downloadedFile, '<svg></svg>', 'utf8')
+      return { path: downloadedFile }
+    },
+  })
+  try {
+    const created = await context.manager.create({ url: 'https://cdn.test/evil.svg' })
+    await context.manager.waitForIdle()
+    const task = await context.manager.get(created.id)
+    assert.equal(task?.status, 'error')
+    assert.deepEqual(await fs.readdir(context.mediaDir), [])
+    assert.equal(await fs.stat(downloadedFile).catch(() => null), null)
+  } finally {
+    await context.cleanup()
+  }
+})

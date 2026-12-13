@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { config } from './config.js'
 import { logError } from './log.js'
-import { AssistantsStoreError } from './assistantsFormat.js'
+import { AssistantsStoreError, isSafeAssistantDocId } from './assistantsFormat.js'
 
 // Тексты документов знаний: data/assistant-docs/<id>.txt, по файлу на документ.
 // Чей это документ, записано в библиотеке (assistantsStore.ts) — здесь только
@@ -13,7 +13,10 @@ import { AssistantsStoreError } from './assistantsFormat.js'
 // выдуманному «../…» читался или стирался бы посторонний файл.
 
 const docsDir = path.join(path.dirname(config.settingsFile), 'assistant-docs')
-const docFile = (id: string): string => path.join(docsDir, `${id}.txt`)
+const docFile = (id: string): string => {
+  if (!isSafeAssistantDocId(id)) throw new AssistantsStoreError('Invalid assistant document id')
+  return path.join(docsDir, `${id}.txt`)
+}
 
 /** Текст документа знаний; null — прочитать не удалось: файла нет или он занят. */
 export function readAssistantDoc(id: string): Promise<string | null> {

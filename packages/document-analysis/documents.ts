@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { analyzeInProcess } from './process.js'
-import { DOCUMENT_PARSER_VERSION, MAX_DOCUMENT_BYTES, validDocumentAnalysis, type DocumentAnalysis, type WorkspaceDocument } from './types.js'
+import { DOCUMENT_PARSER_VERSION, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGES, validDocumentAnalysis, type DocumentAnalysis, type WorkspaceDocument } from './types.js'
 export type { WorkspaceDocument } from './types.js'
 export class DocumentError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
@@ -37,8 +37,25 @@ function mime(bytes: Buffer) {
 }
 export function documentText(document: WorkspaceDocument, analysis: DocumentAnalysis) {
   const title = document.name.replace(/[\r\n]/gu, ' ')
-  return `# ${title}\n\nOriginal document: ${document.id}\nSHA-256: ${document.checksum}\nParser: ${analysis.parserVersion}\nAutomatically extracted text; verify OCR against the original.\n\n`
-    + analysis.pages.map(page => `## Page ${page.page} (${page.method})\n\n${page.text}\n`).join('\n')
+  const hasOcr = analysis.pages.some(page => page.method !== 'text')
+  const notice = hasOcr ? 'Automatically extracted text; verify OCR against the original.\n\n' : ''
+  const body = analysis.pages.map(page => `## Page ${page.page} (${page.method})\n\n${page.text}\n`).join('\n')
+  return `# ${title}\n\n${notice}${body}\n---\nSHA-256: ${document.checksum}\n`
+}
+
+async function scanPagePreviews(pagesDir: string): Promise<number[]> {
+  try {
+    const entries = await fs.readdir(pagesDir, { withFileTypes: true })
+    return entries
+      .map(entry => (entry.isFile() ? /^page-(\d+)\.png$/u.exec(entry.name)?.[1] : undefined))
+      .filter((num): num is string => Boolean(num))
+      .map(num => Number.parseInt(num, 10))
+      .filter(num => Number.isInteger(num) && num >= 1 && num <= MAX_DOCUMENT_PAGES)
+      .sort((a, b) => a - b)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
 }
 
 /** Durable immutable originals plus a single bounded analysis queue. */
@@ -117,7 +134,16 @@ export class WorkspaceDocuments {
     return this.lock(projectId, async () => {
       const documents = await this.list(projectId)
       const existing = documents.find(item => item.id === id)
-      if (existing) return existing
+      if (existing) {
+        if (existing.state === 'ready' && existing.pagePreviews === undefined) {
+          const queued: WorkspaceDocument = { ...existing, state: 'queued', error: undefined, updatedAt: Date.now() }
+          await this.save(queued)
+          this.options.changed?.(projectId)
+          this.enqueue(projectId, id)
+          return queued
+        }
+        return existing
+      }
       if (documents.length >= 100 || documents.reduce((sum, document) => sum + document.bytes, bytes.length) > 256 * 1024 * 1024) {
         throw new DocumentError('Project documents are limited to 100 files and 256 MB.', 413)
       }
@@ -143,10 +169,41 @@ export class WorkspaceDocuments {
     }
     return { document, file }
   }
+  async pagePreview(projectId: string, id: string, page: number): Promise<{ file: string; mime: string; name: string }> {
+    if (!Number.isInteger(page) || page < 1 || page > MAX_DOCUMENT_PAGES) throw new DocumentError('Page preview not found', 404)
+    const document = await this.get(projectId, id)
+    if (document.mime.startsWith('image/') && page === 1) {
+      const original = await this.original(projectId, id)
+      return { file: original.file, mime: original.document.mime, name: original.document.name }
+    }
+    const pagesDir = path.join(this.directory(projectId, id), 'pages')
+    try {
+      await this.ensure(pagesDir, false)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new DocumentError('Page preview not found', 404)
+      throw error
+    }
+    const file = path.join(pagesDir, `page-${page}.png`)
+    let stat
+    try {
+      stat = await fs.lstat(file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new DocumentError('Page preview not found', 404)
+      throw error
+    }
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > MAX_DOCUMENT_BYTES) {
+      throw new DocumentError('Page preview not found', 404)
+    }
+    const realPages = await fs.realpath(pagesDir)
+    const realFile = await fs.realpath(file)
+    if (!realFile.startsWith(realPages + path.sep)) throw new DocumentError('Unsafe document directory', 403)
+    const stem = path.parse(document.name).name.replace(/[\r\n]/gu, ' ').trim() || 'document'
+    return { file, mime: 'image/png', name: `${stem}-page-${page}.png` }
+  }
   async retry(projectId: string, id: string) {
     return this.lock(projectId, async () => {
       const document = await this.get(projectId, id)
-      if (document.state === 'ready' && document.parserVersion === DOCUMENT_PARSER_VERSION) return document
+      if (document.state === 'ready' && document.parserVersion === DOCUMENT_PARSER_VERSION && document.pagePreviews !== undefined) return document
       if (document.state === 'processing') throw new DocumentError('This document is already being read.', 409)
       const queued: WorkspaceDocument = { ...document, state: 'queued', error: undefined, updatedAt: Date.now() }
       await this.save(queued)
@@ -210,15 +267,26 @@ export class WorkspaceDocuments {
       const original = await this.original(projectId, id)
       this.active = new AbortController()
       const analysisFile = path.join(directory, `${DOCUMENT_PARSER_VERSION}.json`)
+      const pagesDir = path.join(directory, 'pages')
       const cached = await fs.readFile(analysisFile, 'utf8').then(text => JSON.parse(text) as { sourceChecksum: string; analysis: DocumentAnalysis }).catch(() => null)
-      const analysis = cached?.sourceChecksum === record.checksum && validDocumentAnalysis(cached.analysis)
-        ? cached.analysis : await (this.options.analyze ?? analyzeInProcess)({ file: original.file, mime: record.mime, packageJson: this.options.packageJson, runtime: path.join(this.options.root, '_runtime'), signal: this.active.signal })
+      const cachedValid = cached?.sourceChecksum === record.checksum && validDocumentAnalysis(cached.analysis)
+      let pagePreviews = record.mime.startsWith('image/') ? [1] : await scanPagePreviews(pagesDir)
+      const needsPdfRenders = cachedValid && record.mime === 'application/pdf' && pagePreviews.length === 0 && cached!.analysis.pages.some(page => page.hasImage || page.method !== 'text')
+      const analysis = cachedValid && !needsPdfRenders
+        ? cached!.analysis
+        : await (this.options.analyze ?? analyzeInProcess)({
+            file: original.file, mime: record.mime, packageJson: this.options.packageJson,
+            runtime: path.join(this.options.root, '_runtime'), pagesDir, signal: this.active.signal,
+          })
+      if (!cachedValid || needsPdfRenders) {
+        pagePreviews = record.mime.startsWith('image/') ? [1] : await scanPagePreviews(pagesDir)
+      }
       if (this.stopped) throw new Error('Document analysis was interrupted.')
       if (!validDocumentAnalysis(analysis)) throw new Error('Document analysis returned an invalid result.')
       await atomic(analysisFile, { sourceChecksum: record.checksum, analysis })
       await this.options.persistAnalysis?.(record, analysis)
       const materialId = await this.options.publish(record, documentText(record, analysis))
-      await this.save({ ...record, state: 'ready', parserVersion: analysis.parserVersion, materialId, pages: analysis.pages.length, updatedAt: Date.now(), error: undefined })
+      await this.save({ ...record, state: 'ready', parserVersion: analysis.parserVersion, materialId, pages: analysis.pages.length, pagePreviews, updatedAt: Date.now(), error: undefined })
     } catch (error) {
       const detail = error instanceof Error ? error.message : ''
       const message = /^(Documents |Choose |No readable |PDF documents |Extracted text |Document analysis |The original |Password-protected PDF)/u.test(detail)

@@ -15,6 +15,8 @@ interface ProjectConflictStateProps {
   onRetry(): void
   /** Return an invalid local snapshot to the canvas for manual repair. */
   onRepair(): void
+  /** Dismiss a transient MCP rebase wall and resume live canvas watching. */
+  onResumeMcp?(): void
   /** Explicitly copy cloud asset bytes into local media when available. */
   onRestoreCloud?(): void
   canRestoreCloud?: boolean
@@ -30,6 +32,7 @@ export function ProjectConflictState({
   onUseServer,
   onRetry,
   onRepair,
+  onResumeMcp,
   onRestoreCloud,
   canRestoreCloud = false,
   onDownload,
@@ -85,6 +88,23 @@ export function ProjectConflictState({
           <button onClick={onRestoreCloud}>{t('Restore from network board')}</button>
         )}
         <button onClick={onRepair}>{t('Return to the board and correct')}</button>
+      </OperationState>
+    )
+  }
+  if (conflict?.reason === 'mcp-rebase') {
+    return (
+      <OperationState
+        tone="warning"
+        title={t('The latest changes have not been saved yet')}
+        detail={t('External AI (MCP) updated the board while your changes were saving. Click Retry to merge and save your changes, or Download JSON.')}
+        action={{
+          label: retrying ? t('Saving…') : t('Retry'),
+          onClick: onRetry,
+          disabled: retrying,
+        }}
+      >
+        {onResumeMcp && <button onClick={onResumeMcp}>{t('Return to board')}</button>}
+        {conflict && <button onClick={onDownload}>{t('Download JSON')}</button>}
       </OperationState>
     )
   }

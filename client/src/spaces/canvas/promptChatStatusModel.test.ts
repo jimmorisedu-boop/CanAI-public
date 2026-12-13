@@ -5,6 +5,7 @@ import {
   promptChatEcho,
   promptChatEstimateLabel,
   promptChatMemoryWarning,
+  promptChatRetryDisabled,
 } from './promptChatStatusModel'
 import type { PromptChatMessage } from './promptChatTypes'
 
@@ -36,6 +37,12 @@ test('collapsed status describes only the latest assistant response', () => {
   )
 })
 
+test('retry stays disabled until a cancelled request is acknowledged', () => {
+  assert.equal(promptChatRetryDisabled(assistant('stopping', 'cancelled', { error: 'Stopping…' })), true)
+  assert.equal(promptChatRetryDisabled(assistant('cancelled', 'cancelled', { error: 'Cancelled' })), false)
+  assert.equal(promptChatRetryDisabled(assistant('failed', 'error', { error: 'Provider failed' })), false)
+})
+
 test('полоска эха сообщает и о готовом ответе, и об ошибке', () => {
   // главное отличие от свёрнутого статуса: done и error больше не молчат
   assert.deepEqual(
@@ -49,6 +56,10 @@ test('полоска эха сообщает и о готовом ответе, 
   assert.deepEqual(
     promptChatEcho([assistant('a', 'cancelled')], 0),
     { text: 'Stopped', tone: 'error', total: 1 },
+  )
+  assert.deepEqual(
+    promptChatEcho([assistant('a', 'cancelled', { error: 'Stopping…' })], 0),
+    { text: 'Stopping…', tone: 'error', total: 1 },
   )
 })
 

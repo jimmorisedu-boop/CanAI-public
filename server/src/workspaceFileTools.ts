@@ -3,6 +3,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { config } from './config.js'
 import { WorkspaceError } from './projectWorkspace.js'
+import { MAX_PRESENTATION_BYTES, presentationParts } from './presentationParts.js'
+import { officeText, redactFolderCredentials } from './projectFolderText.js'
 import type { WorkspaceChangeAction, WorkspaceFileChangeView } from '../../packages/workspace-changes/contract.js'
 import type { WorkspaceTaskChangesView } from '../../packages/workspace-changes/taskContract.js'
 import {
@@ -97,7 +99,10 @@ interface ResolvedPath {
 }
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024
+const MAX_OFFICE_BYTES = 32 * 1024 * 1024
 const MAX_TEXT_CHARS = 1_000_000
+const PPTX_FILE = /\.pptx$/iu
+const OFFICE_FILE = /\.(?:docx|xlsx)$/iu
 const MAX_READ_CHARS = 200_000
 const MAX_LIST_ENTRIES = 500
 const MAX_SEARCH_RESULTS = 100
@@ -517,6 +522,74 @@ export class WorkspaceFileTools {
     return { text, checksum: checksum(buffer), bytes: buffer.byteLength, buffer }
   }
 
+  private async readBoundedBytes(target: string, maxBytes: number): Promise<{ buffer: Buffer; checksum: string; bytes: number }> {
+    const info = await this.assertTarget(target, 'file')
+    if (!info || info.size > maxBytes) throw new WorkspaceError('The selected file is too large', 413, 'WORKSPACE_FILE_TOO_LARGE')
+    const handle = await fs.open(target, 'r')
+    let buffer: Buffer
+    try {
+      buffer = Buffer.allocUnsafe(info.size + 1)
+      let offset = 0
+      while (offset < buffer.length) {
+        const read = await handle.read(buffer, offset, buffer.length - offset, offset)
+        if (read.bytesRead === 0) break
+        offset += read.bytesRead
+      }
+      const latest = await handle.stat()
+      if (latest.isSymbolicLink() || !latest.isFile() || latest.nlink > 1) {
+        throw new WorkspaceError('The selected file changed to an unsupported file', 409, latest.nlink > 1 ? 'WORKSPACE_FILE_HARDLINK' : 'WORKSPACE_FILE_TYPE')
+      }
+      if (offset > maxBytes || latest.size > maxBytes) throw new WorkspaceError('The selected file is too large', 413, 'WORKSPACE_FILE_TOO_LARGE')
+      if (offset !== info.size || latest.size !== info.size) throw new WorkspaceError('The selected file changed during reading', 409, 'WORKSPACE_FILE_CONFLICT')
+      const data = buffer.subarray(0, offset)
+      return { buffer: data, bytes: data.length, checksum: checksum(data) }
+    } finally {
+      await handle.close().catch(() => undefined)
+    }
+  }
+
+  private async readOfficeText(target: string, relativePath: string): Promise<{ text: string; checksum: string; bytes: number; extractedFrom: 'pptx' | 'docx' | 'xlsx' }> {
+    const isPptx = PPTX_FILE.test(target)
+    const extractedFrom: 'pptx' | 'docx' | 'xlsx' = isPptx
+      ? 'pptx'
+      : /\.docx$/iu.test(target) ? 'docx' : 'xlsx'
+    const { buffer, bytes, checksum: digest } = await this.readBoundedBytes(target, isPptx ? MAX_PRESENTATION_BYTES : MAX_OFFICE_BYTES)
+    let extracted: string
+    try {
+      if (isPptx) {
+        const parts = presentationParts(buffer)
+        const repeated = new Set(parts.assets.filter(asset => asset.slides.length >= Math.max(3, parts.slides.length / 2)).map(asset => asset.entry.name))
+        const blocks = [
+          `Presentation: ${relativePath} (${parts.slides.length} slides; extracted slide text and notes only, embedded media not rendered)`,
+          ...parts.slides.map((slide) => {
+            const assets = slide.assets.filter(name => !repeated.has(name)).map(name => path.posix.basename(name))
+            const labels = assets.length ? [...new Set(Object.values(slide.assetLabels ?? {}).flat())].filter(Boolean) : []
+            return [
+              `Slide ${slide.number}:`,
+              slide.text,
+              slide.notes ? `Notes:\n${slide.notes}` : '',
+              assets.length ? `Embedded media: ${assets.join(', ')}` : '',
+              labels.length ? `Media labels: ${labels.join(', ')}` : '',
+              ...slide.gaps.map(gap => `Coverage gap: ${gap}`),
+            ].filter(Boolean).join('\n')
+          }),
+          ...(repeated.size ? [`Repeated template assets omitted per slide: ${repeated.size}`] : []),
+        ]
+        extracted = blocks.join('\n\n')
+      } else {
+        extracted = officeText(buffer)
+      }
+    } catch (error) {
+      if (error instanceof WorkspaceError) throw error
+      const message = error instanceof Error ? error.message : 'Could not extract Office document text'
+      if (/exceeds/iu.test(message)) throw new WorkspaceError('The selected file is too large', 413, 'WORKSPACE_FILE_TOO_LARGE')
+      throw new WorkspaceError(`Could not extract text from ${relativePath}: ${message}`, 415, 'WORKSPACE_FILE_BINARY_UNSUPPORTED')
+    }
+    const text = redactFolderCredentials(extracted).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu, ' ')
+    if (text.length > MAX_TEXT_CHARS) throw new WorkspaceError('The selected file is too large', 413, 'WORKSPACE_FILE_TOO_LARGE')
+    return { text, checksum: digest, bytes, extractedFrom }
+  }
+
   private async readBinary(target: string): Promise<{ checksum: string; bytes: number; buffer: Buffer }> {
     const info = await this.assertTarget(target, 'file')
     if (!info || info.size > WORKSPACE_CHANGE_MAX_SNAPSHOT_BYTES) throw new WorkspaceError('The output exceeds the 64 MB version limit', 413, 'WORKSPACE_FILE_TOO_LARGE')
@@ -696,7 +769,9 @@ export class WorkspaceFileTools {
     if (startLine !== undefined && endLine !== undefined && endLine < startLine) {
       throw new WorkspaceError('endLine must be greater than or equal to startLine', 400, 'WORKSPACE_FILE_LIMIT_INVALID')
     }
-    const read = await this.readUtf8(target.absolute)
+    const read = PPTX_FILE.test(target.absolute) || OFFICE_FILE.test(target.absolute)
+      ? await this.readOfficeText(target.absolute, target.relative)
+      : await this.readUtf8(target.absolute)
     const selected = sliceLines(read.text, startLine, endLine)
     const text = selected.slice(0, maxChars)
     return {
@@ -704,6 +779,7 @@ export class WorkspaceFileTools {
       text,
       checksum: read.checksum,
       bytes: read.bytes,
+      ...('extractedFrom' in read ? { extractedFrom: read.extractedFrom } : {}),
       ...(text.length < selected.length || selected.length < read.text.length ? { truncated: true } : {}),
       ...(startLine !== undefined ? { startLine } : {}),
       ...(endLine !== undefined ? { endLine } : {}),

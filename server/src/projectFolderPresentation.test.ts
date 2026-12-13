@@ -3,7 +3,9 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import test, { after } from 'node:test'
 import { deflateRawSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
 import { parseFolderContext } from '../../packages/project-context/folder.js'
+import { resolveOriginalAssets } from '../../packages/project-context/originals.js'
 import { presentationParts } from './presentationParts.js'
 
 const tempParent = path.resolve(import.meta.dirname, '../../artifacts/.tmp')
@@ -65,6 +67,13 @@ test('PPTX larger than 32 MB retains slide text, speaker notes and private embed
   assert.equal(images.length, 1, 'one repeated embedded image is analyzed once, with its slide references')
   assert.match(images[0]!.path, /Brief\.pptx\//)
   assert.deepEqual((await readPrivateFolderMedia(images[0]!.ref)).data, png)
+  assert.equal(images[0]!.provenance?.type, 'pptx-embedded')
+  assert.equal(images[0]!.provenance?.archiveEntry, 'ppt/media/ref.png')
+  assert.deepEqual(images[0]!.provenance?.slideNumbers, [1, 2])
+  assert.equal(images[0]!.provenance?.presentationChecksum, createHash('sha256').update(original).digest('hex'))
+  const resolved = resolveOriginalAssets(context.media, images[0]!.path)
+  assert.equal(resolved?.status, 'selected')
+  assert.equal(resolved?.selected?.source.archiveEntry, 'ppt/media/ref.png')
   assert.equal(parseFolderContext(context)!.media!.length, 2)
   assert.deepEqual(await fs.readFile(file), original)
   assert.deepEqual(await fs.readdir(chosen), ['Brief.pptx'])
@@ -185,4 +194,43 @@ test('changing the selected root refreshes presentation paths instead of reusing
   parseFolderContext(next)
   assert.ok(next.media!.some(f => f.path.startsWith('Brief.pptx/')))
   assert.ok(next.media!.every(f => !f.path.startsWith('nested/')))
+})
+
+test('presentation and text external links stay sanitized in FolderContext and resolve locally by opaque id', async t => {
+  const root = await fs.mkdtemp(path.join(tempParent, 'pptx-links-'))
+  const reader = new ProjectFolderReader(path.join(root, 'cache'))
+  t.after(async () => { reader.dispose(); await fs.rm(root, { recursive: true, force: true, maxRetries: 5 }) })
+  const chosen = path.join(root, 'chosen')
+  await fs.mkdir(chosen)
+
+  const parts: Record<string, string | Buffer> = {
+    'ppt/presentation.xml': '<p:presentation><p:sldIdLst><p:sldId r:id="s1"/></p:sldIdLst></p:presentation>',
+    'ppt/_rels/presentation.xml.rels': '<Relationships><Relationship Id="s1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+    'ppt/slides/slide1.xml': '<p:sld><a:r><a:rPr><a:hlinkClick r:id="l1"/></a:rPr><a:t>Pictures folder</a:t></a:r><a:r><a:rPr><a:hlinkClick r:id="l2"/></a:rPr><a:t>Existing</a:t></a:r><a:r><a:rPr><a:hlinkClick r:id="l3"/></a:rPr><a:t>Creds</a:t></a:r></p:sld>',
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships>
+      <Relationship Id="l1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://drive.google.com/drive/folders/SECRET_FOLDER_TOKEN?usp=sharing" TargetMode="External"/>
+      <Relationship Id="l2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://disk.yandex.ru/d/abc?name=Existing.pptx" TargetMode="External"/>
+      <Relationship Id="l3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://user:pass@example.com/private.zip" TargetMode="External"/>
+    </Relationships>`,
+  }
+  await fs.writeFile(path.join(chosen, 'Deck.pptx'), zip(parts))
+  await fs.writeFile(path.join(chosen, 'Existing.pptx'), zip(parts))
+  await fs.writeFile(path.join(chosen, 'notes.md'), 'Ref video: https://drive.google.com/file/d/TEXT_FILE_TOKEN/view')
+
+  const context = await reader.read(chosen, 'links-board', 'Inspect brief links')
+  assert.doesNotMatch(JSON.stringify(context.externalLinks), /SECRET_FOLDER_TOKEN|TEXT_FILE_TOKEN|user:pass/)
+  assert.doesNotMatch(JSON.stringify(context.chunks.filter(c => c.path.endsWith('.pptx'))), /SECRET_FOLDER_TOKEN|TEXT_FILE_TOKEN|user:pass/)
+  assert.ok((context.externalLinks?.length ?? 0) >= 3)
+  const existing = context.externalLinks!.find(link => link.label === 'Existing' || link.alreadyInFolder)
+  assert.equal(existing?.alreadyInFolder, 'Existing.pptx')
+  const parsed = parseFolderContext(context)!
+  assert.equal(parsed.externalLinks?.length, context.externalLinks!.length)
+
+  assert.throws(() => parseFolderContext({
+    ...parsed,
+    externalLinks: [{ ...parsed.externalLinks![0]!, url: 'https://evil.example.com/x' } as never],
+  }), /Invalid project external link/)
+
+  const resolved = await reader.resolveExternalLinks(chosen, 'links-board', [parsed.externalLinks![0]!.id])
+  assert.match(resolved[0]!.url, /SECRET_FOLDER_TOKEN|TEXT_FILE_TOKEN/)
 })

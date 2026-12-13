@@ -1,24 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
-<title id="title">Read and write in Assistant</title>
-<desc id="desc">A bounded reply column and growing draft on desktop. A short narrow panel scrolls to keep replies and controls accessible; profiles and Send share one row. The inward-corners icon collapses either Prompt or Assistant without losing the draft.</desc>
+<title id="title">Resize the Assistant panel</title>
+<desc id="desc">Drag the top handle to adjust the height. The diagonal arrows near the model open a wider, taller panel with a thread list on the left.</desc>
 <rect width="960" height="540" rx="16" fill="#f6f7f8"/>
 <g font-family="Arial,sans-serif" fill="#17181a">
-<text x="32" y="42" font-size="22" font-weight="600">Room for the conversation</text>
-<rect x="32" y="66" width="540" height="438" rx="12" fill="#fff" stroke="#d5d8de"/>
-<path d="M280 75h44" stroke="#a3a7ae" stroke-width="3" stroke-linecap="round"/>
-<text x="52" y="111" font-size="14" fill="#646871">Prompt</text><rect x="116" y="86" width="92" height="40" rx="8" fill="#edeff2"/><text x="162" y="111" text-anchor="middle" font-size="14">Assistant</text><svg x="532" y="92" xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="#646871" viewBox="0 0 256 256"><path d="M152,96V48a8,8,0,0,1,16,0V88h40a8,8,0,0,1,0,16H160A8,8,0,0,1,152,96ZM96,152H48a8,8,0,0,0,0,16H88v40a8,8,0,0,0,16,0V160A8,8,0,0,0,96,152Zm112,0H160a8,8,0,0,0-8,8v48a8,8,0,0,0,16,0V168h40a8,8,0,0,0,0-16ZM96,40a8,8,0,0,0-8,8V88H48a8,8,0,0,0,0,16H96a8,8,0,0,0,8-8V48A8,8,0,0,0,96,40Z"></path></svg>
-<text x="52" y="157" font-size="15" font-weight="600">Botanical study</text><text x="418" y="157" font-size="13" fill="#646871">Chat model</text>
-<rect x="227" y="210" width="325" height="44" rx="8" fill="#edeff2"/><text x="243" y="237" font-size="16">Keep the original flower.</text>
-<text x="52" y="292" font-size="16">Keep the orchid as the focal point.</text><text x="52" y="318" font-size="16">Use a quiet background and soft light.</text>
-<text x="52" y="362" font-size="13" fill="#646871">Project memory</text>
-<rect x="52" y="376" width="500" height="60" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="68" y="402" font-size="16">Keep the camera still.</text><text x="68" y="425" font-size="16">Leave space around the petals.</text>
-<rect x="310" y="448" width="110" height="40" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="365" y="473" text-anchor="middle" font-size="14">Universal</text><rect x="436" y="448" width="116" height="40" rx="8" fill="#edeff2"/><text x="494" y="473" text-anchor="middle" font-size="14">Send</text>
-<text x="614" y="94" font-size="17" font-weight="600">Short window</text>
-<rect x="614" y="112" width="314" height="332" rx="12" fill="#fff" stroke="#d5d8de"/>
-<text x="634" y="145" font-size="14">Assistant</text><text x="634" y="186" font-size="15" font-weight="600">Botanical study</text>
-<text x="634" y="224" font-size="15">Keep the orchid as the focal</text><text x="634" y="248" font-size="15">point. Use soft window light.</text>
-<rect x="634" y="276" width="274" height="80" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="650" y="304" font-size="15">Keep the camera still.</text><text x="650" y="330" font-size="15">Leave room for the petals.</text>
-<rect x="634" y="372" width="122" height="44" rx="8" fill="#f6f7f8" stroke="#d5d8de"/><text x="695" y="399" text-anchor="middle" font-size="14">Universal</text><rect x="800" y="372" width="108" height="44" rx="8" fill="#edeff2"/><text x="854" y="399" text-anchor="middle" font-size="14">Send</text>
-<rect x="917" y="124" width="4" height="308" rx="2" fill="#edeff2"/><rect x="917" y="240" width="4" height="154" rx="2" fill="#a3a7ae"/>
-<text x="614" y="478" font-size="14" fill="#646871">Scroll to reach replies and controls</text><path d="M913 464v22m-5-6 5 6 5-6" fill="none" stroke="#d33f21" stroke-width="2"/>
-</g></svg>
+<text x="32" y="44" font-size="22" font-weight="600">Resize the Assistant panel</text>
+<text x="32" y="200" font-size="16" font-weight="600">Compact panel</text>
+<text x="432" y="90" font-size="16" font-weight="600">Expanded panel</text>
+<rect x="32" y="242" width="328" height="242" rx="12" fill="#fff" stroke="#bfc4cc"/>
+<path d="M178 251h36M196 244v-34m-6 6 6-6 6 6" fill="none" stroke="#bd371e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="44" y="265" width="84" height="28" rx="5" fill="#edf0f3"/>
+<text x="86" y="284" text-anchor="middle" font-size="13">Assistant</text>
+<text x="44" y="319" font-size="14" font-weight="600">New thread</text>
+<text x="194" y="319" font-size="13" fill="#5e626a">Chat model</text>
+<rect x="273" y="298" width="32" height="32" rx="6" fill="#fff3ef" stroke="#bd371e"/>
+<path d="M291 306h6v6m-16 4v6h6m10-16-7 7m-9 9 7-7" fill="none" stroke="#bd371e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M326 306v16m-8-8h16M44 336h304" fill="none" stroke="#858891" stroke-linecap="round"/>
+<text x="44" y="370" font-size="13" fill="#5e626a">Where do we start?</text>
+<rect x="44" y="409" width="304" height="30" rx="6" fill="#f6f7f8" stroke="#d5d8de"/>
+<rect x="288" y="448" width="60" height="26" rx="6" fill="#edf0f3"/>
+<text x="318" y="466" text-anchor="middle" font-size="12">Send</text>
+<path d="M373 315h45m-7-7 7 7-7 7" fill="none" stroke="#bd371e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432" y="110" width="496" height="374" rx="12" fill="#fff" stroke="#bfc4cc"/>
+<path d="M662 119h36" fill="none" stroke="#bd371e" stroke-width="2.5" stroke-linecap="round"/>
+<rect x="444" y="133" width="84" height="28" rx="5" fill="#edf0f3"/>
+<text x="486" y="152" text-anchor="middle" font-size="13">Assistant</text>
+<rect x="444" y="174" width="136" height="223" rx="6" fill="#edf0f3"/>
+<text x="454" y="195" font-size="13" font-weight="600">Current board</text>
+<rect x="454" y="206" width="116" height="24" rx="5" fill="#fff" stroke="#d5d8de"/>
+<text x="512" y="223" text-anchor="middle" font-size="12">+ New thread</text>
+<text x="454" y="258" font-size="12" fill="#5e626a">Today</text>
+<text x="454" y="279" font-size="12">New thread</text>
+<text x="594" y="196" font-size="14" font-weight="600">New thread</text>
+<text x="763" y="196" font-size="13" fill="#5e626a">Chat model</text>
+<rect x="842" y="175" width="32" height="32" rx="6" fill="#fff3ef" stroke="#bd371e"/>
+<path d="M850 191h6v-6m10 6h-6v6m-10-12 6 6m10 6-6-6" fill="none" stroke="#bd371e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M894 183v16m-8-8h16M594 213h322" fill="none" stroke="#858891" stroke-linecap="round"/>
+<text x="755" y="257" text-anchor="middle" font-size="13" fill="#5e626a">Where do we start?</text>
+<rect x="444" y="409" width="472" height="30" rx="6" fill="#f6f7f8" stroke="#d5d8de"/>
+<rect x="856" y="448" width="60" height="26" rx="6" fill="#edf0f3"/>
+<text x="886" y="466" text-anchor="middle" font-size="12">Send</text>
+</g>
+</svg>

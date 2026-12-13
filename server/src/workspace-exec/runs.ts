@@ -23,12 +23,20 @@ export class WorkspaceCommandRuns {
     if (!Array.isArray(raw.args) || raw.args.length > 64 || raw.args.some(arg => typeof arg !== 'string' || arg.includes('\0') || arg.length > 16000) || JSON.stringify(raw.args).length > 60000) throw new AgentToolError('WORKSPACE_EXEC_ARGUMENTS_INVALID', 'Command arguments exceed their limits')
     const timeoutMs = raw.timeoutMs ?? 60000
     if (!Number.isInteger(timeoutMs) || Number(timeoutMs) < 100 || Number(timeoutMs) > 300000) throw new AgentToolError('WORKSPACE_EXEC_TIMEOUT_INVALID', 'Command timeout must be between 100 and 300000 ms')
+    // Node 22's test worker pipes hang in AppContainer (libuv #5181).
+    // Keep OS isolation and run test files in one Node process instead.
+    const args=[...(raw.args as string[])]
+    const [uvMajor,uvMinor]=process.versions.uv.split('.').map(Number)
+    if(process.platform==='win32'&&(uvMajor<1||uvMajor===1&&uvMinor<53)&&program==='node'&&args.includes('--test')){
+      if(args.some(arg=>arg.startsWith('--experimental-test-isolation='))){if(!args.includes('--experimental-test-isolation=none'))throw new AgentToolError('WORKSPACE_EXEC_NODE_IPC','Use --experimental-test-isolation=none in Windows AppContainer')}
+      else args.unshift('--experimental-test-isolation=none')
+    }
     const key = `${task.taskId}:${operationId}`
     const prior = this.locks.get(key)
     if (prior) return prior
     if (this.activeTasks.has(task.taskId)) throw new AgentToolError('WORKSPACE_EXEC_BUSY', 'Only one command may run in a task at a time')
     this.activeTasks.add(task.taskId)
-    const promise = this.execute(task, work, { taskId: task.taskId, operationId, runId: hash(key).slice(0, 32), program, args: raw.args as string[], timeoutMs: Number(timeoutMs), argsHash: hash(JSON.stringify({ program, args: raw.args, timeoutMs })), createdAt: Date.now() }, execution)
+    const promise = this.execute(task, work, { taskId: task.taskId, operationId, runId: hash(key).slice(0, 32), program, args, timeoutMs: Number(timeoutMs), argsHash: hash(JSON.stringify({ program, args, timeoutMs })), createdAt: Date.now() }, execution)
     this.locks.set(key, promise)
     try { return await promise } finally { this.locks.delete(key); this.activeTasks.delete(task.taskId) }
   }

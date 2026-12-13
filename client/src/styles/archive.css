@@ -163,7 +163,7 @@
   font: inherit;
   font-size: var(--text-secondary);
   padding: 0 10px;
-  line-height: 1;
+  line-height: normal;
   outline: none;
   transition: border-color 0.15s;
 }

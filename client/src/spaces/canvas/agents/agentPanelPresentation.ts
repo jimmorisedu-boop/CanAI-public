@@ -3,6 +3,7 @@ import type {
   AgentPackageSummary,
   AgentReviewMaterial,
 } from '../../../../../packages/agent-protocol/index'
+import { safeHref } from '../../../ui/safeUrl'
 
 export interface AgentPanelViewportRect {
   left: number
@@ -74,7 +75,7 @@ export function reviewArtifactMatch(
 /** A text-only Cloud DTO may intentionally omit a downloadable media URL. */
 export function artifactMediaHref(artifact: AgentArtifact): string | undefined {
   const value = (artifact as unknown as Record<string, unknown>).mediaSrc
-  return typeof value === 'string' && value.trim() ? value : undefined
+  return safeHref(value) ?? undefined
 }
 
 /** Prefer a lightweight preview, but show image results when the server only
@@ -82,9 +83,10 @@ export function artifactMediaHref(artifact: AgentArtifact): string | undefined {
 export function artifactPreviewHref(artifact: AgentArtifact): string | undefined {
   const row = artifact as unknown as Record<string, unknown>
   const value = row.previewSrc ?? row.previewUrl ?? row.thumbnailUrl
-  if (typeof value === 'string' && value.trim()) return value
-  if ((artifact.kind === 'image' || artifact.kind === 'video') && typeof row.mediaSrc === 'string' && row.mediaSrc.trim()) {
-    return row.mediaSrc
+  const safePreview = safeHref(value)
+  if (safePreview) return safePreview
+  if (artifact.kind === 'image' || artifact.kind === 'video') {
+    return safeHref(row.mediaSrc) ?? undefined
   }
   return undefined
 }

@@ -31,8 +31,12 @@ export async function applyPathDraft(engine: WorkspaceDraftEngine, task: AgentTa
   }, { type: 'workspace.draft.apply_requested', payload: { requestId, paths: plan.entries.length, canvas: rows.length } })
   try {
     const saved = await engine.boards.mutate(task.projectRef.id, async (raw, revision) => {
-      if (!raw || typeof raw !== 'object' || !Array.isArray((raw as { items?: unknown }).items)) throw pathConflict('The original board is unavailable')
-      const snapshot = raw as Record<string, unknown>, items = snapshot.items as Record<string, unknown>[], archive = Array.isArray(snapshot.archive) ? snapshot.archive as Record<string, unknown>[] : []
+      // mutate() has already verified the project exists. New empty boards
+      // legitimately have no persisted snapshot until their first canvas save.
+      // Only file-only drafts can proceed without recreating canvas content.
+      const document = raw === null && rows.length === 0 ? { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } } : raw
+      if (!document || typeof document !== 'object' || Array.isArray(document) || !Array.isArray((document as { items?: unknown }).items)) throw pathConflict('The original board is unavailable')
+      const snapshot = document as Record<string, unknown>, items = snapshot.items as Record<string, unknown>[], archive = Array.isArray(snapshot.archive) ? snapshot.archive as Record<string, unknown>[] : []
       if (!draft.application && (expectedRevision === undefined || expectedRevision !== revision)) throw pathConflict('The board changed in another window; refresh the review')
       for (const row of rows) {
         const found = items.filter(item => item.id === row.itemId)

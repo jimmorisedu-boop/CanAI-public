@@ -2,12 +2,14 @@ import express, { Router } from 'express'
 import { isCanvasSnapshot } from './canvasSnapshot.js'
 import {
   createProject,
+  isSafeProjectId,
   listProjects,
   loadProjectSnapshot,
   projectPreview,
   saveProjectSnapshot,
   updateProject,
 } from './projects.js'
+import { registerBoardEventStream, subscribeBoardEvents, type BoardEvent } from './projectEvents.js'
 import {
   deleteTrashedProjectPermanently,
   listTrashedProjects,
@@ -40,6 +42,7 @@ projectRouter.get('/projects', async (_req, res) => {
         return { ...p, preview, thumb: preview?.src ?? null }
       }),
     )
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     res.json({ projects })
   } catch {
     res.status(500).json({ error: 'Could not read the board list' })
@@ -173,6 +176,114 @@ projectRouter.post('/projects/:id/versions/:version/restore', async (req, res) =
   }
 })
 
+projectRouter.get('/projects/:id/events', async (req, res) => {
+  const id = req.params.id
+  if (!isSafeProjectId(id)) return res.status(400).json({ error: 'Invalid board' })
+
+  const streamScope = res.locals.remoteTablet === true ? 'remote' : 'local'
+  let closed = false
+  let readySent = false
+  let lastKnownRevision = 0
+  let ping: ReturnType<typeof setInterval> | null = null
+  let unsubscribe = () => {}
+  let unregisterStream = () => {}
+  const buffered: BoardEvent[] = []
+
+  const cleanup = () => {
+    if (closed) return
+    closed = true
+    if (ping) clearInterval(ping)
+    buffered.length = 0
+    unsubscribe()
+    unregisterStream()
+  }
+
+  const registered = registerBoardEventStream(id, streamScope, () => {
+    cleanup()
+    if (!res.writableEnded) res.end()
+  })
+  if (!registered) {
+    return res.status(429).json({ error: 'Too many active board event streams' })
+  }
+  unregisterStream = registered
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (closed || res.writableEnded) return
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
+
+  const dispatchBoardEvent = (event: BoardEvent) => {
+    if (event.type === 'board.updated') {
+      if (event.revision <= lastKnownRevision) return
+      lastKnownRevision = event.revision
+    } else if (event.type === 'board.viewport' && typeof event.revision === 'number') {
+      lastKnownRevision = Math.max(lastKnownRevision, event.revision)
+    }
+    sendEvent(event.type, event)
+  }
+
+  // Subscribe BEFORE reading the board snapshot so rapid MCP writes during
+  // stream setup cannot slip through the window between load and subscribe.
+  unsubscribe = subscribeBoardEvents(id, (event) => {
+    if (closed) return
+    if (!readySent) {
+      if (buffered.length < 64) buffered.push(event)
+      return
+    }
+    dispatchBoardEvent(event)
+  })
+  req.on('close', cleanup)
+  res.on('close', cleanup)
+
+  let loaded
+  try {
+    loaded = await loadProjectSnapshot(id)
+  } catch {
+    cleanup()
+    if (!res.headersSent) return res.status(500).json({ error: 'Could not read the board' })
+    return
+  }
+  if (!loaded) {
+    cleanup()
+    if (!res.headersSent) return res.status(404).json({ error: 'Board not found' })
+    return
+  }
+  if (closed || req.destroyed || res.writableEnded) {
+    cleanup()
+    return
+  }
+
+  req.socket?.setNoDelay?.(true)
+  req.socket?.setKeepAlive?.(true, 15_000)
+  req.setTimeout?.(0)
+  res.setTimeout?.(0)
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.setHeader('Connection', 'keep-alive')
+  res.setHeader('X-Accel-Buffering', 'no')
+  res.flushHeaders?.()
+
+  lastKnownRevision = loaded.revision
+  sendEvent('ready', { projectId: id, revision: loaded.revision })
+  readySent = true
+
+  while (buffered.length > 0 && !closed) {
+    const next = buffered.shift()
+    if (next) dispatchBoardEvent(next)
+  }
+
+  // Named ping event carries the latest revision so browser clients can detect
+  // stalled TCP streams (unlike SSE comments, which EventSource hides from JS)
+  // and catch up if any intermediate update was missed.
+  ping = setInterval(() => {
+    if (!closed && !res.writableEnded) {
+      sendEvent('ping', { projectId: id, revision: lastKnownRevision })
+    }
+  }, 20_000)
+  ping.unref()
+})
+
 projectRouter.get('/project', async (req, res) => {
   const id = reqProjectId(req)
   if (!id) return res.status(400).json({ error: 'Missing board' })
@@ -180,6 +291,7 @@ projectRouter.get('/project', async (req, res) => {
     const loaded = await loadProjectSnapshot(id)
     if (!loaded) return res.status(404).json({ error: 'Board not found' })
     const missingMedia = await missingCanvasMedia(loaded.snapshot)
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     res.json({
       ...loaded,
       ...(missingMedia.length > 0 ? { missingMedia } : {}),
@@ -231,6 +343,15 @@ projectRouter.post('/project', async (req, res) => {
       conflictKey as string | undefined,
     )
     if (result.status === 'not-found') return res.status(404).json({ error: 'Board not found' })
+    if (result.status === 'rebase-required') {
+      return res.status(409).json({
+        error: 'Board updated by MCP; reloading and merging.',
+        code: 'BOARD_UPDATED_BY_MCP',
+        details: {
+          serverRevision: result.revision,
+        },
+      })
+    }
     if (result.status === 'conflict') {
       const presence = boardPresenceSummary(id)
       logNote('project', conflictLine({

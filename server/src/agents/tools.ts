@@ -23,6 +23,205 @@ export {
 import type { AgentLlmBroker } from './llm-broker.js'
 import { artifactForRef, estimateMicros, modelParamCheck, validateModelRefs } from './generation-broker-helpers.js'
 import { WORKSPACE_EXEC_TOOLS } from '../../../packages/workspace-exec/contract.js'
+import { captureFolderImage } from './workspace-image-capture.js'
+import { catalogLibrary } from '../catalogLibrary.js'
+import { loadProjectSnapshot } from '../projects.js'
+import { workflowStore, type Macro } from '../workflows.js'
+
+const TOOLS_WITHOUT_DRAFT = new Set<AgentTool>([
+  'workspace.project_context', 'workspace.list', 'workspace.search', 'workspace.read_text',
+  'workspace.capture_image', 'workspace.list_board', 'workspace.list_models', 'workspace.list_macros',
+  'workspace.update_plan', 'canvas.read_selected', 'llm.request',
+])
+
+const PLAN_MODE_READ_ONLY_TOOLS = new Set<AgentTool>([
+  'workspace.project_context',
+  'workspace.list',
+  'workspace.search',
+  'workspace.read_text',
+  'workspace.inspect_path',
+  'workspace.capture_image',
+  'workspace.list_board',
+  'workspace.list_models',
+  'workspace.list_macros',
+  'workspace.update_plan',
+  'canvas.read_selected',
+  'media.read',
+  'llm.request',
+  'generation.quote',
+])
+
+function truncateStudioText(value: unknown, maxChars: number): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  return trimmed.length > maxChars ? `${trimmed.slice(0, maxChars - 1)}…` : trimmed
+}
+
+function summarizeBoardSnapshot(
+  rawSnapshot: unknown,
+  revision: number,
+  selectedInputs: unknown,
+  rawArgs: Record<string, unknown>,
+): Record<string, unknown> {
+  const kindFilter = typeof rawArgs.kind === 'string' && ['all', 'image', 'video', 'audio', 'text', 'link'].includes(rawArgs.kind)
+    ? rawArgs.kind
+    : 'all'
+  const limit = typeof rawArgs.limit === 'number' && Number.isFinite(rawArgs.limit)
+    ? Math.max(1, Math.min(80, Math.floor(rawArgs.limit)))
+    : 40
+  const selectedIds = new Set<string>()
+  if (Array.isArray(selectedInputs)) {
+    for (const entry of selectedInputs) {
+      if (!entry || typeof entry !== 'object') continue
+      const candidate = entry as { itemId?: unknown; id?: unknown }
+      if (typeof candidate.itemId === 'string') selectedIds.add(candidate.itemId)
+      else if (typeof candidate.id === 'string') selectedIds.add(candidate.id)
+    }
+  }
+  const snapshot = rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)
+    ? rawSnapshot as Record<string, unknown>
+    : null
+  const rawItems = snapshot && Array.isArray(snapshot.items) ? snapshot.items : []
+  const counts: Record<string, number> = { image: 0, video: 0, audio: 0, text: 0, link: 0, other: 0 }
+  const summaries: Array<Record<string, unknown>> = []
+  let matchedCount = 0
+  for (const rawItem of rawItems) {
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue
+    const item = rawItem as Record<string, unknown>
+    const kind = typeof item.kind === 'string' ? item.kind : 'other'
+    counts[kind in counts ? kind : 'other'] = (counts[kind in counts ? kind : 'other'] ?? 0) + 1
+    if (kindFilter !== 'all' && kind !== kindFilter) continue
+    matchedCount += 1
+    if (summaries.length >= limit) continue
+    const id = typeof item.id === 'string' ? item.id : undefined
+    const meta = item.meta && typeof item.meta === 'object' && !Array.isArray(item.meta)
+      ? item.meta as Record<string, unknown>
+      : null
+    const link = item.link && typeof item.link === 'object' && !Array.isArray(item.link)
+      ? item.link as Record<string, unknown>
+      : null
+    const title = truncateStudioText(link?.title ?? item.title ?? item.name, 140)
+    const text = truncateStudioText(item.text, 280)
+    const prompt = truncateStudioText(meta?.prompt ?? item.prompt, 160)
+    const modelId = typeof (meta?.model ?? item.modelId) === 'string' ? String(meta?.model ?? item.modelId) : undefined
+    const src = typeof item.src === 'string' ? item.src : undefined
+    const url = typeof link?.url === 'string' ? link.url : undefined
+    const duration = typeof item.duration === 'number' && Number.isFinite(item.duration) ? Math.round(item.duration * 100) / 100 : undefined
+    const provider = typeof link?.provider === 'string' ? link.provider : undefined
+    const linkState = typeof link?.state === 'string' ? link.state : undefined
+    summaries.push({
+      ...(id ? { id } : {}),
+      kind,
+      ...(title ? { title } : {}),
+      ...(text ? { text } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(modelId ? { modelId } : {}),
+      ...(src ? { src } : {}),
+      ...(url ? { url } : {}),
+      ...(duration !== undefined ? { duration } : {}),
+      ...(provider ? { provider } : {}),
+      ...(linkState ? { linkState } : {}),
+      ...(typeof item.x === 'number' && Number.isFinite(item.x) ? { x: Math.round(item.x) } : {}),
+      ...(typeof item.y === 'number' && Number.isFinite(item.y) ? { y: Math.round(item.y) } : {}),
+      ...(typeof item.w === 'number' && Number.isFinite(item.w) ? { w: Math.round(item.w) } : {}),
+      ...(typeof item.h === 'number' && Number.isFinite(item.h) ? { h: Math.round(item.h) } : {}),
+      ...(id && selectedIds.has(id) ? { selected: true } : {}),
+    })
+  }
+  return {
+    revision,
+    totalCount: rawItems.length,
+    matchedCount,
+    selectedCount: selectedIds.size,
+    counts,
+    items: summaries,
+    truncated: matchedCount > summaries.length,
+  }
+}
+
+function summarizeModelCatalog(rawArgs: Record<string, unknown>): Record<string, unknown> {
+  const kindFilter = typeof rawArgs.kind === 'string' && ['all', 'image', 'video', 'audio', 'text'].includes(rawArgs.kind)
+    ? rawArgs.kind
+    : 'all'
+  const limit = typeof rawArgs.limit === 'number' && Number.isFinite(rawArgs.limit)
+    ? Math.max(1, Math.min(80, Math.floor(rawArgs.limit)))
+    : 40
+  const active = catalogLibrary.models().filter(model => model.lifecycle !== 'archived' && model.lifecycle !== 'disabled')
+  const matched = kindFilter === 'all' ? active : active.filter(model => model.kind === kindFilter)
+  return {
+    totalCount: matched.length,
+    truncated: matched.length > limit,
+    defaults: {
+      assistant: catalogLibrary.defaultModelId('assistant'),
+      image: catalogLibrary.defaultModelId('image'),
+      video: catalogLibrary.defaultModelId('video'),
+      audio: catalogLibrary.defaultModelId('audio'),
+    },
+    models: matched.slice(0, limit).map(model => ({
+      id: model.id,
+      name: model.name,
+      kind: model.kind,
+      endpoint: model.endpoint,
+      ...(model.pricingNote ? { note: truncateStudioText(model.pricingNote, 200) } : {}),
+      refs: Boolean(model.refs),
+      videoRefs: Boolean(model.videoRefs),
+      audioRefs: Boolean(model.audioInputField),
+      ...(model.pricing ? { pricing: model.pricing } : {}),
+      ...(model.textPricing ? { textPricing: model.textPricing } : {}),
+    })),
+  }
+}
+
+function summarizeMacros(macros: readonly Macro[], rawArgs: Record<string, unknown>): Record<string, unknown> {
+  const scopeFilter = typeof rawArgs.scope === 'string' && ['all', 'canvas', 'assistant'].includes(rawArgs.scope)
+    ? rawArgs.scope
+    : 'all'
+  const limit = typeof rawArgs.limit === 'number' && Number.isFinite(rawArgs.limit)
+    ? Math.max(1, Math.min(40, Math.floor(rawArgs.limit)))
+    : 20
+  const matched = macros.filter((macro) => {
+    const scope = macro.scope === 'assistant' ? 'assistant' : 'canvas'
+    return scopeFilter === 'all' || scope === scopeFilter
+  })
+  return {
+    totalCount: matched.length,
+    truncated: matched.length > limit,
+    macros: matched.slice(0, limit).map((macro) => {
+      const rawGraph = macro.graph && typeof macro.graph === 'object' && !Array.isArray(macro.graph)
+        ? macro.graph as { nodes?: unknown[] }
+        : null
+      const nodes = Array.isArray(rawGraph?.nodes) ? rawGraph!.nodes : []
+      const nodeKinds: string[] = []
+      const models: string[] = []
+      let hasInputNode = false
+      let hasOutputNode = false
+      for (const entry of nodes) {
+        if (!entry || typeof entry !== 'object') continue
+        const data = (entry as { data?: unknown }).data
+        if (!data || typeof data !== 'object') continue
+        const row = data as { kind?: unknown; model?: unknown }
+        if (typeof row.kind === 'string' && row.kind) {
+          if (row.kind === 'input') hasInputNode = true
+          else if (row.kind === 'output') hasOutputNode = true
+          if (!nodeKinds.includes(row.kind)) nodeKinds.push(row.kind)
+        }
+        if (typeof row.model === 'string' && row.model && !models.includes(row.model)) models.push(row.model)
+      }
+      return {
+        id: macro.id,
+        name: truncateStudioText(macro.name, 120) ?? macro.id,
+        scope: macro.scope === 'assistant' ? 'assistant' : 'canvas',
+        ...(typeof macro.slot === 'number' ? { slot: macro.slot } : {}),
+        nodeCount: nodes.length,
+        nodeKinds: nodeKinds.slice(0, 12),
+        models: models.slice(0, 8),
+        hasInputNode,
+        hasOutputNode,
+      }
+    }),
+  }
+}
 
 function workspacePlanArguments(raw: unknown, now: number): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AgentToolError('INPUT_INVALID', 'workspace.update_plan.arguments must be an object')
@@ -259,9 +458,16 @@ export class AgentToolBroker {
   }
 
   async execute(task: AgentTaskRecord, tool: AgentTool, rawArguments: unknown, operationId = 'operation', execution?: ToolExecutionContext): Promise<ToolResult> {
+    if (task.input.assistantMode === 'plan' && !PLAN_MODE_READ_ONLY_TOOLS.has(tool)) {
+      throw new AgentToolError('WORKSPACE_PLAN_READ_ONLY', 'This step is read-only in Plan mode; switch to Work mode to apply changes')
+    }
     if (task.input.workspaceStage9 === true) {
       if (!this.options.workspaceDrafts) throw new AgentToolError('WORKSPACE_DRAFT_UNAVAILABLE', 'Private task drafts are unavailable')
-      task = await this.options.workspaceDrafts.scope(task, execution?.assertTaskActive)
+      // A folder overview only needs the pinned source. Once a copy is ready,
+      // reads and follow-ups must see the same staged versions as writes.
+      const canReadOriginal = task.projectRef.source === 'local' && !task.installationId && task.workspaceBinding
+        && (!task.workspaceDraft || task.workspaceDraft.status === 'preparing') && TOOLS_WITHOUT_DRAFT.has(tool)
+      if (!canReadOriginal) task = await this.options.workspaceDrafts.scope(task, execution?.assertTaskActive)
     }
     const args = record(rawArguments, 'arguments')
     if(task.input.workspaceStage16===true&&!['workspace.list','workspace.search','workspace.read_text','workspace.inspect_path','workspace.project_context','workspace.update_plan','workspace.prepare_content_package','workspace.stage_content_package','llm.request','canvas.read_selected'].includes(tool))throw new AgentToolError('WORKSPACE_PACKAGE_SCOPE','A content package can only create its approved variants, captions, manifest and ZIP')
@@ -305,6 +511,15 @@ export class AgentToolBroker {
       if (!this.options.workspaceProjectContext) throw new AgentToolError('WORKSPACE_CONTEXT_UNAVAILABLE', 'Project context is unavailable')
       return { result: await this.options.workspaceProjectContext.execute(task, args, operationId, execution) }
     }
+    if (tool === 'workspace.capture_image') {
+      await execution?.assertTaskActive?.()
+      if (task.projectRef.source !== 'local') throw new AgentToolError('WORKSPACE_LOCAL_ONLY', 'Workspace image capture is available only to the local project')
+      if (!task.workspaceBinding) throw new AgentToolError('WORKSPACE_BINDING_REQUIRED', 'This task has no pinned local workspace folder')
+      await this.assertWorkspaceBinding(task)
+      const captured = await captureFolderImage(task, args, this.options.mediaDir)
+      await this.assertWorkspaceBinding(task)
+      return { result: captured as unknown as Record<string, unknown> }
+    }
     if (tool === 'workspace.list_checks' || tool === 'workspace.run_check') {
       if (!this.options.workspaceChecks) throw new AgentToolError('WORKSPACE_CHECKS_UNAVAILABLE', 'Project checks are unavailable')
       await execution?.assertTaskActive?.()
@@ -334,6 +549,22 @@ export class AgentToolBroker {
     }
     if (tool === 'canvas.read_selected') {
       return { result: { items: structuredClone(Array.isArray(task.inputs) ? task.inputs : []) } }
+    }
+    if (tool === 'workspace.list_board') {
+      await execution?.assertTaskActive?.()
+      if (task.projectRef.source !== 'local') throw new AgentToolError('WORKSPACE_LOCAL_ONLY', 'Board overview is available only to the local project')
+      const loaded = await loadProjectSnapshot(task.projectRef.id)
+      return { result: summarizeBoardSnapshot(loaded?.snapshot ?? null, loaded?.revision ?? 0, task.inputs, args) }
+    }
+    if (tool === 'workspace.list_models') {
+      await execution?.assertTaskActive?.()
+      return { result: summarizeModelCatalog(args) }
+    }
+    if (tool === 'workspace.list_macros') {
+      await execution?.assertTaskActive?.()
+      if (task.projectRef.source !== 'local') throw new AgentToolError('WORKSPACE_LOCAL_ONLY', 'Saved macros overview is available only to the local project')
+      const macros = await workflowStore.listMacros()
+      return { result: summarizeMacros(macros, args) }
     }
     if (tool === 'llm.request') {
       if (!this.options.llm) throw new AgentToolError('LLM_UNAVAILABLE', 'LLM broker is not configured in this Host')

@@ -1,7 +1,9 @@
 import type { CatalogModel, ParamSpec } from './catalog.js'
 
-// fal OpenAPI and historical_api_price, checked 2026-11-05.
+// fal OpenAPI and historical_api_price: edit endpoints checked 2026-11-05;
+// text-to-image pricing checked 2026-11-17.
 // Quality and reasoning are distinct; no 2.5 token multiplier is assumed.
+// Reasoning enum rechecked 2026-11-10: only low, medium and high are accepted.
 const GPT_26_PARAMS: ParamSpec[] = [
   { name: 'quality', label: 'Quality', widget: 'select', default: 'high', options: [
     { value: 'auto', label: 'Auto' }, { value: 'low', label: 'Low' },
@@ -9,8 +11,7 @@ const GPT_26_PARAMS: ParamSpec[] = [
   ] },
   { name: 'reasoning_effort', label: 'Reasoning', widget: 'select', default: 'high', options: [
     { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' },
-    { value: 'high', label: 'High' }, { value: 'xhigh', label: 'Very high' },
-    { value: 'max', label: 'Maximum' },
+    { value: 'high', label: 'High' },
   ] },
   { name: 'background', label: 'Background', widget: 'select', default: 'auto', options: [
     { value: 'auto', label: 'Auto' }, { value: 'opaque', label: 'Opaque' }, { value: 'transparent', label: 'Transparent' },
@@ -22,10 +23,29 @@ const GPT_26_PARAMS: ParamSpec[] = [
   { name: 'num_images', label: 'Images', widget: 'slider', default: 1, min: 1, max: 4, step: 1 },
 ]
 
+function gpt26Name(variant: string): string {
+  return `GPT Image 2.6 ${variant === 'flare' ? 'Flare' : 'Sunburst'}`
+}
+
+/** Text-to-image presets; each one links to its existing edit counterpart. */
+export function gpt26TextModels(aspect: ParamSpec, resolution: ParamSpec): CatalogModel[] {
+  return ['flare', 'sunburst'].map((variant) => ({
+    id: `gpt-image-2.6-${variant}`,
+    name: gpt26Name(variant),
+    kind: 'image', endpoint: `openai/gpt-image-2.6/${variant}/text-to-image`,
+    minExecutorVersion: 3,
+    pairId: `gpt-image-2.6-${variant}-edit`,
+    defaults: { output_format: 'png' },
+    params: [aspect, resolution, ...GPT_26_PARAMS],
+    pricing: { unit: 'call', usd: variant === 'flare' ? 0.0541 : 0.1003 },
+    pricingNote: 'Historical average per request from fal, checked 2026-11-17. Actual token usage is charged; image size, quality, reasoning, prompt and references can change the cost.',
+  }))
+}
+
 export function gpt26EditModels(aspect: ParamSpec, resolution: ParamSpec): CatalogModel[] {
   return ['flare', 'sunburst'].map((variant) => ({
     id: `gpt-image-2.6-${variant}-edit`,
-    name: `GPT Image 2.6 ${variant === 'flare' ? 'Flare' : 'Sunburst'} — by reference`,
+    name: `${gpt26Name(variant)} — by reference`,
     kind: 'image', endpoint: `openai/gpt-image-2.6/${variant}/edit`,
     minExecutorVersion: 3,
     refs: true, minImageRefs: 1, maxImageRefs: 16, maxTotalRefs: 16,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PROMPTBASE_CARDS } from '../../packages/assistant-knowledge/cards.js'
+import { ALL_ASSISTANT_KNOWLEDGE_CARDS, PROMPTBASE_CARDS, STUDIO_SKILL_CARDS } from '../../packages/assistant-knowledge/cards.js'
 import { buildAssistantKnowledge, ASSISTANT_KNOWLEDGE_MAX_CHARS, ASSISTANT_KNOWLEDGE_MAX_CARDS } from '../../packages/assistant-knowledge/retrieval.js'
 import { memoryUpdates } from '../../packages/project-memory/contract.js'
 import { estimatePromptChatTurn } from './promptChatDelivery.js'
@@ -60,6 +60,18 @@ test('the priced local prompt uses the chosen generation model, not the text LLM
   await assert.rejects(estimatePromptChatTurn(repository, 'target', 'chat', 'gemini', 'Подготовь промпт видео', [], false, async () => null, { ...options, generationTarget: { ...target, modelId: 'missing' } }))
 })
 
+test('paired video models advertise paired image-to-video capabilities when composer attachments are empty', async () => {
+  const repository = { loadAll: async () => [], loadContext: async () => null } as unknown as PromptChatRepository
+  const model = CATALOG.find(item => item.id === 'seedance-2')!
+  const duration = model.params!.find(spec => spec.name === 'duration')!.default as string
+  const target = generationTarget({ modelId: model.id, kind: 'video', params: { duration } })!
+  const estimated = await estimatePromptChatTurn(repository, 'target', 'chat', 'gemini', 'Подготовь видео с кадрами с доски', [], false, async () => null, {
+    enabled: true, generationTarget: target, profileLoader: async () => null, sourcesAvailable: async () => true,
+  })
+  assert.match(estimated[CHAT_PREPARATION]!.prompt, /"acceptsImages":true/)
+  assert.match(estimated[CHAT_PREPARATION]!.prompt, /"withImageReferences":\{[^}]*"modelId":"seedance-2-i2v"/)
+})
+
 test('selects only relevant reviewed advice and keeps greetings, recall, code and app help free of it', () => {
   const edit = buildAssistantKnowledge('Замени фон фотографии на синий, сохрани одежду', { imageReferenceCount: 1 })
   assert.ok(edit.sources.some(source => source.id === 'localized-image-edit'))
@@ -67,8 +79,30 @@ test('selects only relevant reviewed advice and keeps greetings, recall, code an
   const shots = buildAssistantKnowledge('Напиши промпты на три кадра: распределить роли рефов', { imageReferenceCount: 2 })
   assert.ok(shots.sources.some(source => source.id === 'scope-references-to-shot'))
   assert.ok(buildAssistantKnowledge('Проверь промпт перед генерацией').sources.some(source => source.id === 'preflight-prompt-review'))
+  const seedanceShotlist = buildAssistantKnowledge('Сделай режиссёрский шотлист и промпты для Seedance 2.0')
+  assert.ok(seedanceShotlist.sources.some(source => source.id === 'seedance-shotlist-directing'))
+  assert.ok(seedanceShotlist.sources.some(source => source.id === 'continuity-lock-passport'))
+  const nineGrid = buildAssistantKnowledge('Сделай 3×3 раскадровку (nine-grid) и промпт оживления для MiniMax H3')
+  assert.ok(nineGrid.sources.some(source => source.id === 'nine-grid-storyboard-sheet'))
+  const series = buildAssistantKnowledge('Собери серию с Continuity Lock на 4 шота для сериала')
+  assert.ok(series.sources.some(source => source.id === 'continuity-lock-passport'))
+  const montage = buildAssistantKnowledge('Как лучше склеить диалог и выстроить ритм монтажа через J-cut и правило 30°?')
+  assert.ok(montage.sources.some(source => source.id === 'montage-shot-progression'))
+  assert.ok(montage.sources.some(source => source.id === 'montage-pacing-and-sound-bridges'))
+  const vfxAnim = buildAssistantKnowledge('Как сделать бесшовную петлю и 2.5D оживление панорамы с реальным альфа-каналом?')
+  assert.ok(vfxAnim.sources.some(source => source.id === 'vfx-shot-animation-pipeline'))
   for (const query of ['Привет', 'Напомни требования', 'Ролик вертикальный, 15 секунд, фон синий', 'Напиши промпт для Python кода', 'Как добавить референс?', 'Что на фотографии?']) {
     assert.equal(buildAssistantKnowledge(query, { imageReferenceCount: 1 }).text, '', query)
+  }
+})
+
+test('Russian word boundary prevents substrings like таймкод from blocking montage retrieval while real code queries still bail out', () => {
+  const timecodeMontage = buildAssistantKnowledge('Разбери монтаж и ритм склеек по таймкодам')
+  assert.ok(timecodeMontage.sources.length > 0)
+  assert.ok(timecodeMontage.sources.some(source => source.id.startsWith('montage-')))
+  for (const codeQuery of ['напиши код на python', 'поправь код функции']) {
+    const blocked = buildAssistantKnowledge(codeQuery)
+    assert.deepEqual(blocked, { text: '', sources: [] }, codeQuery)
   }
 })
 
@@ -84,7 +118,9 @@ test('advisory lookup has bounded complete JSON records and honest pinned proven
     for (const row of result.text.split('\n').filter(line => line.startsWith('{'))) assert.ok(JSON.parse(row).guidance.length)
   }
   assert.equal(PROMPTBASE_CARDS.length, 6)
-  for (const card of PROMPTBASE_CARDS) {
+  assert.equal(STUDIO_SKILL_CARDS.length, 6)
+  assert.equal(ALL_ASSISTANT_KNOWLEDGE_CARDS.length, 12)
+  for (const card of ALL_ASSISTANT_KNOWLEDGE_CARDS) {
     assert.match(card.sourcePath, /^(techniques|antipatterns)\/[a-z0-9-]+\.md$/u)
     assert.match(card.sourceSha256, /^[a-f0-9]{64}$/u)
     assert.equal(card.sourceConfidence, 'probable')

@@ -41,6 +41,15 @@ export interface AppSettings {
    */
   tabletApproveDailyLimit: number
   /**
+   * Local MCP server over Streamable HTTP (/mcp) and stdio bridge.
+   * Loopback-only; disabled via Settings -> MCP.
+   */
+  mcpEnabled: boolean
+  /**
+   * Whether external MCP clients may start paid fal.ai generations or macros.
+   */
+  mcpAllowGeneration: boolean
+  /**
    * Где выполнять генерацию: 'local' — напрямую в fal своим ключом (как было
    * всегда), 'cloud' — через сервер CanAI.
    *
@@ -76,7 +85,7 @@ export async function saveFalKey(key: string | null): Promise<void> {
     if (key) lines.unshift(`FAL_KEY=${key}`)
     const tmp = `${envFile}.${randomUUID()}.tmp`
     try {
-      await fs.writeFile(tmp, lines.join('\n') + (lines.length ? '\n' : ''))
+      await fs.writeFile(tmp, lines.join('\n') + (lines.length ? '\n' : ''), { encoding: 'utf8', mode: 0o600 })
       await fs.rename(tmp, envFile)
     } finally {
       await fs.unlink(tmp).catch(() => {})
@@ -86,12 +95,12 @@ export async function saveFalKey(key: string | null): Promise<void> {
   })
 }
 
-const DEFAULTS: AppSettings = { externalEditorPath: null, optimiseLargeImages: false, confirmCostAboveUsd: 1, assistantModelId: 'gemini', assistantSystemPrompt: '', shareLanAccess: false, faceThreshold: 0.36, extractorCookiesMode: 'none', extractorCookiesFile: null, tabletDailyGenerationLimit: 0, tabletApproveDailyLimit: 0 }
+const DEFAULTS: AppSettings = { externalEditorPath: null, optimiseLargeImages: false, confirmCostAboveUsd: 1, assistantModelId: 'gemini', assistantSystemPrompt: '', shareLanAccess: false, faceThreshold: 0.36, extractorCookiesMode: 'none', extractorCookiesFile: null, tabletDailyGenerationLimit: 0, tabletApproveDailyLimit: 0, mcpEnabled: true, mcpAllowGeneration: false }
 
 export async function loadSettings(): Promise<AppSettings> {
   try {
     const raw = JSON.parse(await fs.readFile(config.settingsFile, 'utf8')) as Partial<AppSettings>
-    return { ...DEFAULTS, ...raw }
+    return { ...DEFAULTS, ...raw, mcpAllowGeneration: raw.mcpAllowGeneration === true }
   } catch (err) {
     if (isNotFound(err)) return { ...DEFAULTS }
     throw err
@@ -104,7 +113,7 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
     await fs.mkdir(path.dirname(config.settingsFile), { recursive: true })
     const tmp = `${config.settingsFile}.${randomUUID()}.tmp`
     try {
-      await fs.writeFile(tmp, JSON.stringify(settings, null, 2))
+      await fs.writeFile(tmp, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 })
       await fs.rename(tmp, config.settingsFile)
       // Доступность генерации спрашивают на каждый запуск — читать файл каждый
       // раз незачем, поэтому выбранный путь запоминается здесь же.

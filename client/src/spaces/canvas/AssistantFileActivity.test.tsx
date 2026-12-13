@@ -66,7 +66,7 @@ test('legacy and running writes do not offer a change review control', () => {
 
 test('durable running task exposes resumable controls and keeps the review hidden', () => {
   const html = renderToStaticMarkup(<AssistantFileActivity projectId="local:p1" conversationId="conversation-1" message={{
-    id: 'a5', role: 'assistant', text: '', createdAt: 1, status: 'done', workspaceAgent: true,
+    id: 'a5', role: 'assistant', text: '', createdAt: 1, status: 'done', workspaceAgent: true, progressText: 'Reading files',
     agentTaskId: 'task-running',
     workspaceTask: {
       taskId: 'task-running', state: 'running', canPause: true, canResume: false, canCancel: true,
@@ -74,9 +74,14 @@ test('durable running task exposes resumable controls and keeps the review hidde
     },
     workspaceOperations: [{ operationId: 'write-active', tool: 'workspace.write_text', path: 'summary.md', status: 'done', changeId: 'change-active' }],
   }} />)
+  const technicalStart = html.indexOf('<details class="assistant-file-activity"')
+  assert.ok(technicalStart > 0)
+  assert.match(html.slice(0, technicalStart), /Reading files/)
+  assert.doesNotMatch(html.slice(0, technicalStart), /summary\.md/)
   assert.match(html, /Pause task/)
   assert.match(html, /Cancel task/)
   assert.doesNotMatch(html, /Review changes/)
+  assert.doesNotMatch(html, /class="assistant-file-activity" open/)
 })
 
 test('terminal task view unlocks the existing change review without changing the persisted status', () => {
@@ -89,6 +94,45 @@ test('terminal task view unlocks the existing change review without changing the
     },
     workspaceOperations: [{ operationId: 'write-done', tool: 'workspace.write_text', path: 'summary.md', status: 'done', changeId: 'change-done' }],
   }} />)
+  const technicalStart = html.indexOf('<details class="assistant-file-activity"')
+  assert.ok(technicalStart > 0)
+  const primary = html.slice(0, technicalStart)
+  assert.match(primary, /Review changes/)
+  assert.equal((html.match(/Review changes/g) ?? []).length, 1)
+  assert.doesNotMatch(html, /class="assistant-file-activity" open/)
   assert.match(html, /Review changes/)
   assert.doesNotMatch(html, /Pause task/)
+})
+
+test('terminal canvas results stay actionable before the collapsed technical journal', () => {
+  const html = renderToStaticMarkup(<AssistantFileActivity projectId="local:p1" conversationId="conversation-1" onRevealCanvasItems={() => {}} message={{
+    id: 'a7', role: 'assistant', text: '', createdAt: 1, status: 'done', workspaceAgent: true,
+    agentTaskId: 'task-results',
+    workspaceTask: {
+      taskId: 'task-results', state: 'succeeded', canPause: false, canResume: false, canCancel: false,
+      completedOperations: 2, modelCallsUsed: 2, modelCallsLimit: 4, recoveryCount: 0, canvasItemIds: ['canvas-1'],
+    },
+    workspaceOperations: [{ operationId: 'place-result', tool: 'canvas.create_results', status: 'done' }],
+  }} />)
+  const technicalStart = html.indexOf('<details class="assistant-file-activity"')
+  assert.ok(technicalStart > 0)
+  assert.match(html.slice(0, technicalStart), /Show results on canvas/)
+  assert.doesNotMatch(html, /class="assistant-file-activity" open/)
+})
+
+test('terminal drafts expose review before technical task metrics', () => {
+  const html = renderToStaticMarkup(<AssistantFileActivity projectId="local:p1" conversationId="conversation-1" message={{
+    id: 'a8', role: 'assistant', text: '', createdAt: 1, status: 'done', workspaceAgent: true,
+    agentTaskId: 'task-draft',
+    workspaceTask: {
+      taskId: 'task-draft', state: 'succeeded', canPause: false, canResume: false, canCancel: false,
+      completedOperations: 3, modelCallsUsed: 2, modelCallsLimit: 4, recoveryCount: 0,
+      draft: { status: 'ready', mode: 'copy' },
+    },
+  }} />)
+  const technicalStart = html.indexOf('<details class="assistant-file-activity"')
+  assert.ok(technicalStart > 0)
+  assert.match(html.slice(0, technicalStart), /Review draft/)
+  assert.doesNotMatch(html.slice(0, technicalStart), /Completed operations:/)
+  assert.doesNotMatch(html, /class="assistant-file-activity" open/)
 })

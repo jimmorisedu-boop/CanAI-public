@@ -5,7 +5,18 @@ import { decodeEntities, decodeFolderText, markupText } from './projectFolderTex
 export const MAX_PRESENTATION_BYTES = 128 * 1024 * 1024
 export const MAX_PRESENTATION_ASSETS = 500
 export interface PresentationAsset { entry: ZipEntry; slides: number[] }
-export interface PresentationSlide { number: number; part: string; text: string; notes: string; assets: string[]; gaps: string[] }
+export interface PresentationExternalLink { url: string; host: string; label?: string; slide: number }
+export interface PresentationSlide {
+  number: number
+  part: string
+  text: string
+  notes: string
+  assets: string[]
+  /** Human-visible shape labels associated with relationship ids on this slide. */
+  assetLabels?: Record<string, string[]>
+  externalLinks?: PresentationExternalLink[]
+  gaps: string[]
+}
 export interface PresentationParts { slides: PresentationSlide[]; assets: PresentationAsset[] }
 interface Relationship { id: string; type: string; target: string; external: boolean }
 const attrs = (xml: string) => Object.fromEntries([...xml.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)].map(m => [m[1]!, decodeEntities(m[2] ?? m[3] ?? '')]))
@@ -94,13 +105,38 @@ export function presentationParts(bytes: Buffer): PresentationParts {
   const slides = slideParts.map((part, index): PresentationSlide => {
     const content = xml(part), rels = relationships(part), number = index + 1
     const found: string[] = [], gaps: string[] = []
+    const slideExternalLinks: PresentationExternalLink[] = []
+    const assetLabels = new Map<string, string[]>()
+    // PowerPoint often names an embedded picture `Image 12`, while the archive
+    // entry remains `image12.png`.  Keep that stable shape label as provenance;
+    // it is useful for a deterministic choice when several packshots share one
+    // slide and does not require opening the image with a paid model.
+    for (const shape of content.matchAll(/<(?:[\w.-]+:)?cNvPr\b([^>]*)>[\s\S]*?<(?:[\w.-]+:)?blip\b([^>]*)\/?>(?:[\s\S]*?<\/(?:[\w.-]+:)?pic>)?/gu)) {
+      const shapeAttrs = attrs(shape[1]!)
+      const blipAttrs = attrs(shape[2]!)
+      const id = Object.entries(blipAttrs).find(([key]) => key.endsWith(':embed'))?.[1]
+      const label = shapeAttrs.name || shapeAttrs.title || shapeAttrs.descr
+      if (id && label) assetLabels.set(id, [...(assetLabels.get(id) ?? []), label.slice(0, 200)])
+    }
     const ids = new Set([...content.matchAll(/\b[\w.-]+:(?:embed|link|id)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)].map(m => decodeEntities(m[1] ?? m[2] ?? '')))
     for (const id of ids) if (!rels.some(r => r.id === id)) gaps.push(`Unresolved relationship (${id}) was not read`)
-    const labels = linkLabels(content)
+    const linkLabelMap = linkLabels(content)
     for (const rel of rels.filter(r => ids.has(r.id))) {
       if (rel.type === 'hyperlink' && rel.external) {
-        const gap = externalLinkGap(rel.target, labels.get(rel.id))
+        const label = linkLabelMap.get(rel.id)
+        const gap = externalLinkGap(rel.target, label)
         if (gap) gaps.push(gap)
+        try {
+          const parsed = new URL(rel.target)
+          if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password && parsed.hostname) {
+            slideExternalLinks.push({
+              url: parsed.toString(),
+              host: parsed.hostname.toLowerCase(),
+              ...(label ? { label: label.slice(0, MAX_LINK_LABEL_CHARS) } : {}),
+              slide: number,
+            })
+          }
+        } catch { /* ignore invalid link targets */ }
         continue
       }
       if (!['image', 'video', 'audio', 'media', 'oleObject', 'chart', 'diagramData'].includes(rel.type)) continue
@@ -121,7 +157,8 @@ export function presentationParts(bytes: Buffer): PresentationParts {
     const notesAvailable = notePart && /^ppt\/notesSlides\/notesSlide\d+\.xml$/u.test(notePart) && entries.has(notePart)
     if (note && !notesAvailable) gaps.push('External, unsupported or missing speaker notes were not read')
     const notes = notesAvailable ? markupText(xml(notePart)) : ''
-    return { number, part, text: markupText(content), notes, assets: found, gaps }
+    const shapeLabels = Object.fromEntries([...assetLabels.entries()].map(([id, values]) => [id, [...new Set(values)]]))
+    return { number, part, text: markupText(content), notes, assets: found, ...(Object.keys(shapeLabels).length ? { assetLabels: shapeLabels } : {}), ...(slideExternalLinks.length ? { externalLinks: slideExternalLinks } : {}), gaps }
   })
   return { slides, assets: [...assets.values()] }
 }

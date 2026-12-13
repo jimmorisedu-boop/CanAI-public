@@ -56,7 +56,7 @@ test('short requirements persist, export to the folder and reach an empty new ch
   const folder = path.join(root, 'folder'); await fs.mkdir(folder)
   const exporter = new FolderProjectExporter({ loadBoard: async () => null, loadChats: async () => [], resolveMedia: async () => '', mediaRoot: root, projectMemory: async () => material.text })
   await exporter.sync('board01', folder)
-  assert.equal(await fs.readFile(path.join(folder, 'Memory/project-memory.md'), 'utf8'), material.text)
+  assert.equal(await fs.readFile(path.join(folder, 'CanAI/Memory/project-memory.md'), 'utf8'), material.text)
 })
 
 test('completion requires frozen opt-in and current board preference; saving failure is visible while the paid reply stays done', async t => {
@@ -130,10 +130,10 @@ test('local memory persists versioned project facts, includes them in retrieval,
   const folder = path.join(root,'folder'); await fs.mkdir(folder)
   const exporter = new FolderProjectExporter({loadBoard:async()=>null,loadChats:async()=>[],resolveMedia:async()=>'',mediaRoot:root,projectMemory:async()=>material.text})
   await exporter.sync('board01',folder)
-  assert.equal(await fs.readFile(path.join(folder,'Memory/project-memory.md'),'utf8'),material.text)
-  await fs.writeFile(path.join(folder,'Memory/project-memory.md'),'My manual notes')
+  assert.equal(await fs.readFile(path.join(folder,'CanAI/Memory/project-memory.md'),'utf8'),material.text)
+  await fs.writeFile(path.join(folder,'CanAI/Memory/project-memory.md'),'My manual notes')
   await exporter.sync('board01',folder)
-  assert.equal(await fs.readFile(path.join(folder,'Memory/project-memory.md'),'utf8'),'My manual notes')
+  assert.equal(await fs.readFile(path.join(folder,'CanAI/Memory/project-memory.md'),'utf8'),'My manual notes')
   await repository.patch('board01',material.id,{requestId:'archive01',expectedRevision:2,patch:{state:'archived'}})
   await rememberProjectTurn({...input,requestMessageId:'msg02'},repository)
   assert.equal((await repository.get('board01')).materials[0].revision,3)

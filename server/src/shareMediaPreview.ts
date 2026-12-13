@@ -4,6 +4,10 @@ import path from 'node:path'
 import sharp from 'sharp'
 
 const MAX_PREVIEW_EDGE = 1920
+export const SCREEN_PREVIEW_DEFAULT_MAX_BYTES = 256 * 1024 * 1024
+export const SCREEN_PREVIEW_DEFAULT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
+export const SCREEN_PREVIEW_TMP_MAX_AGE_MS = 10 * 60 * 1000
+export const SCREEN_PREVIEW_TOUCH_INTERVAL_MS = 60 * 1000
 
 /**
  * Ступени размера превью.
@@ -58,7 +62,13 @@ export async function ensureShareImagePreview(input: {
   if (!stat.isFile()) throw new Error('Source media unavailable')
   const output = path.join(input.previewDir, previewName(input.sourceFile, stat.size, stat.mtimeMs, maxEdge))
   const existing = await fs.stat(output).catch(() => null)
-  if (existing?.isFile() && existing.size > 0) return output
+  if (existing?.isFile() && existing.size > 0) {
+    if (Date.now() - existing.mtimeMs > SCREEN_PREVIEW_TOUCH_INTERVAL_MS) {
+      const now = new Date()
+      await fs.utimes(output, now, now).catch(() => undefined)
+    }
+    return output
+  }
 
   const running = pending.get(output)
   if (running) return running
@@ -85,4 +95,80 @@ export async function ensureShareImagePreview(input: {
   } finally {
     pending.delete(output)
   }
+}
+
+/**
+ * Removes stale temporary preview files, expired WebP previews, and oldest
+ * entries exceeding the disk quota in `screen-previews/`.
+ */
+export async function pruneScreenPreviews(input: {
+  previewDir: string
+  maxBytes?: number
+  maxAgeMs?: number
+  tmpMaxAgeMs?: number
+  now?: number
+}): Promise<{ removed: number; kept: number; bytes: number }> {
+  const maxBytes = Math.max(0, input.maxBytes ?? SCREEN_PREVIEW_DEFAULT_MAX_BYTES)
+  const maxAgeMs = Math.max(0, input.maxAgeMs ?? SCREEN_PREVIEW_DEFAULT_MAX_AGE_MS)
+  const tmpMaxAgeMs = Math.max(0, input.tmpMaxAgeMs ?? SCREEN_PREVIEW_TMP_MAX_AGE_MS)
+  const now = input.now ?? Date.now()
+  const entries = await fs.readdir(input.previewDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!entries) return { removed: 0, kept: 0, bytes: 0 }
+
+  let removed = 0
+  let kept = 0
+  const live: Array<{ full: string; size: number; mtimeMs: number }> = []
+  for (const entry of entries) {
+    if (entry.isDirectory() || entry.isSymbolicLink()) continue
+    const full = path.join(input.previewDir, entry.name)
+    const stat = await fs.lstat(full).catch(() => null)
+    if (!stat || !stat.isFile() || stat.isSymbolicLink()) continue
+    if (entry.name.includes('.tmp')) {
+      if (now - stat.mtimeMs >= tmpMaxAgeMs) {
+        const unlinked = await fs.unlink(full).then(() => true, () => false)
+        if (unlinked) removed += 1
+        else kept += 1
+      } else {
+        kept += 1
+      }
+      continue
+    }
+    if (!entry.name.endsWith('.webp')) {
+      kept += 1
+      continue
+    }
+    if (maxAgeMs > 0 && now - stat.mtimeMs >= maxAgeMs) {
+      const unlinked = await fs.unlink(full).then(() => true, () => false)
+      if (unlinked) {
+        removed += 1
+        continue
+      }
+    }
+    live.push({ full, size: stat.size, mtimeMs: stat.mtimeMs })
+  }
+
+  let totalBytes = live.reduce((sum, item) => sum + item.size, 0)
+  if (totalBytes > maxBytes) {
+    live.sort((a, b) => a.mtimeMs - b.mtimeMs || a.full.localeCompare(b.full))
+    for (const item of live) {
+      if (totalBytes <= maxBytes) {
+        kept += 1
+        continue
+      }
+      const unlinked = await fs.unlink(item.full).then(() => true, () => false)
+      if (unlinked) {
+        totalBytes -= item.size
+        removed += 1
+      } else {
+        kept += 1
+      }
+    }
+  } else {
+    kept += live.length
+  }
+
+  return { removed, kept, bytes: totalBytes }
 }

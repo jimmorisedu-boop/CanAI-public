@@ -264,9 +264,19 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
 
   // Чат и ноды получают один и тот же курируемый LLM-каталог через /api/models.
   const catalog = await json<{
-    models: Array<{ id: string; name: string; kind: string }>
+    models: Array<{
+      id: string
+      name: string
+      kind: string
+      imageInputField?: string
+      videoInputField?: string
+      audioInputField?: string
+    }>
     defaults?: { image: string | null; video: string | null; audio: string | null; assistant: string | null }
   }>(await fetch(`${base}/api/models`))
+  assert.ok(catalog.models.some((model) => model.kind === 'image' && Boolean(model.imageInputField)))
+  assert.ok(catalog.models.some((model) => model.kind === 'video' && Boolean(model.videoInputField)))
+  assert.ok(catalog.models.some((model) => model.kind === 'audio' && Boolean(model.audioInputField)))
   assert.deepEqual(
     catalog.models
       .filter((model) => model.kind === 'text')
@@ -278,6 +288,7 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
       { id: 'grok-chat', name: 'Grok 4.7' },
       { id: 'qwen', name: 'Qwen 3.8 Max' },
       { id: 'deepseek', name: 'DeepSeek V4.1 Flash' },
+      { id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' },
     ],
   )
   assert.deepEqual(catalog.defaults, {

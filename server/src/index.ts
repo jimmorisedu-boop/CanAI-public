@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import express from 'express'
-import { initGenerationTransport } from './generationAvailability.js'
 import { config, serverRootDir } from './config.js'
+import { isAllowedLocalOrigin } from './localOrigin.js'
 import { componentInventory, missingComponentsLine } from './components.js'
 import { gcMedia } from './gc.js'
 import { generationGate } from './generationGate.js'
@@ -16,20 +16,33 @@ import { applyProxyDispatcher } from './proxyDispatcher.js'
 import { jobs } from './jobs.js'
 import { LifecycleManager } from './lifecycle.js'
 import { attachMediaRoutes } from './mediaRoute.js'
-import { restoreMacroRuns } from './macroRuns.js'
+import { flushMacroRuns, restoreMacroRuns } from './macroRuns.js'
 import { startRemoteServer, stopRemoteServer } from './remoteRuntime.js'
 import { boardMediaFiles, ensureProjects, listProjects } from './projects.js'
 import { onboarding } from './onboarding.js'
-import { apiRouter, attachDesktopUpdates, attachLifecycle, mediaImportManager } from './routes.js'
+import { apiRouter, attachDesktopUpdates, attachLifecycle, attachMcpAllowViteDev, closeMcpStreams, mcpRouter, mediaImportManager } from './routes.js'
+import { closeBoardEventStreams } from './projectEvents.js'
+import { closeWorkspaceEventStreams } from './projectWorkspaceRoutes.js'
 import { restoreJobs } from './runner.js'
 import { ensureMediaDir } from './storage.js'
 import { sortMediaByBoards } from './mediaLayout.js'
 import { catalogLibrary, applyCatalogLibrary } from './catalogLibrary.js'
 import { loadSettings } from './settings.js'
-import { workspaceFolderService } from './workspaceFolder.js'
 import { workspaceDocuments } from './workspaceDocuments.js'
 import { agentHost, startAgentRuntime } from './agents/runtime.js'
 import { createDesktopUpdateService } from './desktopUpdate.js'
+import {
+  attachEditionHttp,
+  handleEditionRequestGate,
+  isAllowedEditionOrigin,
+  shutdownEditionServices,
+  startEditionAfterPublish,
+  startEditionPostOnboarding,
+  startEditionPostRestoreJobs,
+  startEditionPostWorkspace,
+  startEditionPreMedia,
+  stopEditionEarly,
+} from './indexEditionAdapter.js'
 
 // GC повторяется раз в 6 часов, но трогает только файлы старше суток:
 // свежий результат, ещё не легший на холст (заглушка крутится, доска закрыта),
@@ -41,14 +54,28 @@ const GC_MIN_AGE_MS = 24 * 60 * 60 * 1000
 // сделать вторую попытку.
 const UI_NOTICE_MS = 30_000
 
+function redactProxyUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw)
+    if (parsed.username || parsed.password) {
+      parsed.username = 'redacted'
+      parsed.password = ''
+    }
+    return parsed.toString()
+  } catch {
+    return raw.replace(/:\/\/[^/@\s]+@/gu, '://[redacted]@')
+  }
+}
+
 async function main(): Promise<void> {
   installCrashHandlers()
   const desktopUpdates = createDesktopUpdateService()
+  let activeShutdown: (() => Promise<void>) | null = null
   // ⚠️ Журнал молчал ровно там, где был нужен: приложение «вылетало», а
   // записи о падении не было ни одной. Отметка жизни показывает ТОЧНОЕ время
   // последнего вздоха и как росла память перед ним, строка «остановлен» —
   // что ушло по-людски (см. lifeSigns.ts).
-  installExitNotes()
+  installExitNotes({ onShutdown: () => activeShutdown?.() })
   // Какая сборка запущена — ПЕРВОЙ строкой каждого запуска (пункт 5.1): разбор
   // жалобы иначе начинается с угадывания, обновился ли человек вообще.
   // logNote печатает и в консоль, и в журнал — второй печати не нужно.
@@ -61,17 +88,19 @@ async function main(): Promise<void> {
   applyCatalogLibrary()
   // Прокси — ДО первых запросов: иначе вход в команду успеет уйти напрямую.
   const proxy = applyProxyDispatcher()
-  if (proxy) console.log(`[CanAI] outbound requests through proxy ${proxy}`)
+  if (proxy) console.log(`[CanAI] outbound requests through proxy ${redactProxyUrl(proxy)}`)
+  await startEditionPreMedia()
   await ensureMediaDir()
   // миграция: перенести старый одиночный project.json в первую доску
   const hasInitialProjects = (await listProjects()).length > 0 || fs.existsSync(config.projectFile)
   await onboarding.load(hasInitialProjects).catch((error) => {
     logError('Could not initialize onboarding', error)
   })
+  await startEditionPostOnboarding()
   await ensureProjects()
-  await workspaceFolderService.start().catch((error) => logError('project-folders', error))
   void workspaceDocuments.start().catch((error) => logError('project-documents', error))
   await startAgentRuntime()
+  await startEditionPostWorkspace()
   // Раскладка media по доскам: чтобы материал доски можно было найти руками.
   // Ссылки при этом не меняются — где лежит файл, помнит индекс (mediaLayout).
   // ПОСЛЕ ensureProjects: та переносит легаси-холст в первую доску, и до неё
@@ -85,6 +114,7 @@ async function main(): Promise<void> {
   // durable reference to a paid result or an ambiguous in-flight request;
   // GC must see that recovered snapshot before deciding which media is unused.
   const recoveredJobs = await restoreJobs()
+  await startEditionPostRestoreJobs()
   if (recoveredJobs.restored > 0 || recoveredJobs.failed > 0) {
     console.log(`[CanAI] jobs after restart: resumed ${recoveredJobs.restored}, retries required ${recoveredJobs.failed}`)
   }
@@ -106,6 +136,11 @@ async function main(): Promise<void> {
 
   await restoreMacroRuns()
 
+  const clientDist = path.resolve(serverRootDir, '..', 'client', 'dist')
+  const hasDist = fs.existsSync(path.join(clientDist, 'index.html'))
+  const allowViteDev = process.env.CANAI_STRICT_ORIGIN !== '1'
+    && (process.env.NODE_ENV !== 'production' || !hasDist)
+
   const app = express()
   app.use((req, res, next) => {
     const rawHost = String(req.headers.host ?? '').toLowerCase()
@@ -118,30 +153,41 @@ async function main(): Promise<void> {
     }
     const unsafe = !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
     const origin = req.headers.origin
-    if (unsafe && origin) {
-      try {
-        const parsed = new URL(origin)
-        if (parsed.protocol !== 'http:' || (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost' && parsed.hostname !== '::1')) {
-          return res.status(403).json({ error: 'Invalid Origin' })
-        }
-      } catch {
-        return res.status(403).json({ error: 'Invalid Origin' })
-      }
+    if (
+      unsafe
+      && origin
+      && !isAllowedLocalOrigin(origin, config.port, allowViteDev)
+      && !isAllowedEditionOrigin(req, origin)
+    ) {
+      return res.status(403).json({ error: 'Invalid Origin' })
     }
+    if (handleEditionRequestGate(req, res)) return
     next()
   })
+  const globalJson = express.json({ limit: '50mb' })
   // лимит большой: в снапшот холста могут попасть перетащенные картинки в base64
-  app.use(express.json({ limit: '50mb' }))
+  // `/mcp` использует собственный лимит 4 МБ и JSON-RPC error handler, а `/api/assistants/:id/docs` читает raw text.
+  app.use((req, res, next) => {
+    if (
+      req.path === '/mcp' ||
+      req.path.startsWith('/mcp/') ||
+      /^\/api\/assistants\/[^/]+\/docs\/?$/u.test(req.path)
+    ) {
+      next()
+      return
+    }
+    globalJson(req, res, next)
+  })
   // Медиа раздаёт общий модуль: тот же обработчик нужен планшетному
   // серверу, и расходиться этим двум копиям нельзя.
   attachMediaRoutes(app)
   app.use('/api', apiRouter)
+  attachMcpAllowViteDev(allowViteDev)
+  app.use('/mcp', mcpRouter)
 
   // прод-режим: собранный клиент (client/dist) раздаёт сам Express — один
   // процесс, один порт, без vite. В dev папки dist может не быть — тогда
   // клиент живёт на :5173 (vite) и проксирует /api сюда, как раньше.
-  const clientDist = path.resolve(serverRootDir, '..', 'client', 'dist')
-  const hasDist = fs.existsSync(path.join(clientDist, 'index.html'))
   if (hasDist) {
     // ⚠️ Отмечаем, что за страницей интерфейса кто-то пришёл: лаунчер иначе
     // просто ВЕРИТ, что открытый им адрес браузер открыл. Chrome с несколькими
@@ -154,12 +200,25 @@ async function main(): Promise<void> {
     })
     app.use(express.static(clientDist))
   }
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err)
+      return
+    }
+    logError('http-route', err)
+    const status = typeof (err as { status?: unknown })?.status === 'number'
+      ? (err as { status: number }).status
+      : 500
+    res.status(status >= 400 && status < 600 ? status : 500).json({ error: 'Internal server error' })
+  })
 
   // строго loopback: API умеет запускать программы (edit-sessions) и тратить ключ fal —
   // из локальной сети (Wi-Fi кафе, офис) он никому виден быть не должен
   const lifecycle = new LifecycleManager(config.runtimeControlFile, config.port)
   const server = http.createServer(app)
+  const editionHttp = attachEditionHttp(server, hasDist)
   const shutdown = async (): Promise<void> => {
+    stopEditionEarly()
     generationGate.close()
     await generationGate.waitForDrained()
     try {
@@ -173,6 +232,11 @@ async function main(): Promise<void> {
       logError('shutdown-jobs', error)
     }
     try {
+      await flushMacroRuns()
+    } catch (error) {
+      logError('shutdown-macro-runs', error)
+    }
+    try {
     } catch (error) {
       logError('shutdown-share-funnel', error)
     }
@@ -181,17 +245,8 @@ async function main(): Promise<void> {
     } catch (error) {
       logError('shutdown-remote-server', error)
     }
-    try {
-    } catch (error) {
-    }
-    try {
-    } catch (error) {
-    }
-    try {
-    } catch (error) {
-    }
-    workspaceFolderService.dispose()
     workspaceDocuments.dispose()
+    await shutdownEditionServices(editionHttp)
     try {
       await agentHost.close()
     } catch (error) {
@@ -206,15 +261,20 @@ async function main(): Promise<void> {
     }, 5_000)
     forceTimer.unref()
 
+    closeBoardEventStreams('all')
+    closeMcpStreams()
+    closeWorkspaceEventStreams()
     const closed = new Promise<void>((resolve) => {
       server.close(() => resolve())
     })
     server.closeIdleConnections()
+    server.closeAllConnections?.()
     await closed
     await lifecycle.removeControlIfOwned()
     clearTimeout(forceTimer)
     process.exit(0)
   }
+  activeShutdown = shutdown
   attachLifecycle(lifecycle, shutdown)
   desktopUpdates.attachRuntime({
     port: config.port,
@@ -251,6 +311,7 @@ async function main(): Promise<void> {
   // Копия сетевых досок на этом компьютере (6.2): первый проход — через
   // минуту после запуска, дальше раз в полчаса, и никогда поверх работы
   // человека с сетевыми досками (см. cloudMirror.ts).
+  startEditionAfterPublish()
 
   const mode = config.mockMode
     ? 'demo mode (CANAI_MOCK=1)'

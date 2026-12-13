@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { config } from './config.js'
 import { DurableFileMissingError, markRecoveryApplied, readDurableJson } from './durableJsonRecovery.js'
 import type { IncomingRef } from './refs.js'
 import type { GenerationRoute } from './generationGate.js'
 import type { CatalogModel } from './catalog.js'
 import { MAX_REVIEW_BATCHES } from '../../packages/project-context/media.js'
+import type { JobProgressStep } from '../../packages/prompt-chat/streaming.js'
 
 export type JobKind = 'image' | 'video' | 'text' | 'audio' | 'other'
 export type JobStatus = 'queued' | 'running' | 'done' | 'error'
@@ -20,6 +22,9 @@ export interface JobResult {
   text?: string
   seed?: number
   workspaceOperations?: Array<Record<string, unknown>>
+  scenarioGeneration?: import('../../packages/prompt-chat/scenarioGeneration.js').WorkspaceScenarioGeneration
+  /** Validated follow-up reply suggestions from a workspace assistant turn. */
+  actions?: import('../../packages/prompt-chat/actions.js').AssistantAction[]
 }
 
 /** Зарезервированная перед submit quote и уже загруженные cloud-референсы. */
@@ -33,6 +38,8 @@ export type JobTarget =
       placeholderId: string
       /** Нет у старых задач и означает local. */
       source?: 'local'
+      /** Задачи, запущенные внешним MCP-агентом, при авто-доставке помечают доску писателем 'mcp'. */
+      origin?: 'mcp'
     }
   | {
       /**
@@ -73,6 +80,10 @@ export type JobTarget =
     }
 
 export interface Job {
+  /** Private native executor media namespace; never accepted from an HTTP job body. */
+  workspaceMediaScope?: string
+  workspaceProjectId?: string
+  workspaceTaskId?: string
   id: string
   kind: JobKind
   prompt: string
@@ -81,6 +92,8 @@ export interface Job {
   params?: Record<string, unknown>
   status: JobStatus
   progressText?: string
+  partialReply?: string
+  progressSteps?: JobProgressStep[]
   result?: JobResult
   error?: string
   createdAt: number
@@ -233,6 +246,7 @@ function isJobTarget(value: unknown): value is JobTarget {
   if (value.kind === 'canvas') {
     return isShortId(value.placeholderId)
       && (value.source === undefined || value.source === 'local')
+      && (value.origin === undefined || value.origin === 'mcp')
   }
   if (!isShortId(value.conversationId)) return false
   if (value.kind === 'prompt-chat') {
@@ -279,6 +293,8 @@ function parseJob(value: unknown): Job | null {
   if (value.mediaReviewParent !== undefined && !isShortId(value.mediaReviewParent)) return null
   if (value.mediaReviewPhase !== undefined && value.mediaReviewPhase !== 'analysis' && value.mediaReviewPhase !== 'final') return null
   if (value.workspaceAgentTaskId !== undefined && !isShortId(value.workspaceAgentTaskId)) return null
+  if (value.workspaceMediaScope !== undefined && (typeof value.workspaceMediaScope !== 'string' || !/^[a-f0-9]{64}$/u.test(value.workspaceMediaScope))) return null
+  if(value.workspaceProjectId!==undefined&&!isShortId(value.workspaceProjectId)||value.workspaceTaskId!==undefined&&!isShortId(value.workspaceTaskId))return null
   if (value.deliveredAt !== undefined && !isFiniteNumber(value.deliveredAt)) return null
   if (value.deliveryFailures !== undefined && !isFiniteNumber(value.deliveryFailures)) return null
   if (value.recoveryAttempts !== undefined && !isFiniteNumber(value.recoveryAttempts)) return null
@@ -414,6 +430,36 @@ export class JobStore {
     return [...this.store.values()]
   }
 
+  /**
+   * Check the on-disk companion wrapper without requiring JobStore.restore().
+   * AgentHost restore runs earlier during startup, so an in-memory lookup
+   * would incorrectly classify a healthy wrapper as an orphan.
+   */
+  async hasWorkspaceTask(taskId: string, responseMessageId?: string): Promise<boolean> {
+    const matchesLiveWrapper = (job: Job) => {
+      // A delivered terminal wrapper must not relaunch a queued Host task
+      // left behind by a crash; recoverable error wrappers remain eligible so
+      // the paid-recovery ledger can resume without a second charge.
+      if (job.status === 'done' || job.cancelled || job.error === 'Cancelled' || job.error === 'отменено') return false
+      if (job.workspaceAgentTaskId !== taskId
+        && !(job.target?.kind === 'prompt-chat' && job.target.workspaceAgentTaskId === taskId)) return false
+      if (responseMessageId === undefined) return true
+      return job.target?.kind === 'prompt-chat' && job.target.responseMessageId === responseMessageId
+    }
+    if ([...this.store.values()].some(matchesLiveWrapper)) return true
+    let document: JobsDocument
+    try {
+      // AgentHost restore runs before JobStore.restore().  Use the same
+      // primary/backup recovery path as the normal restore so a valid backup
+      // cannot make a healthy wrapper look like an orphan.
+      document = (await readDurableJson({ file: this.file, label: 'jobs.json', parse: parseJobsDocument })).value
+    } catch (error) {
+      if (error instanceof DurableFileMissingError) return false
+      throw error
+    }
+    return document.jobs.some(matchesLiveWrapper)
+  }
+
   remove(id: string): void {
     const timer = this.expiryTimers.get(id)
     if (timer) clearTimeout(timer)
@@ -469,11 +515,12 @@ export class JobStore {
     // переписывает файл целиком.
     const snapshot: JobsDocument = {
       version: 1,
-      jobs: [...this.store.values()].map((job) =>
-        (job.status === 'done' || job.status === 'error') && !job.recoveryNeedsReview && job.refs.length > 0
-          ? { ...job, refs: [] }
-          : job,
-      ),
+      jobs: [...this.store.values()].map((job) => {
+        const { partialReply: _partialReply, progressSteps: _progressSteps, ...durable } = job
+        return (durable.status === 'done' || durable.status === 'error') && !durable.recoveryNeedsReview && durable.refs.length > 0
+          ? { ...durable, refs: [] }
+          : durable
+      }),
     }
     const contents = JSON.stringify(snapshot)
     this.writeChain = this.writeChain.catch(() => {}).then(async () => {
@@ -493,7 +540,18 @@ export class JobStore {
       const tmp = `${this.file}.${randomUUID()}.tmp`
       try {
         await fs.writeFile(tmp, contents, 'utf8')
-        await fs.rename(tmp, this.file)
+        // A Windows reader can briefly hold the destination without delete sharing.
+        // Retry only the atomic replacement; never resubmit the generation.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await fs.rename(tmp, this.file)
+            break
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code
+            if ((code !== 'EPERM' && code !== 'EBUSY') || attempt >= 5) throw error
+            await delay(20 * 2 ** attempt)
+          }
+        }
       } finally {
         await fs.rm(tmp, { force: true }).catch(() => {})
       }

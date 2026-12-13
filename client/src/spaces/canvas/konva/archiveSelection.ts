@@ -23,6 +23,10 @@ export function archiveSelection(store: CanvasStore, ids: string[]): number {
 // иначе только он сам.
 export function archiveTargets(store: CanvasStore, itemId?: string): string[] {
   const selected = store.getSelectedIds()
-  if (itemId && !(selected.has(itemId) && selected.size > 1)) return [itemId]
-  return [...selected].filter((id) => Boolean(store.getItem(id)))
+  const isArchivable = (id: string) => {
+    const item = store.getItem(id)
+    return Boolean(item && item.kind !== 'ink')
+  }
+  if (itemId && !(selected.has(itemId) && selected.size > 1)) return isArchivable(itemId) ? [itemId] : []
+  return [...selected].filter(isArchivable)
 }

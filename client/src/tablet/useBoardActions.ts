@@ -2,7 +2,13 @@ import { useCallback } from 'react'
 import { api } from '../api'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import type { CanvasItem, PinnedAsset } from '../spaces/canvas/konva/types'
-import { downloadItems, downloadMarkedAsZip } from '../spaces/canvas/konva/zipExport'
+import {
+  CloudExportConfirmationError,
+  CloudExportNotReadyError,
+  downloadItems,
+  downloadMarkedAsZip,
+  type CloudExportContext,
+} from '../spaces/canvas/konva/zipExport'
 import { runWithBoardLease } from '../spaces/canvas/konva/boardLeaseActions'
 import { useCatalogModels } from '../spaces/canvas/genOptions'
 import { assetToRef } from '../spaces/canvas/konva/assetRef'
@@ -13,10 +19,14 @@ import { viewportBounds } from './boardGestures'
 import { actionNeedsMutationLease, type InspectorAction } from './inspectorModel'
 import type { TabletEditor } from './TabletOverlays'
 import { tabletSystemMessage } from './tabletSystemMessage'
-import { useT } from '../i18n/context.js'
+import { useLocale, useT } from '../i18n/context.js'
+import { PLURAL_UNITS, pluralWord } from '../i18n/plural.js'
+import type { ProjectRef } from '../types'
+import { buildBoardItemLink } from '../projects/itemLink'
+import { copyText } from '../ui/ids'
 
 export function boardExportItems(items: CanvasItem[]): CanvasItem[] {
-  return items.filter((item) => item.kind !== 'link')
+  return items.filter((item) => item.kind !== 'link' && item.kind !== 'ink')
 }
 
 // Что делают кнопки инспектора и меню объекта.
@@ -28,6 +38,8 @@ export function boardExportItems(items: CanvasItem[]): CanvasItem[] {
 export function useBoardActions({
   store,
   projectId,
+  projectRef,
+  cloudExport,
   viewport,
   setEditor,
   setBusyNote,
@@ -35,12 +47,15 @@ export function useBoardActions({
 }: {
   store: CanvasStore
   projectId: string
+  projectRef?: ProjectRef
+  cloudExport?: CloudExportContext
   viewport(): { w: number; h: number }
   setEditor(editor: TabletEditor): void
   setBusyNote(note: string | null): void
   onUndo(): void
 }) {
   const t = useT()
+  const locale = useLocale()
   const { models } = useCatalogModels()
 
   const modelNameOf = useCallback(
@@ -69,7 +84,7 @@ export function useBoardActions({
   const exportMarked = useCallback(async (boardName: string) => {
     setBusyNote(t('Building archive…'))
     try {
-      const result = await downloadMarkedAsZip(store.getItems(), projectId)
+      const result = await downloadMarkedAsZip(store.getItems(), projectRef ?? { source: 'local', id: projectId }, undefined, cloudExport)
       setBusyNote(null)
       if (result.ok === 0) {
         notify({ kind: 'error', message: t('Could not build archive') })
@@ -79,15 +94,22 @@ export function useBoardActions({
         kind: 'success',
         message: t('In archive {0} {1}  of {2}', {
           0: result.ok,
-          1: t(Math.abs(result.ok) === 1 ? 'file' : 'files'),
+          1: pluralWord(locale, result.ok, PLURAL_UNITS.file),
           2: boardName,
         }),
       })
     } catch (error) {
       setBusyNote(null)
-      notify({ kind: 'error', message: tabletSystemMessage(error, t('Could not build archive')) })
+      notify({
+        kind: 'error',
+        message: error instanceof CloudExportNotReadyError
+          ? t(error.message)
+          : error instanceof CloudExportConfirmationError
+            ? t(error.message)
+            : tabletSystemMessage(error, t('Could not build archive')),
+      })
     }
-  }, [store, projectId, setBusyNote, t])
+  }, [store, projectId, projectRef, cloudExport, setBusyNote, t])
 
   const exportBoard = useCallback(async (boardName: string, selectedOnly = false) => {
     const items = boardExportItems(store.getItems().filter((item) => !selectedOnly || store.getSelectedIds().has(item.id)))
@@ -150,6 +172,7 @@ export function useBoardActions({
         store.duplicateSelected()
         return
       case 'pin': {
+        if (first.kind === 'ink' || first.kind === 'link') return
         const slot = nextFreeSlot(store)
         store.pinAsset({
           slot,
@@ -185,14 +208,29 @@ export function useBoardActions({
             notify({ kind: 'error', message: tabletSystemMessage(error, t('Could not download')) })
           })
         return
+      case 'copy-link': {
+        if (projectRef?.source !== 'cloud' || typeof window === 'undefined') return
+        const url = buildBoardItemLink(window.location.origin, projectId, first.id)
+        if (!url) {
+          notify({ kind: 'error', message: t('Could not copy link') })
+          return
+        }
+        void copyText(url).then((ok) => {
+          notify(ok
+            ? { kind: 'success', message: t('Link copied') }
+            : { kind: 'error', message: t('Could not copy link') })
+        })
+        return
+      }
       case 'archive':
         // ⚠️ Об успехе сообщаем ТОЛЬКО после настоящей правки: без аренды стор
         // молча возвращался, а «В архив: 1 объект» уже было сказано.
         runWithBoardLease(store, ids, () => {
           const moved = store.archiveItems(ids)
+          if (moved === 0) return
           notify({
             kind: 'success',
-            message: t('Archive: {0} {1}', { 0: moved, 1: t(Math.abs(moved) === 1 ? 'object' : 'objects') }),
+            message: t('Archive: {0} {1}', { 0: moved, 1: pluralWord(locale, moved, PLURAL_UNITS.object) }),
             action: { label: t('Undo'), run: onUndo },
           })
         })
@@ -202,13 +240,13 @@ export function useBoardActions({
           store.removeItems(ids)
           notify({
             kind: 'success',
-            message: t('Deleted: {0} {1}', { 0: ids.length, 1: t(Math.abs(ids.length) === 1 ? 'object' : 'objects') }),
+            message: t('Deleted: {0} {1}', { 0: ids.length, 1: pluralWord(locale, ids.length, PLURAL_UNITS.object) }),
             action: { label: t('Undo'), run: onUndo },
           })
         })
         return
     }
-  }, [store, setEditor, setBusyNote, onUndo, t])
+  }, [store, projectId, projectRef, setEditor, setBusyNote, onUndo, t])
 
   return { run, addTextInView, useAssetAsReference, exportMarked, exportBoard, modelNameOf, api }
 }

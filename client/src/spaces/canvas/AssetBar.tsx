@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { notify } from './toastBus'
-import { IconText, IconVideo } from '../../ui/icons'
+import { IconPlus, IconText, IconVideo } from '../../ui/icons'
 import type { CanvasStore } from './konva/canvasStore'
 import { measure } from './konva/importMedia'
 import { assetToRef } from './konva/assetRef'
@@ -21,6 +21,8 @@ export function AssetBar({ store }: { store: CanvasStore }) {
   useContentVersion(store)
   const [busySlot, setBusySlot] = useState<number | null>(null)
   const shelfRef = useRef<HTMLDivElement>(null)
+  const pickerRef = useRef<HTMLInputElement>(null)
+  const pickerSlotRef = useRef(0)
 
   useEffect(() => registerSaveForLaterOnboardingTarget(createAssetShelfTarget({
     pulse: () => showOnboardingTarget(shelfRef.current, { message: '' }),
@@ -76,7 +78,46 @@ export function AssetBar({ store }: { store: CanvasStore }) {
 
   function onSlotClick(slot: number): void {
     const asset = bySlot.get(slot)
-    if (asset) requestAddPromptAsset(assetToRef(asset))
+    if (asset) {
+      requestAddPromptAsset(assetToRef(asset))
+      return
+    }
+    if (busySlot !== null) return
+    pickerSlotRef.current = slot
+    pickerRef.current?.click()
+  }
+
+  async function onPickFile(e: React.ChangeEvent<HTMLInputElement>): Promise<void> {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !(file.type.startsWith('image/') || file.type.startsWith('video/'))) return
+    const slot = pickerSlotRef.current
+    setBusySlot(slot)
+    try {
+      const isImage = file.type.startsWith('image/')
+      const { w, h, readable } = await measure(file, isImage)
+      if (!readable) {
+        notify({ kind: 'error', message: t('"{0}" does not open: it is damaged or it is not what it looks like from the extension', { 0: file.name || 'file' }) })
+        return
+      }
+      const uploaded = await boardMediaUploader()(file)
+      store.pinAsset({
+        slot,
+        kind: isImage ? 'image' : 'video',
+        src: uploaded.url,
+        assetId: uploaded.assetId,
+        assetRevision: uploaded.assetRevision,
+        assetChecksum: uploaded.assetChecksum,
+        mime: uploaded.mime,
+        name: file.name || 'file',
+        width: w,
+        height: h,
+      })
+    } catch {
+      notify({ kind: 'error', message: t('Failed to add file to Assets. Try again.') })
+    } finally {
+      setBusySlot(null)
+    }
   }
 
   function onSlotContextMenu(slot: number, e: React.MouseEvent): void {
@@ -93,12 +134,20 @@ export function AssetBar({ store }: { store: CanvasStore }) {
 
         {t('Assets')}
       </div>
+      <input ref={pickerRef} type="file" accept="image/*,video/*" hidden onChange={(e) => void onPickFile(e)} />
       <div className="asset-slots-grid">
         {Array.from({ length: slotCount }, (_, slot) => {
           const asset = bySlot.get(slot)
           return (
             <div
               key={slot}
+              role="button"
+              tabIndex={0}
+              aria-label={
+                asset
+                  ? t('{0} — add to prompt', { 0: asset.name || asset.kind })
+                  : t('Asset slot {0}', { 0: slot + 1 })
+              }
               className={`asset-slot ${asset ? 'filled' : 'empty'} ${busySlot === slot ? 'busy' : ''}`}
               data-asset-slot={slot}
               title={
@@ -107,6 +156,15 @@ export function AssetBar({ store }: { store: CanvasStore }) {
                   : t('Drag an image/video from the canvas or file - it will be pinned here')
               }
               onClick={() => onSlotClick(slot)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onSlotClick(slot)
+                } else if ((e.key === 'Delete' || e.key === 'Backspace') && asset) {
+                  e.preventDefault()
+                  store.unpinAsset(slot)
+                }
+              }}
               onContextMenu={(e) => onSlotContextMenu(slot, e)}
               onDragOver={(e) => {
                 e.preventDefault()
@@ -130,7 +188,9 @@ export function AssetBar({ store }: { store: CanvasStore }) {
                   {asset.kind === 'video' && <IconVideo size={13} className="asset-badge" />}
                 </>
               ) : (
-                <span className="asset-slot-num">{slot + 1}</span>
+                <span className="asset-slot-num" title={t('Pin media to slot {0}', { 0: slot + 1 })}>
+                  <IconPlus size={14} aria-hidden="true" />
+                </span>
               )}
             </div>
           )

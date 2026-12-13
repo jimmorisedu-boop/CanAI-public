@@ -47,11 +47,14 @@ test('project context applies nested instruction precedence and scoped ignore ne
     await fs.symlink(outside, path.join(value.root, 'linked'), 'junction')
   } catch { /* symlink privileges may be disabled on CI */ }
   await fs.writeFile(path.join(value.root, 'README.md'), '# Readme')
+  await fs.writeFile(path.join(value.root, 'src', 'nested', 'photo.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
 
   const result = await value.context.execute(value.task, { path: 'src/nested' }, 'context-1') as any
   assert.deepEqual(result.instructions.map((row: any) => row.path), ['AGENTS.md', 'src/AGENTS.override.md', 'src/nested/AGENTS.md'])
   assert.ok((result.entries as Array<{ path: string }>).every(row => !/drop|skip|\.env/u.test(row.path)))
   assert.ok((result.entries as Array<{ path: string }>).every(row => !/binary|hardlink-visible|linked/u.test(row.path)))
+  assert.ok((result.entries as Array<{ path: string }>).some(row => row.path === 'src/nested/photo.jpg'))
+  assert.ok((result.documents as Array<{ path: string }>).every(row => row.path !== 'src/nested/photo.jpg'))
   assert.ok((result.entries as Array<{ path: string }>).some(row => row.path === 'src/nested/AGENTS.md'))
   assert.equal(result.refreshedAt, 1234)
 })

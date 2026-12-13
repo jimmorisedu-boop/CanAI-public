@@ -1,9 +1,12 @@
 import type { KeyboardEvent, RefObject } from 'react'
-import { IconText, IconVideo } from '../../ui/icons'
+import { IconFolder, IconImage, IconMacro, IconPin, IconText, IconVideo } from '../../ui/icons'
 import type { SelectionRef } from './konva/selection'
 import { shortText } from './RefChip'
 import { screenPreviewSrc } from './konva/screenPreview'
 import { useT } from '../../i18n/context.js'
+import { AssistantSlashMenu } from './AssistantSlashMenu'
+import type { AssistantSlashCommand } from './assistantSlashCommands'
+import type { MentionCandidate } from './assistantFileMentions'
 
 
 // id списка @-подсказки и его пунктов: поле ссылается на активный пункт через
@@ -28,6 +31,12 @@ export function PromptComposerField({
   mention,
   mentionList,
   mediaRefs,
+  slashCommands,
+  slashIndex = 0,
+  onSlashPick,
+  fileMentions,
+  fileMentionIndex = 0,
+  onFileMentionPick,
   onChange,
   onCaretMove,
   onFocus,
@@ -45,6 +54,12 @@ export function PromptComposerField({
   mentionList: SelectionRef[]
   // полный набор медиа-референсов: по нему считается номер @n
   mediaRefs: SelectionRef[]
+  slashCommands?: readonly AssistantSlashCommand[]
+  slashIndex?: number
+  onSlashPick?(command: AssistantSlashCommand): void
+  fileMentions?: readonly MentionCandidate[]
+  fileMentionIndex?: number
+  onFileMentionPick?(candidate: MentionCandidate): void
   onChange(value: string, selectionStart: number, selectionEnd: number): void
   onCaretMove(value: string, selectionStart: number, selectionEnd: number): void
   onFocus(): void
@@ -55,9 +70,53 @@ export function PromptComposerField({
 }) {
   const t = useT()
   const open = mention !== null && mentionList.length > 0
+  const slashOpen = !open && Boolean(slashCommands && slashCommands.length > 0)
+  const fileMentionOpen = !open && !slashOpen && Boolean(fileMentions && fileMentions.length > 0)
 
   return (
     <div className="prompt-input-wrap">
+      {slashOpen && slashCommands && onSlashPick && (
+        <AssistantSlashMenu
+          commands={slashCommands}
+          activeIndex={slashIndex}
+          onSelect={onSlashPick}
+        />
+      )}
+      {fileMentionOpen && fileMentions && onFileMentionPick && (
+        <div className="mention-popup codex-file-mentions" role="listbox" aria-label={t('Project references')}>
+          <div className="mention-hint" role="presentation">{t('Reference a board item or file')}</div>
+          {fileMentions.map((candidate, index) => (
+            <button
+              key={candidate.id}
+              type="button"
+              role="option"
+              aria-selected={index === fileMentionIndex}
+              tabIndex={-1}
+              className={`mention-item ${index === fileMentionIndex ? 'active' : ''}`}
+              onMouseDown={(event) => {
+                event.preventDefault()
+                onFileMentionPick(candidate)
+              }}
+            >
+              <span className="mention-icon">
+                {candidate.kind === 'kit'
+                  ? <IconPin size={14} />
+                  : candidate.kind === 'macro'
+                    ? <IconMacro size={14} />
+                    : candidate.kind === 'file'
+                      ? <IconFolder size={14} />
+                      : candidate.detail === 'image'
+                        ? <IconImage size={14} />
+                        : candidate.detail === 'video'
+                          ? <IconVideo size={14} />
+                          : <IconText size={14} />}
+              </span>
+              <span className="mention-label">{shortText(candidate.label, 38)}</span>
+              {candidate.detail && <span className="codex-mention-detail">{shortText(candidate.detail, 24)}</span>}
+            </button>
+          ))}
+        </div>
+      )}
       <textarea
         ref={textareaRef}
         rows={2}

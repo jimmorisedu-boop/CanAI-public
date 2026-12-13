@@ -14,10 +14,16 @@ export function ComparePanelsView({
   items,
   labels,
   showOptions = true,
+  playbackTimeRef,
+  muted = false,
+  onMutedChange,
 }: {
   items: CanvasItem[]
   labels: string[]
   showOptions?: boolean
+  playbackTimeRef?: React.MutableRefObject<number>
+  muted?: boolean
+  onMutedChange?: (muted: boolean) => void
 }) {
   const t = useT()
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
@@ -28,7 +34,12 @@ export function ComparePanelsView({
 
   const videoCount = items.filter((item) => item.kind === 'video').length
   const canAlternate = videoCount === 2
-  const player = useComparePlayer(videoRefs, items)
+  const pairKey = items.map((item) => item.id).join(':')
+  const player = useComparePlayer(videoRefs, pairKey, undefined, {
+    timeRef: playbackTimeRef,
+    muted,
+    onMutedChange,
+  })
   // здесь пробел принадлежит плееру: своего режима «Переключение» у панелей нет
   useComparePlayerSpace(player.togglePlay, videoCount > 0)
 
@@ -52,8 +63,9 @@ export function ComparePanelsView({
                       videoRefs.current[slot] = el
                     }}
                     src={item.src}
+                    muted={player.muted}
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                   />
                 ) : (
                   <img src={item.src} alt="" draggable={false} />
@@ -72,6 +84,8 @@ export function ComparePanelsView({
         rate={player.rate}
         alternate={player.alternate}
         canAlternate={canAlternate}
+        muted={player.muted}
+        onToggleMute={player.toggleMute}
         showOptions={showOptions}
         onToggle={player.togglePlay}
         onSeek={player.seek}
@@ -80,7 +94,7 @@ export function ComparePanelsView({
         extra={
           zoomed ? (
             <button className="compare-zoom-reset inline" onClick={reset}>
-              Reset zoom
+              {t('Reset zoom')}
             </button>
           ) : null
         }

@@ -4,8 +4,9 @@ import { isWorkspaceChatTaskView } from '../../packages/workspace-tasks/contract
 // корректным индексом и мета-записью. Вынесено из promptChatStorage — там это
 // лежало вперемешку с работой с диском и самим репозиторием на 1035 строк.
 //
-// Здесь же живёт священный запрет на base64: containsInlineData не пускает в
-// историю ни одну строку data:, иначе разговор раздувал бы файл проекта.
+// Здесь же живёт запрет на inline media: он относится к адресным полям
+// вложений/референсов, а не к обычному тексту сообщения.  Вопрос вроде
+// «что означает литерал data: в коде?» должен оставаться обычной историей.
 import {
   EMPTY_PROMPT_CHAT_CONTEXT,
   type PromptChatAttachment,
@@ -28,6 +29,8 @@ export const MAX_TEXT = 12_000
 // The shared prompt-chat parser keeps at most ten suggestions.  V2 storage
 // must accept that same package, otherwise a valid answer disappears on append.
 const MAX_PROMPTS = 10
+const MAX_GENERATION_ACTIONS = 16
+const MAX_ANCILLARY_ACTIONS = 6
 
 export function emptyIndex(): PromptChatIndexV2 {
   return {
@@ -48,13 +51,58 @@ export function isNotFound(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT'
 }
 
+const MEDIA_FIELD_NAMES = new Set([
+  'src', 'sources', 'source', 'ref', 'refs', 'url', 'urls',
+  'mediasrc', 'mediaurl', 'previewsrc', 'sourcesrc',
+  'imageurl', 'imageurls', 'videourl', 'videourls', 'audiourl', 'audiourls',
+  'image_url', 'image_urls', 'video_url', 'video_urls', 'audio_url', 'audio_urls',
+])
+
+const INLINE_MEDIA_FIELD_RE = /(?:data:|;base64,)/iu
+
+/**
+ * Reject inline media only when it is carried by a media/source field.
+ * Ordinary user text is intentionally not inspected: `data:` and `;base64,`
+ * are useful literals in code, YAML and HTTP explanations.
+ */
 export function containsInlineData(value: unknown): boolean {
-  try {
-    const serialized = JSON.stringify(value).toLowerCase()
-    return serialized.includes('data:') || serialized.includes(';base64,')
-  } catch {
-    return true
+  const active = new WeakSet<object>()
+  const visit = (current: unknown, mediaField = false): boolean => {
+    if (typeof current === 'string') return mediaField && INLINE_MEDIA_FIELD_RE.test(current)
+    if (!current || typeof current !== 'object') return false
+    if (active.has(current)) return true
+    active.add(current)
+    try {
+      if (Array.isArray(current)) return current.some((item) => visit(item, mediaField))
+      return Object.entries(current).some(([key, item]) => (
+        visit(item, MEDIA_FIELD_NAMES.has(key.toLowerCase()))
+      ))
+    } finally {
+      active.delete(current)
+    }
   }
+  return visit(value)
+}
+
+const INLINE_MEDIA_URL_RE = /data:[^\s"'<>]*;base64,[A-Za-z0-9+/=]+/iu
+
+/** Strict whole-value check used for structured compaction responses. */
+export function containsInlineMediaUrl(value: unknown): boolean {
+  const active = new WeakSet<object>()
+  const visit = (current: unknown): boolean => {
+    if (typeof current === 'string') return INLINE_MEDIA_URL_RE.test(current)
+    if (!current || typeof current !== 'object') return false
+    if (active.has(current)) return true
+    active.add(current)
+    try {
+      return Array.isArray(current)
+        ? current.some(visit)
+        : Object.values(current).some(visit)
+    } finally {
+      active.delete(current)
+    }
+  }
+  return visit(value)
 }
 
 export function isAttachment(value: unknown): value is PromptChatAttachment {
@@ -65,6 +113,7 @@ export function isAttachment(value: unknown): value is PromptChatAttachment {
     && (raw.kind === 'image' || raw.kind === 'video' || raw.kind === 'text' || raw.kind === 'audio')
     && typeof raw.label === 'string'
     && raw.label.length <= 500
+    && (raw.kind !== 'audio' || typeof raw.src === 'string')
     && (raw.src === undefined || (
       typeof raw.src === 'string'
       && raw.src.startsWith('/media/')
@@ -90,6 +139,9 @@ export function isMessage(value: unknown): value is PromptChatMessageV2 {
     || raw.createdAt < 0
   ) return false
   if (raw.boardMemoryEnabled !== undefined && typeof raw.boardMemoryEnabled !== 'boolean') return false
+  if (raw.assistantMode !== undefined && raw.assistantMode !== 'act' && raw.assistantMode !== 'plan') return false
+  if (raw.effort !== undefined && raw.effort !== 'low' && raw.effort !== 'medium' && raw.effort !== 'high') return false
+  if (raw.completedAt !== undefined && (typeof raw.completedAt !== 'number' || !Number.isFinite(raw.completedAt) || raw.completedAt < 0)) return false
   if (raw.workspaceAgent !== undefined && typeof raw.workspaceAgent !== 'boolean') return false
   if (raw.workspaceChecksEnabled !== undefined && typeof raw.workspaceChecksEnabled !== 'boolean') return false
   if (raw.workspaceTask !== undefined && !isWorkspaceChatTaskView(raw.workspaceTask)) return false
@@ -122,6 +174,7 @@ export function isMessage(value: unknown): value is PromptChatMessageV2 {
     return false
   }
   if (raw.reply !== undefined && (typeof raw.reply !== 'string' || raw.reply.length > MAX_TEXT)) return false
+  if (raw.truncated !== undefined && typeof raw.truncated !== 'boolean') return false
   if (raw.attachments !== undefined && (
     !Array.isArray(raw.attachments)
     || raw.attachments.length > 8
@@ -140,7 +193,17 @@ export function isMessage(value: unknown): value is PromptChatMessageV2 {
       && Boolean(item.prompt.trim())
     ))
   )) return false
-  if (raw.actions !== undefined && (!Array.isArray(raw.actions) || raw.actions.length > 6 || parseAssistantActions(raw.actions).length !== raw.actions.length)) return false
+  if (raw.actions !== undefined) {
+    if (!Array.isArray(raw.actions) || raw.actions.length > MAX_GENERATION_ACTIONS + MAX_ANCILLARY_ACTIONS) return false
+    let generationActions = 0
+    let ancillaryActions = 0
+    for (const action of raw.actions) {
+      if (action && typeof action === 'object' && !Array.isArray(action) && (action as { kind?: unknown }).kind === 'prepare-generation') generationActions++
+      else ancillaryActions++
+    }
+    if (generationActions > MAX_GENERATION_ACTIONS || ancillaryActions > MAX_ANCILLARY_ACTIONS
+      || parseAssistantActions(raw.actions).length !== raw.actions.length) return false
+  }
   if (raw.referenceNotes !== undefined && (
     !Array.isArray(raw.referenceNotes)
     || raw.referenceNotes.length > 8
@@ -176,6 +239,21 @@ export function isDraft(value: unknown): value is PromptChatDraft {
 export function validateIndex(value: unknown): PromptChatIndexV2 {
   if (!value || typeof value !== 'object') throw new Error('prompt-chat: corrupted index.json')
   const raw = value as Partial<PromptChatIndexV2>
+  const validSummary = (value: unknown): value is PromptChatSummary => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+    const summary = value as Partial<PromptChatSummary>
+    return typeof summary.id === 'string'
+      && ID_RE.test(summary.id)
+      && typeof summary.title === 'string'
+      && summary.title.length <= 200
+      && typeof summary.createdAt === 'number'
+      && Number.isFinite(summary.createdAt)
+      && typeof summary.updatedAt === 'number'
+      && Number.isFinite(summary.updatedAt)
+      && typeof summary.preview === 'string'
+      && summary.preview.length <= 200
+      && (summary.attention === 'idle' || summary.attention === 'running' || summary.attention === 'unread' || summary.attention === 'error')
+  }
   if (
     raw.version !== 2
     || !Number.isInteger(raw.revision)
@@ -184,6 +262,7 @@ export function validateIndex(value: unknown): PromptChatIndexV2 {
       typeof raw.activeConversationId !== 'string' || !ID_RE.test(raw.activeConversationId)
     ))
     || !Array.isArray(raw.conversations)
+    || !raw.conversations.every(validSummary)
     || typeof raw.hasTrash !== 'boolean'
     || (raw.boardMemoryEnabled !== undefined && typeof raw.boardMemoryEnabled !== 'boolean')
   ) throw new Error('prompt-chat: corrupted index.json')

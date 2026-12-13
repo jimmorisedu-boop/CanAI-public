@@ -10,7 +10,7 @@ import type {
 import { AGENT_MAX_MESSAGE_BYTES } from '../../../packages/agent-protocol/index.js'
 import { logNote } from '../log.js'
 import type { AgentTaskRecord } from './types.js'
-import type { AgentProtocolValidator } from './validation.js'
+import { AgentProtocolError, type AgentProtocolValidator } from './validation.js'
 import type { ManagedProcess } from './host-process.js'
 
 export interface SafeEnvironmentOptions {
@@ -42,7 +42,11 @@ export function safeEnvironment(
 
 export function writeAgentEnvelope(validator: AgentProtocolValidator, managed: ManagedProcess, message: AgentEnvelope): void {
   try { validator.assertEnvelope(message, 'host-to-agent') } catch (error) {
-    logNote('agent-protocol', error instanceof Error ? error.message : String(error))
+    const summary = error instanceof Error ? error.message : String(error)
+    const issues = error instanceof AgentProtocolError && error.issues.length > 0
+      ? ` (${error.issues.slice(0, 3).map(issue => `${issue.instancePath || '/'}: ${issue.message ?? issue.keyword ?? 'invalid'}`).join('; ')})`
+      : ''
+    logNote('agent-protocol', `${message.type}: ${summary}${issues}`)
     return
   }
   if (!managed.closing && !managed.child.stdin.destroyed) {
@@ -137,20 +141,24 @@ function compactResumeResult(tool: string, result: unknown): Record<string, unkn
  * Operation IDs and write receipts stay intact; preserveResult keeps the full
  * body when the checkpoint still needs to consume an operation result. */
 export function wireReceipt(receipt: AgentTaskRecord['receipts'][number], options: { compactContext?: boolean; compactResume?: boolean; preserveResult?: boolean } = {}): Record<string, unknown> {
-  const result = options.preserveResult
-    ? receipt.result
-    : options.compactResume
-      ? compactResumeResult(receipt.tool, receipt.result)
-      : options.compactContext && receipt.tool === 'workspace.project_context'
-        ? compactContextResult(receipt.result)
-        : receipt.result
+  const hasErrorStatus = receipt.status === 'failed' || receipt.status === 'uncertain'
+  const result = hasErrorStatus
+    ? undefined
+    : options.preserveResult
+      ? receipt.result
+      : options.compactResume
+        ? compactResumeResult(receipt.tool, receipt.result)
+        : options.compactContext && receipt.tool === 'workspace.project_context'
+          ? compactContextResult(receipt.result)
+          : receipt.result
   return {
     operationId: receipt.operationId,
     tool: receipt.tool,
     receiptId: receipt.receiptId,
     status: receipt.status,
-    ...(result ? { result } : {}),
-    ...(receipt.error ? { error: receipt.error } : {}),
+    ...(hasErrorStatus
+      ? { error: receipt.error ?? { code: 'HOST_ERROR', message: 'Tool operation failed', retryable: false } }
+      : { ...(result ? { result } : {}) }),
   }
 }
 

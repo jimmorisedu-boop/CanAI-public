@@ -9,6 +9,7 @@ import {
   AssistantTaskChanges,
   isTaskChangeOperation,
   retainTaskChangeRequestId,
+  runSingleFlight,
   uniqueTaskChangeFiles,
   uniqueTaskChangePaths,
 } from './AssistantTaskChanges'
@@ -70,13 +71,13 @@ test('group task review is gated on a durable terminal task and local receipts',
     task={task({ state: 'running' })}
     operations={operations}
   />), '')
-  assert.equal(renderToStaticMarkup(<AssistantTaskChanges
+  assert.match(renderToStaticMarkup(<AssistantTaskChanges
     projectId="cloud:team"
     conversationId="conversation-1"
     messageId="message-1"
     task={task()}
     operations={operations}
-  />), '')
+  />), /Review task changes/)
 })
 
 test('uncertain group mutations retain request identity but clear a real conflict', () => {
@@ -85,6 +86,27 @@ test('uncertain group mutations retain request identity but clear a real conflic
   assert.equal(retainTaskChangeRequestId({ status: 409, code: 'WORKSPACE_TASK_CHANGES_BUSY' }), true)
   assert.equal(retainTaskChangeRequestId({ status: 409, code: 'WORKSPACE_TASK_CHANGE_CONFLICT' }), false)
   assert.equal(retainTaskChangeRequestId({ status: 404 }), false)
+})
+
+test('task review loading is single-flight when StrictMode invokes it twice', async () => {
+  const slot: { current: Promise<number> | null } = { current: null }
+  let calls = 0
+  let resolve!: (value: number) => void
+  const pending = new Promise<number>(done => { resolve = done })
+  const start = () => { calls += 1; return pending }
+
+  const first = runSingleFlight(slot, start)
+  const second = runSingleFlight(slot, start)
+  assert.equal(first, second)
+  assert.equal(calls, 1)
+
+  resolve(7)
+  assert.equal(await first, 7)
+  await Promise.resolve()
+  assert.equal(slot.current, null)
+
+  const recovered = runSingleFlight(slot, () => Promise.resolve(8))
+  assert.equal(await recovered, 8)
 })
 
 test('the grouped contract can expose file status, checksums, bounded lines and action history', () => {

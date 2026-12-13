@@ -1,18 +1,16 @@
-import React, {useMemo,useRef,useState} from 'react'
+import React, {useRef,useState} from 'react'
 import type {ContentPackageReview} from '../../../../packages/workspace-changes/contentPackage'
-import {createAgentHostClient} from './agents/agentHostClient'
+import {decideWorkspaceReview,type WorkspaceReviewLocation} from './assistantWorkspaceReview'
 import {newId} from '../../ui/ids'
 import {useT} from '../../i18n/context'
 
-export function AssistantContentPackageReview({taskId,review}:{taskId:string;review:ContentPackageReview}){
-  const t=useT(),client=useMemo(()=>createAgentHostClient(),[]),requestId=useRef(newId()),[busy,setBusy]=useState(false),[error,setError]=useState('')
+export function AssistantContentPackageReview({taskId,review,...location}:{taskId:string;review:ContentPackageReview}&WorkspaceReviewLocation){
+  const t=useT(),requestId=useRef(newId()),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const targets=review.edit?.targets
   async function decide(decision:'approved'|'rejected'){
     if(busy)return;setBusy(true);setError('')
     try{
-      const task=await client.getTask(taskId),current=task.reviews.find(r=>r.reviewId===review.reviewId&&r.revision===review.revision&&r.status==='pending'&&r.stageId==='workspace-content-package')
-      if(!current)throw Error(t('The image review changed. Refresh it before approving.'))
-      await client.decideReview(taskId,review.reviewId,{requestId:requestId.current,expectedRevision:task.revision,reviewId:review.reviewId,revision:review.revision,decision,comment:decision==='rejected'?'Content package declined by the user.':'',answers:{}})
+      await decideWorkspaceReview(location,'contentPackageReview',review,requestId.current,decision,decision==='rejected'?'Content package declined by the user.':'')
     }catch(reason){setError(reason instanceof Error?reason.message:String(reason))}finally{setBusy(false)}
   }
   return <section aria-label={t('Review content package')}>

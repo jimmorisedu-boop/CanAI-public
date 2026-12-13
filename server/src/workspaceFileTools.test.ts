@@ -125,9 +125,13 @@ test('root list/search and bounded directory enumeration stay available', async 
   const value = await fixture()
   t.after(() => cleanup(value))
   const { tools, projectId, external } = value
+  await fs.writeFile(path.join(external, 'notes.md'), '# root note', 'utf8')
   const rootList = await tools.execute(projectId, 'workspace.list', {}, 'list-root')
   assert.equal(rootList.path, '.')
+  assert.ok((rootList.entries as Array<Record<string, unknown>>).some(entry => entry.path === 'CanAI' && entry.type === 'directory'))
   assert.ok((rootList.entries as Array<Record<string, unknown>>).some(entry => String(entry.path).endsWith('.md')))
+  const materialsList = await tools.execute(projectId, 'workspace.list', { path: 'CanAI/Materials' }, 'list-materials')
+  assert.ok((materialsList.entries as Array<Record<string, unknown>>).some(entry => String(entry.path).endsWith('.md')))
   for (let index = 0; index < 6; index++) await fs.writeFile(path.join(external, `bounded-${index}.txt`), `needle-${index}`, 'utf8')
   const listed = await tools.execute(projectId, 'workspace.list', { maxEntries: 2 }, 'list-bounded')
   assert.equal((listed.entries as unknown[]).length, 2)
@@ -252,8 +256,8 @@ test('path traversal, absolute paths, hidden service files and parent links are 
   const value = await fixture()
   t.after(() => cleanup(value))
   const { tools, projectId, root } = value
-  for (const [index, pathValue] of ['../outside.txt', 'C:\\outside.txt', '\\\\server\\share\\outside.txt', '.secret', '.canai-project-folder.json'].entries()) {
-    await expectCode(() => tools.execute(projectId, 'workspace.read_text', { path: pathValue }, `bad-${index}`), pathValue === '.secret' || pathValue.startsWith('.canai') ? 'WORKSPACE_FILE_PROTECTED' : 'WORKSPACE_FILE_PATH_INVALID')
+  for (const [index, pathValue] of ['../outside.txt', 'C:\\outside.txt', '\\\\server\\share\\outside.txt', '.secret', '.canai-project-folder.json', 'CanAI/.canai-project-folder.json'].entries()) {
+    await expectCode(() => tools.execute(projectId, 'workspace.read_text', { path: pathValue }, `bad-${index}`), pathValue === '.secret' || pathValue.includes('.canai') ? 'WORKSPACE_FILE_PROTECTED' : 'WORKSPACE_FILE_PATH_INVALID')
   }
   const outside = path.join(root, 'outside')
   await fs.mkdir(outside)
@@ -291,10 +295,10 @@ test('recreated root with the same sentinel is rejected by physical identity pin
   t.after(() => cleanup(value))
   const { tools, service, projectId, external } = value
   const binding = await service.captureBinding(projectId)
-  const marker = await fs.readFile(path.join(external, '.canai-project-folder.json'), 'utf8')
+  const marker = await fs.readFile(path.join(external, 'CanAI', '.canai-project-folder.json'), 'utf8')
   await fs.rm(external, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 })
-  await fs.mkdir(external)
-  await fs.writeFile(path.join(external, '.canai-project-folder.json'), marker, 'utf8')
+  await fs.mkdir(path.join(external, 'CanAI'), { recursive: true })
+  await fs.writeFile(path.join(external, 'CanAI', '.canai-project-folder.json'), marker, 'utf8')
   await expectCode(() => tools.execute(projectId, 'workspace.list', {}, 'recreated-root', binding), 'WORKSPACE_FOLDER_REBOUND')
 })
 
@@ -578,5 +582,98 @@ test('an interrupted group resumes from durable per-path progress', async t => {
   assert.equal(recovered.status, 'undone')
   assert.equal(await fs.readFile(path.join(external, 'interrupt-a.txt'), 'utf8'), 'a0')
   assert.equal(await fs.readFile(path.join(external, 'interrupt-b.txt'), 'utf8'), 'b0')
+})
+
+function buildStoredZip(entries: Record<string, string | Buffer>): Buffer {
+  const local: Buffer[] = []
+  const central: Buffer[] = []
+  let offset = 0
+  for (const [name, content] of Object.entries(entries)) {
+    const nameBytes = Buffer.from(name, 'utf8')
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')
+    const header = Buffer.alloc(30)
+    header.writeUInt32LE(0x04034b50, 0)
+    header.writeUInt16LE(0, 8)
+    header.writeUInt32LE(data.length, 18)
+    header.writeUInt32LE(data.length, 22)
+    header.writeUInt16LE(nameBytes.length, 26)
+    const dir = Buffer.alloc(46)
+    dir.writeUInt32LE(0x02014b50, 0)
+    dir.writeUInt16LE(0, 10)
+    dir.writeUInt32LE(data.length, 20)
+    dir.writeUInt32LE(data.length, 24)
+    dir.writeUInt16LE(nameBytes.length, 28)
+    dir.writeUInt32LE(offset, 42)
+    local.push(Buffer.concat([header, nameBytes, data]))
+    central.push(Buffer.concat([dir, nameBytes]))
+    offset += header.length + nameBytes.length + data.length
+  }
+  const directory = Buffer.concat(central)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(central.length, 8)
+  eocd.writeUInt16LE(central.length, 10)
+  eocd.writeUInt32LE(directory.length, 12)
+  eocd.writeUInt32LE(offset, 16)
+  return Buffer.concat([...local, directory, eocd])
+}
+
+test('workspace.read_text extracts slides, notes, labels and redacts secrets from PPTX files over 4 MB', async t => {
+  const value = await fixture()
+  t.after(() => cleanup(value))
+  const { tools, projectId, external } = value
+  const rel = (id: string, type: string, target: string, mode = '') =>
+    `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"${mode ? ` TargetMode="${mode}"` : ''}/>`
+  const pptx = buildStoredZip({
+    'ppt/presentation.xml': '<p:presentation><p:sldIdLst><p:sldId r:id="s1"/></p:sldIdLst></p:presentation>',
+    'ppt/_rels/presentation.xml.rels': `<Relationships>${rel('s1', 'slide', 'slides/slide1.xml')}</Relationships>`,
+    'ppt/slides/slide1.xml': '<p:sld><p:cSld><p:spTree><p:sp><a:t>Brief line one sk-proj-abcdefghijklmnopqrstuvwxyz12345</a:t><a:hlinkClick r:id="ext1"/></p:sp><p:pic><p:nvPicPr><p:cNvPr id="2" name="Hero Bottle"/></p:nvPicPr><p:blipFill><a:blip r:embed="img1"/></p:blipFill></p:pic></p:spTree></p:cSld></p:sld>',
+    'ppt/slides/_rels/slide1.xml.rels': `<Relationships>${rel('img1', 'image', '../media/hero.png')}${rel('note1', 'notesSlide', '../notesSlides/notesSlide1.xml')}${rel('ext1', 'hyperlink', 'https://example.com/brief', 'External')}</Relationships>`,
+    'ppt/notesSlides/notesSlide1.xml': '<p:notes><a:t>Keep bottle centered on frame</a:t></p:notes>',
+    'ppt/media/hero.png': Buffer.from('89504e470d0a1a0a0000', 'hex'),
+    'ppt/media/padding.bin': Buffer.alloc(4_500_000, 0x41),
+  })
+  assert.ok(pptx.length > 4 * 1024 * 1024)
+  await fs.writeFile(path.join(external, 'brief-deck.pptx'), pptx)
+
+  const read = await tools.execute(projectId, 'workspace.read_text', { path: 'brief-deck.pptx' }, 'read-pptx-full')
+  assert.equal(read.extractedFrom, 'pptx')
+  assert.equal(read.bytes, pptx.length)
+  const text = String(read.text)
+  assert.match(text, /Presentation: brief-deck\.pptx/u)
+  assert.match(text, /Brief line one/u)
+  assert.match(text, /\[REDACTED API KEY\]/u)
+  assert.doesNotMatch(text, /sk-proj-/u)
+  assert.match(text, /Keep bottle centered on frame/u)
+  assert.match(text, /hero\.png/u)
+  assert.match(text, /Hero Bottle/u)
+  assert.match(text, /example\.com/u)
+
+  const sliced = await tools.execute(projectId, 'workspace.read_text', { path: 'brief-deck.pptx', startLine: 3, endLine: 4, maxChars: 60 }, 'read-pptx-slice')
+  assert.equal(sliced.extractedFrom, 'pptx')
+  assert.equal(sliced.startLine, 3)
+  assert.equal(sliced.endLine, 4)
+  assert.equal(sliced.truncated, true)
+})
+
+test('workspace.read_text extracts DOCX text while still rejecting oversized plain text, binaries and corrupt PPTX', async t => {
+  const value = await fixture()
+  t.after(() => cleanup(value))
+  const { tools, projectId, external } = value
+  const docx = buildStoredZip({
+    'word/document.xml': '<w:document><w:body><w:p><w:r><w:t>Docx requirement line</w:t></w:r></w:p></w:body></w:document>',
+  })
+  await fs.writeFile(path.join(external, 'notes.docx'), docx)
+  await fs.writeFile(path.join(external, 'oversized.txt'), Buffer.alloc(4 * 1024 * 1024 + 10, 0x41))
+  await fs.writeFile(path.join(external, 'raw.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]))
+  await fs.writeFile(path.join(external, 'corrupt.pptx'), Buffer.from('not a zip archive', 'utf8'))
+
+  const readDocx = await tools.execute(projectId, 'workspace.read_text', { path: 'notes.docx' }, 'read-docx')
+  assert.equal(readDocx.extractedFrom, 'docx')
+  assert.match(String(readDocx.text), /Docx requirement line/u)
+
+  await expectCode(() => tools.execute(projectId, 'workspace.read_text', { path: 'oversized.txt' }, 'read-oversized-txt'), 'WORKSPACE_FILE_TOO_LARGE')
+  await expectCode(() => tools.execute(projectId, 'workspace.read_text', { path: 'raw.bin' }, 'read-raw-bin'), 'WORKSPACE_FILE_BINARY_UNSUPPORTED')
+  await expectCode(() => tools.execute(projectId, 'workspace.read_text', { path: 'corrupt.pptx' }, 'read-corrupt-pptx'), 'WORKSPACE_FILE_BINARY_UNSUPPORTED')
 })
 

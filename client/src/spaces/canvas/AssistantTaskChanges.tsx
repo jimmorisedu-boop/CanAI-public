@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkspaceFileChangeView } from '../../../../packages/workspace-changes/contract.js'
 import type { WorkspaceTaskChangesView } from '../../../../packages/workspace-changes/taskContract.js'
 import type { WorkspaceChatTaskView } from '../../../../packages/workspace-tasks/contract.js'
@@ -77,6 +77,18 @@ export function uniqueTaskChangeFiles(files: readonly WorkspaceFileChangeView[])
   })
 }
 
+/** Share an in-flight request so repeated UI triggers cannot race the board. */
+export function runSingleFlight<T>(slot: { current: Promise<T> | null }, start: () => Promise<T>): Promise<T> {
+  if (slot.current) return slot.current
+  const request = start()
+  slot.current = request
+  const clear = () => {
+    if (slot.current === request) slot.current = null
+  }
+  void request.then(clear, clear)
+  return request
+}
+
 export function AssistantTaskChanges({
   projectId,
   conversationId,
@@ -93,8 +105,10 @@ export function AssistantTaskChanges({
   const [conflict, setConflict] = useState('')
   const [busy, setBusy] = useState<ChangeAction | 'loading' | null>(null)
   const requestIds = useRef<Record<string, string>>({})
+  const loadChangesRequest = useRef<Promise<void> | null>(null)
+  const reviewWasExpanded = useRef(false)
 
-  const loadChanges = useCallback(async () => {
+  const loadChanges = useCallback(() => runSingleFlight(loadChangesRequest, async () => {
     setState('loading')
     setBusy('loading')
     setError('')
@@ -122,15 +136,15 @@ export function AssistantTaskChanges({
     } finally {
       setBusy(current => current === 'loading' ? null : current)
     }
-  }, [conversationId, messageId, projectId, t])
+  }), [conversationId, messageId, projectId, t])
 
-  const toggleReview = () => {
-    setExpanded(current => {
-      const next = !current
-      if (next) void loadChanges()
-      return next
-    })
-  }
+  useEffect(() => {
+    const wasExpanded = reviewWasExpanded.current
+    reviewWasExpanded.current = expanded
+    if (expanded && !wasExpanded) void loadChanges()
+  }, [expanded, loadChanges])
+
+  const toggleReview = () => setExpanded(current => !current)
 
   const runAction = async (action: ChangeAction,itemId?:string) => {
     if (!view || busy || !isWorkspaceTaskTerminal(task.state)) return
@@ -205,7 +219,7 @@ export function AssistantTaskChanges({
   // A group mutation is only meaningful for a local, durable terminal task.
   // Older messages keep their per-file controls but do not gain a speculative
   // task-level action.
-  if (!projectId || projectId.startsWith('cloud:') || !conversationId || !task.taskId
+  if (!projectId || !conversationId || !task.taskId
     || !isWorkspaceTaskTerminal(task.state) || (!operations.some(isTaskChangeOperation) && !task.canvasItemIds?.length && !task.filesystemChanges)) return null
 
   const files = view ? uniqueTaskChangeFiles(view.files) : []

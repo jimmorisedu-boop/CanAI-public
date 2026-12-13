@@ -1,3 +1,5 @@
+import {recoverablePackageColourPlan} from './workspace-package-plan-recovery.js'
+import {hash as planHash} from './host-shared.js'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -84,6 +86,26 @@ async function registerInstalledDemo(fixture: Awaited<ReturnType<typeof createFi
   await fixture.packages.registerInstalled({
     installationId, root, packageSha: tree.packageSha, status: 'ready',
     source: { kind: 'git', canonicalUrl: 'https://github.com/acme/demo-agent', requestedRef: 'main', resolvedSha: 'a'.repeat(40) },
+    runtime: { ...runtime, kind: 'node' },
+  })
+  return { root, installationId, packageSha: tree.packageSha }
+}
+
+async function registerLingerDemo(fixture: Awaited<ReturnType<typeof createFixture>>) {
+  const root = path.join(fixture.root, 'installed-linger-demo')
+  await fs.cp(path.join(bundledRoot, 'demo-agent'), root, { recursive: true })
+  const entrypoint = path.join(root, 'index.mjs')
+  const source = await fs.readFile(entrypoint, 'utf8')
+  await fs.writeFile(entrypoint, source.replace(
+    /  await acknowledge\(message\)\.catch\(\(\) => undefined\)\r?\n  process\.exit\(0\)/u,
+    '  await acknowledge(message).catch(() => undefined)\n  await new Promise((resolve) => setTimeout(resolve, 1_000))\n  process.exit(0)',
+  ), 'utf8')
+  const tree = await packageTreeIntegrity(root)
+  const runtime = await detectRuntimeMetadata()
+  const installationId = 'install-host-linger-pin'
+  await fixture.packages.registerInstalled({
+    installationId, root, packageSha: tree.packageSha, status: 'ready',
+    source: { kind: 'git', canonicalUrl: 'https://github.com/acme/demo-agent-linger', requestedRef: 'main', resolvedSha: 'b'.repeat(40) },
     runtime: { ...runtime, kind: 'node' },
   })
   return { root, installationId, packageSha: tree.packageSha }
@@ -255,6 +277,28 @@ test('concurrent start calls share one task admission', async (t) => {
   assert.equal((fixture.host as unknown as { processes: { get(taskId: string): unknown } }).processes.get(created.taskId) !== undefined, true)
 })
 
+test('terminal ACK does not expose a new same-package task while the old process drains', async (t) => {
+  const fixture = await createFixture()
+  t.after(async () => { await fixture.host.close(); await fs.rm(fixture.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }) })
+  await registerLingerDemo(fixture)
+  const first = await fixture.host.create(request({ requestId: 'linger-first' }))
+  let task = await waitForTask(fixture.host, first.taskId, (entry) => entry.reviews.some((review) => review.status === 'pending'))
+  const review = task.reviews.find((entry) => entry.status === 'pending')!
+  await fixture.host.decide(first.taskId, review.reviewId, { requestId: 'linger-approve', expectedRevision: task.revision, revision: review.revision, decision: 'approved', comment: '', answers: {} })
+  task = await waitForTask(fixture.host, first.taskId, (entry) => entry.state === 'succeeded')
+  assert.equal((fixture.host as unknown as { processes: { has(taskId: string): boolean } }).processes.has(first.taskId), true)
+  await assert.rejects(
+    fixture.host.create(request({ requestId: 'linger-second' })),
+    (error: unknown) => error instanceof AgentHostError && error.code === 'PACKAGE_BUSY',
+  )
+  const processes = (fixture.host as unknown as { processes: { has(taskId: string): boolean } }).processes
+  for (let attempt = 0; attempt < 100 && processes.has(first.taskId); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(processes.has(first.taskId), false)
+  const second = await fixture.host.create(request({ requestId: 'linger-second' }))
+  const secondWaiting = await waitForTask(fixture.host, second.taskId, (entry) => entry.reviews.some((review) => review.status === 'pending'))
+  assert.equal(secondWaiting.state, 'awaiting_review')
+})
+
 test('pause on a queued task without a child finalizes paused instead of hanging in pausing', async (t) => {
   const fixture = await createFixture()
   t.after(async () => { await fixture.host.close(); await fs.rm(fixture.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }) })
@@ -264,6 +308,66 @@ test('pause on a queued task without a child finalizes paused instead of hanging
   assert.equal(paused.controlReceipts['pause-queued']?.resultRevision, paused.revision)
   const resumed = await fixture.host.control(created.taskId, 'resume', { requestId: 'resume-queued', expectedRevision: paused.revision, reason: 'resume after queued pause' })
   assert.equal(resumed.state, 'queued')
+})
+
+test('wrapper-owned workspace task stays queued when its chat wrapper is missing after restart', async (t) => {
+  const fixture = await createFixture()
+  t.after(async () => { await fixture.host.close(); await fs.rm(fixture.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }) })
+  const created = await fixture.host.create(request({ requestId: 'orphan-wrapper-restart', autoStart: false }))
+  // Model the durable Host record written just before the companion chat job:
+  // the marker is present, but no wrapper/admission can prove ownership.
+  await fixture.journal.mutate(created.taskId, (task) => {
+    task.packageId = 'canai.workspace-assistant'
+    task.taskType = 'workspace-chat'
+    task.input.workspaceWrapperRequired = true
+  })
+  await fixture.host.close()
+  const restartedJournal = new AgentTaskJournal(path.join(fixture.root, 'journal.json'), { workspaceRoot: fixture.work, checkpointRoot: path.join(fixture.root, 'checkpoints') })
+  const restartedHost = new AgentHost({
+    journal: restartedJournal,
+    packages: fixture.packages,
+    broker: fixture.broker,
+    workspaceRoot: fixture.work,
+    validator: new AgentProtocolValidator(schemaDir),
+    deferWorkspaceWrapperTasks: true,
+    workspaceWrapperExists: async () => false,
+  })
+  t.after(() => restartedHost.close())
+  await restartedHost.restore()
+  const restored = await restartedHost.get(created.taskId)
+  assert.equal(restored?.state, 'queued')
+  assert.equal((restartedHost as unknown as { processes: { has(taskId: string): boolean } }).processes.has(created.taskId), false)
+})
+
+test('wrapper-owned workspace task with a durable wrapper follows normal restore after restart', async (t) => {
+  const fixture = await createFixture()
+  t.after(async () => { await fixture.host.close(); await fs.rm(fixture.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }) })
+  const created = await fixture.host.create({
+    requestId: 'healthy-wrapper-restart', packageId: 'canai.workspace-assistant', taskType: 'workspace-chat',
+    instruction: 'Continue the saved workspace turn', input: { conversationId: 'healthy-wrapper-chat', workspaceWrapperRequired: true },
+    projectRef: { source: 'local', id: 'board-host-test' }, autoStart: false,
+  })
+  await fixture.host.close()
+  const restartedJournal = new AgentTaskJournal(path.join(fixture.root, 'journal.json'), { workspaceRoot: fixture.work, checkpointRoot: path.join(fixture.root, 'checkpoints') })
+  const restartedHost = new AgentHost({
+    journal: restartedJournal,
+    packages: fixture.packages,
+    broker: fixture.broker,
+    workspaceRoot: fixture.work,
+    validator: new AgentProtocolValidator(schemaDir),
+    deferWorkspaceWrapperTasks: true,
+    workspaceWrapperExists: async () => true,
+  })
+  let starts = 0
+  ;(restartedHost as unknown as { start: (taskId: string) => Promise<AgentTaskRecord> }).start = async (taskId) => {
+    starts += 1
+    return restartedJournal.mutate(taskId, (task) => { task.state = 'paused'; task.revision += 1 })
+  }
+  t.after(() => restartedHost.close())
+  await restartedHost.restore()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(starts, 1)
+  assert.equal((await restartedHost.get(created.taskId))?.state, 'paused')
 })
 
 test('cancel during async pin verification cannot resurrect or spawn the task', async (t) => {
@@ -314,7 +418,12 @@ test('pause survives process shutdown and resume restores checkpoint/review', as
   await fixture.host.close()
   const resumedHost = new AgentHost({ journal: fixture.journal, packages: fixture.packages, broker: fixture.broker, workspaceRoot: fixture.work, validator: new AgentProtocolValidator(schemaDir) })
   t.after(() => resumedHost.close())
+  await fixture.journal.mutate(created.taskId,entry=>{entry.workspaceBinding={projectId:'offline-test'} as NonNullable<AgentTaskRecord['workspaceBinding']>})
+  fixture.broker.assertWorkspaceBinding=async()=>{throw new Error('The CanAI server did not respond: offline')}
   await resumedHost.restore()
+  assert.equal((await resumedHost.get(created.taskId))?.state,'paused')
+  await fixture.journal.mutate(created.taskId,entry=>{delete entry.workspaceBinding})
+  fixture.broker.assertWorkspaceBinding=async()=>{}
   task = await resumedHost.control(created.taskId, 'resume', { requestId: 'resume-1', expectedRevision: task.revision, reason: 'test resume' })
   await new Promise((resolve) => setTimeout(resolve, 40))
   task = (await resumedHost.get(created.taskId))!
@@ -323,6 +432,10 @@ test('pause survives process shutdown and resume restores checkpoint/review', as
   await resumedHost.decide(created.taskId, review.reviewId, { requestId: 'resume-approve', expectedRevision: task.revision, revision: review.revision, decision: 'approved', comment: '' })
   task = await waitForTask(resumedHost, created.taskId, (entry) => entry.state === 'succeeded')
   assert.equal(task.canvasItems.length, 1)
+  await fixture.journal.mutate(created.taskId,entry=>{entry.workspaceBinding={projectId:'offline-finished'} as NonNullable<AgentTaskRecord['workspaceBinding']>})
+  fixture.broker.assertWorkspaceBinding=async()=>{throw new Error('The CanAI server did not respond: offline')}
+  await resumedHost.restore()
+  assert.equal((await resumedHost.get(created.taskId))?.state,'succeeded')
 })
 
 test('legacy shared delivery is rejected before local execution', async (t) => {
@@ -581,4 +694,69 @@ test('paid recovery retries are bounded and close cancels pending backoff', asyn
   recovery.close()
   await new Promise((resolve) => setTimeout(resolve, 130))
   assert.equal(attempts, 1)
+})
+
+
+test('saved creation colour validation can resume its exact unpaid plan without another model request',()=>{
+  const args={directory:'packages/test',fit:'contain',background:'ffffff',items:[{itemId:'image-one',caption:'Caption'}]}
+  const tool='workspace.prepare_content_package',operationId='prepare-one',argumentsHash=planHash({tool,arguments:args})
+  const message='Use a bounded relative folder, contain/cover and a six-digit background colour'
+  const receipt={operationId,tool,status:'failed',argumentsHash,error:{message}}
+  const task={state:'failed',packageId:'canai.workspace-assistant',taskType:'workspace-chat',projectRef:{source:'local'},input:{workspaceStage16:true,workspaceContentPackage:{items:[{itemId:'image-one'}]}},workspaceBinding:{},workspaceDraft:{status:'working'},checkpointFile:'saved-checkpoint',llmOperations:[{status:'succeeded'}],generationOperations:[],workspaceCanvasChanges:[],error:{code:'WORKSPACE_ASSISTANT_FAILED',message},checkpoint:{state:{pendingToolPlan:[{tool,operationId,args}],confirmedResults:[]}},receipts:[receipt],operationIntents:{[operationId]:{tool,argumentsHash}}} as unknown as AgentTaskRecord
+  assert.equal(recoverablePackageColourPlan(task),receipt)
+  const escaped=structuredClone(task);(escaped.checkpoint!.state as any).pendingToolPlan[0].args.directory='../escape';assert.equal(recoverablePackageColourPlan(escaped),undefined)
+  assert.equal(recoverablePackageColourPlan({...task,generationOperations:[{}] as any}),undefined)
+  assert.equal(recoverablePackageColourPlan({...task,workspaceDraft:{...task.workspaceDraft!,status:'applied'}}),undefined)
+})
+
+test('repeated worker crashes stop at maxCrashRecoveries with AGENT_CRASH_LOOP and close cancels backoff timers', async (t) => {
+  const base = await createFixture()
+  const crashingRoot = path.join(base.root, 'installed-crashing-demo')
+  await fs.cp(path.join(bundledRoot, 'demo-agent'), crashingRoot, { recursive: true })
+  await fs.writeFile(path.join(crashingRoot, 'index.mjs'), 'process.exit(1)\n', 'utf8')
+  const tree = await packageTreeIntegrity(crashingRoot)
+  const runtime = await detectRuntimeMetadata()
+  await base.packages.registerInstalled({
+    installationId: 'install-host-crash-loop',
+    root: crashingRoot,
+    packageSha: tree.packageSha,
+    status: 'ready',
+    source: { kind: 'git', canonicalUrl: 'https://github.com/acme/demo-agent-crash', requestedRef: 'main', resolvedSha: 'c'.repeat(40) },
+    runtime: { ...runtime, kind: 'node' },
+  })
+
+  const limitedHost = new AgentHost({
+    journal: base.journal,
+    packages: base.packages,
+    broker: base.broker,
+    workspaceRoot: base.work,
+    validator: new AgentProtocolValidator(schemaDir),
+    maxCrashRecoveries: 2,
+    crashRecoveryBaseMs: 5,
+  })
+  t.after(async () => {
+    await limitedHost.close()
+    await base.host.close()
+    await fs.rm(base.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
+  })
+
+  const created = await limitedHost.create(request({ requestId: 'crash-loop-cap' }))
+  const failed = await waitForTask(limitedHost, created.taskId, (entry) => entry.state === 'failed')
+  assert.equal(failed.error?.code, 'AGENT_CRASH_LOOP')
+  assert.equal(failed.recoveryCount, 3)
+
+  // Verify close() cancels pending crash timer cleanly without starting again.
+  const closingHost = new AgentHost({
+    journal: base.journal,
+    packages: base.packages,
+    broker: base.broker,
+    workspaceRoot: base.work,
+    validator: new AgentProtocolValidator(schemaDir),
+    maxCrashRecoveries: 3,
+    crashRecoveryBaseMs: 500,
+  })
+  const second = await closingHost.create(request({ requestId: 'crash-close-timer' }))
+  await waitForTask(closingHost, second.taskId, (entry) => (entry.recoveryCount ?? 0) >= 1)
+  await closingHost.close()
+  assert.equal((closingHost as unknown as { crashTimers: Set<unknown> }).crashTimers.size, 0)
 })

@@ -14,7 +14,7 @@ Open Settings → fal.ai and models, paste the official model link, and choose P
 
 ### 2. Review and test
 
-Check the prepared references, parameters, and estimated test price. For Krea 3 Edit, the megapixel estimate allows for the maximum output size, each reference, and the selected reasoning level. Choose Test model and confirm the paid test.
+Check the prepared references, parameters, and estimated test price. Known unit models like Krea 3 Edit and Seedream 5.5 calculate estimates from size, references, and options. Choose Test model and confirm the paid test.
 
 ![Add a custom fal.ai model: Review and test](../../client/public/help/custom-model-2.svg)
 

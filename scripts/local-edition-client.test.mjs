@@ -8,14 +8,19 @@ import {
 } from './local-edition-client.mjs'
 
 test('local chat export retains file review and task paths next to the Cloud API', () => {
-  const source = readFileSync('client/src/api.ts', 'utf8')
-  const output = transformLocalClientSource('client/src/api.ts', source)
-  assert.match(output, /function workspaceTaskPath\(/)
-  assert.match(output, /function workspaceChangePath\(/)
-  assert.match(output, /workspacePackageCycle:/)
-  assert.match(output, /controlWorkspacePackageCycle:/)
-  assert.doesNotMatch(output, /const cloudPromptBase|export const cloudPromptChatApi/)
-  assert.equal(transformLocalClientSource('client/src/api.ts', output), output)
+  assert.equal(isLocalClientSourcePath('client/src/cloudApi.ts'), false)
+  assert.equal(isLocalClientSourcePath('client/src/apiEditionAdapter.ts'), true)
+  const apiSource = readFileSync('client/src/api.ts', 'utf8')
+  const workspaceSource = readFileSync('client/src/apiWorkspace.ts', 'utf8')
+  const adapterOverride = 'local-edition/overrides/client/src/apiEditionAdapter.ts'
+  const adapterSource = readFileSync(existsSync(adapterOverride) ? adapterOverride : 'client/src/apiEditionAdapter.ts', 'utf8')
+  assert.match(adapterSource, /function editionWorkspaceTaskPath\(/)
+  assert.match(adapterSource, /function editionWorkspaceChangePath\(/)
+  assert.match(workspaceSource, /workspacePackageCycle:/)
+  assert.match(workspaceSource, /controlWorkspacePackageCycle:/)
+  assert.doesNotMatch(apiSource, /\bcloudPromptBase\b|export const cloudPromptChatApi|workspaceCloudBoardHead/)
+  assert.doesNotMatch(adapterSource, /\bcloudPromptBase\b|export const cloudPromptChatApi|workspaceCloudBoardHead/)
+  assert.equal(transformLocalClientSource('client/src/api.ts', apiSource), apiSource)
 })
 
 test('local client boundary excludes Cloud, collaboration, and shared-board implementations', () => {
@@ -95,25 +100,24 @@ test('client package transform removes Cloud-only build/test entry points but ke
   assert.equal(output.scripts.check, 'tsc --noEmit')
 })
 
-test('CanvasStore transform keeps local mutation APIs while removing remote asset sizing', () => {
-  const source = [
-    "import type { BoardCollaborationPort } from '../collaboration/types'",
-    '    const cloudImageSize = !isVideo',
-    '      ? await probeCloudAsset(src)',
-    '      : null',
-    '    } else if (cloudImageSize) {',
-    '      size = cloudImageSize',
-    '    } else {',
-    '    if (completed && cloudImageSize) {',
-    '      await api.fetchCloudAsset(completed)',
-    '    }',
-    '  }',
-    '  pinAsset(item)',
-  ].join('\n')
-  const output = transformLocalClientSource('client/src/spaces/canvas/konva/canvasStore.ts', source)
-  assert.match(output, /type BoardCollaborationPort/)
-  assert.match(output, /pinAsset\(item\)/)
-  assert.doesNotMatch(output, /cloudImageSize|probeCloudAsset|fetchCloudAsset/)
+test('CanvasStore adapter separates remote asset sizing while keeping local mutation APIs', () => {
+  assert.equal(isLocalClientSourcePath('client/src/spaces/canvas/konva/cloudCanvasStoreHelper.ts'), false)
+  assert.equal(isLocalClientSourcePath('client/src/spaces/canvas/konva/canvasStoreEditionAdapter.ts'), true)
+  assert.equal(isLocalClientSourcePath('client/src/spaces/canvas/konva/canvasStore.ts'), true)
+  const storeSource = readFileSync('client/src/spaces/canvas/konva/canvasStore.ts', 'utf8')
+  const jobsSource = readFileSync('client/src/spaces/canvas/konva/canvasStorePendingJobs.ts', 'utf8')
+  assert.equal(transformLocalClientSource('client/src/spaces/canvas/konva/canvasStore.ts', storeSource), storeSource)
+  assert.match(storeSource, /\bpinAsset\(/)
+  assert.doesNotMatch(storeSource, /\/api\/cloud-assets\/|cloudImageSize|\.\.\/collaboration\/types/u)
+  assert.doesNotMatch(jobsSource, /\/api\/cloud-assets\/|cloudImageSize/u)
+  const adapterOverride = 'local-edition/overrides/client/src/spaces/canvas/konva/canvasStoreEditionAdapter.ts'
+  const adapterSource = readFileSync(
+    existsSync(adapterOverride) ? adapterOverride : 'client/src/spaces/canvas/konva/canvasStoreEditionAdapter.ts',
+    'utf8',
+  )
+  assert.match(adapterSource, /export type BoardCollaborationPort\b/u)
+  assert.match(adapterSource, /return null\b/u)
+  assert.doesNotMatch(adapterSource, /\/api\/cloud-assets\/|cloudCanvasStoreHelper/u)
 })
 
 test('Konva and prompt-chat transforms leave local transports and no collaboration UI', () => {
@@ -129,18 +133,19 @@ test('Konva and prompt-chat transforms leave local transports and no collaborati
   assert.match(konva, /const prewarmList =/)
   assert.doesNotMatch(konva, /cloudPreviewPrewarm|CollaborationOverlay/)
 
-  const chat = transformLocalClientSource(
-    'client/src/spaces/canvas/promptChatStore.ts',
-    [
-      "import { api, ApiError, cloudPromptChatApi } from '../../api'",
-      "import type { PromptChatHttpTransport } from './promptChatTransport'",
-      'let cloudTransportOverride: PromptChatHttpTransport | null = null',
-      'export function setBrowserCloudPromptChatTransport(next: PromptChatHttpTransport | null): void { cloudTransportOverride = next }',
-      'const promptTransport = createPromptChatTransport(api, () => cloudTransportOverride ?? cloudPromptChatApi)',
-    ].join('\n'),
-  )
-  assert.match(chat, /createPromptChatTransport\(api, api\)/)
+  assert.equal(isLocalClientSourcePath('client/src/spaces/canvas/promptChatEditionAdapter.ts'), true)
+  const chatStore = readFileSync('client/src/spaces/canvas/promptChatStore.ts', 'utf8')
+  const chat = transformLocalClientSource('client/src/spaces/canvas/promptChatStore.ts', chatStore)
+  assert.equal(chat, chatStore)
+  assert.match(chat, /createEditionPromptChatTransport\(api\)/)
   assert.doesNotMatch(chat, /cloudPromptChatApi|cloudTransportOverride|PromptChatHttpTransport/)
+  const chatAdapterOverride = 'local-edition/overrides/client/src/spaces/canvas/promptChatEditionAdapter.ts'
+  const chatAdapter = readFileSync(
+    existsSync(chatAdapterOverride) ? chatAdapterOverride : 'client/src/spaces/canvas/promptChatEditionAdapter.ts',
+    'utf8',
+  )
+  assert.match(chatAdapter, /createPromptChatTransport\(localApi, localApi\)/)
+  assert.doesNotMatch(chatAdapter, /cloudPromptChatApi|cloudTransportOverride/)
 })
 
 test('tablet prompt transform removes dead remote conversation refresh callbacks', () => {
@@ -163,16 +168,8 @@ test('tablet prompt transform removes dead remote conversation refresh callbacks
 })
 
 test('API reveal transform accepts only local media paths', () => {
-  const output = transformLocalClientSource(
-    'client/src/api.ts',
-    [
-      "import { localCopyForCloudReveal } from './spaces/canvas/cloudExternalEdit'",
-      '  revealFile: async (src: string) => {',
-      '    const localSrc = await localCopyForCloudReveal(src)',
-      "    return post<{ ok: boolean }>('/api/media/reveal', { src: localSrc })",
-      '  },',
-    ].join('\n'),
-  )
+  const overridePath = 'local-edition/overrides/client/src/apiEditionAdapter.ts'
+  const output = readFileSync(existsSync(overridePath) ? overridePath : 'client/src/apiEditionAdapter.ts', 'utf8')
   assert.equal(output.includes("if (!src.startsWith('/media/'))"), true)
   assert.equal(output.includes("post<{ ok: boolean }>('/api/media/reveal', { src })"), true)
   assert.equal(output.includes('localCopyForCloudReveal'), false)
@@ -262,5 +259,87 @@ test('exported timeline modules and tests contain no network or Cloud references
     assert.equal(isLocalClientSourcePath(name), true, name)
     const exported = transformLocalClientSource(name, readFileSync(name, 'utf8'))
     assert.doesNotMatch(exported, /cloud-assets|cloud tablet|network:|сетевой доске|сервер команды|team/iu, name)
+  }
+})
+
+test('exported sequence-export and canvas sequence modules contain no network or Cloud references', () => {
+  for (const name of [
+    'packages/sequence-export/model.ts',
+    'packages/sequence-export/premiereXml.ts',
+    'packages/sequence-export/edl.ts',
+    'packages/sequence-export/index.ts',
+    'packages/sequence-export/sequenceExport.test.ts',
+    'client/src/spaces/canvas/sequence/sequenceModel.ts',
+    'client/src/spaces/canvas/sequence/SequenceAssemblyModal.tsx',
+    'client/src/spaces/canvas/sequence/sequenceModel.test.ts',
+    'client/src/spaces/canvas/sequence/SequenceAssemblyModal.test.tsx',
+  ]) {
+    const exported = transformLocalClientSource(name, readFileSync(name, 'utf8'))
+    assert.doesNotMatch(exported, /cloud-assets|cloud tablet|network:|сетевой доске|сервер команды|team/iu, name)
+  }
+})
+
+test('local client transforms strip Cloud endpoints from api, image comparison, konva media, and scenario refs idempotently', () => {
+  const apiSrc = readFileSync('client/src/api.ts', 'utf8')
+  const apiOut = transformLocalClientSource('client/src/api.ts', apiSrc)
+  const generationSrc = readFileSync('client/src/apiGeneration.ts', 'utf8')
+  const adapterOverride = 'local-edition/overrides/client/src/apiEditionAdapter.ts'
+  const adapterSrc = readFileSync(existsSync(adapterOverride) ? adapterOverride : 'client/src/apiEditionAdapter.ts', 'utf8')
+  assert.doesNotMatch(apiOut, /confirmCloudExport|\/api\/cloud-account/u)
+  assert.doesNotMatch(generationSrc, /confirmCloudExport|\/api\/cloud-account/u)
+  assert.doesNotMatch(adapterSrc, /confirmCloudExport|\/api\/cloud-account/u)
+  assert.match(generationSrc, /resolveScenarioReferenceRefs:/u)
+  assert.equal(apiOut, apiSrc)
+
+  for (const name of [
+    'client/src/spaces/canvas/AssistantImageComparison.tsx',
+    'client/src/spaces/canvas/konva/media.ts',
+    'client/src/spaces/canvas/konva/media.test.ts',
+    'client/src/spaces/canvas/scenarioGenerationRefs.ts',
+    'client/src/spaces/canvas/scenarioGenerationRefs.test.ts',
+    'client/src/tablet/tabletScenarioGeneration.test.ts',
+    'client/src/spaces/canvas/assistantWorkspace.test.ts',
+    'client/src/spaces/canvas/konva/zipExport.ts',
+    'client/src/tablet/TabletBoard.tsx',
+  ]) {
+    const out = transformLocalClientSource(name, readFileSync(name, 'utf8'))
+    assert.doesNotMatch(out, /\/api\/cloud|\/v3\/|api\\\/cloud/u, name)
+    if (name === 'client/src/spaces/canvas/scenarioGenerationRefs.ts') {
+      assert.match(out, /test: \(_value: string\) => false/u)
+    }
+    if (name === 'client/src/spaces/canvas/scenarioGenerationRefs.test.ts') {
+      assert.doesNotMatch(out, /NativeSession localSrc for cloud generation/u)
+    }
+    if (name === 'client/src/tablet/tabletScenarioGeneration.test.ts') {
+      assert.match(out, /localDockCatalogTestKit/u)
+      assert.doesNotMatch(out, /\/dockCatalogTestKit['"]/u)
+    }
+    if (name === 'client/src/spaces/canvas/assistantWorkspace.test.ts') {
+      assert.doesNotMatch(out, /workspaceAgentAvailable\('cloud', true, folder\), true\)/u)
+    }
+    if (name === 'client/src/spaces/canvas/konva/zipExport.ts') {
+      assert.doesNotMatch(out, /confirmCloudExport/u)
+    }
+    if (name === 'client/src/tablet/TabletBoard.tsx') {
+      assert.match(out, /const cloudExport = undefined/u)
+      assert.doesNotMatch(out, /getObjectRevision|reserveCloudExportNumbers|confirmCloudExport/u)
+    }
+    assert.equal(transformLocalClientSource(name, out), out, name)
+  }
+})
+
+test('split PromptBar and AssistantShelf modules remain local-edition safe without mixed transforms', () => {
+  for (const name of [
+    'client/src/spaces/canvas/PromptBar.tsx',
+    'client/src/spaces/canvas/promptBarSubmit.ts',
+    'client/src/spaces/canvas/assistantCanvasDispatch.ts',
+    'client/src/spaces/canvas/AssistantShelf.tsx',
+    'client/src/spaces/canvas/assistantMarkdown.tsx',
+    'client/src/spaces/canvas/AssistantMessageItem.tsx',
+  ]) {
+    assert.equal(isLocalClientSourcePath(name), true, name)
+    const source = readFileSync(name, 'utf8')
+    assert.equal(transformLocalClientSource(name, source), source, name)
+    assert.doesNotMatch(source, /\/api\/cloud|\/v3\/|cloudPromptChatApi/u, name)
   }
 })

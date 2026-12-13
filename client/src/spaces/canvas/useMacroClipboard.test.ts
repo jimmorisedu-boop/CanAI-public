@@ -166,10 +166,12 @@ test('«печатают в поле» — это поле ввода и ред�
     globals.HTMLElement = before
   }
   // Двойник правила — у холста: меняется там, менять и в typingInField.
+  const konvaSource = source('konva/KonvaCanvas.tsx')
   assert.match(
-    source('konva/KonvaCanvas.tsx'),
-    /focusInInput: Boolean\(\s*target && \(target\.tagName === 'INPUT' \|\| target\.tagName === 'TEXTAREA' \|\| target\.isContentEditable\),\s*\),/,
+    konvaSource,
+    /(?:const focusInInput =|focusInInput:) Boolean\(\s*target && \(target\.tagName === 'INPUT' \|\| target\.tagName === 'TEXTAREA' \|\| target\.isContentEditable\),\s*\)/,
   )
+  assert.match(konvaSource, /decidePaste\(\{[\s\S]*?\bfocusInInput\b/)
 })
 
 // ⚠️ Сторож пути. Ctrl+V над рядом макросов должен идти тем же очищающим

@@ -37,7 +37,7 @@ export interface UseAssistantWorkspaceTaskOptions {
 }
 
 function isLocalProject(projectId?: string): boolean {
-  return Boolean(projectId && !projectId.startsWith('cloud:'))
+  return Boolean(projectId && !projectId.startsWith('tablet:'))
 }
 
 /**
@@ -71,13 +71,54 @@ export function useAssistantWorkspaceTask({
   useEffect(() => {
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let stream: EventSource | undefined
 
     if (!enabled || !projectId || !conversationId || !taskId) {
-      return () => { disposed = true; if (timer) clearTimeout(timer) }
+      return () => { disposed = true; if (timer) clearTimeout(timer); stream?.close() }
     }
 
     const schedule = () => {
       if (!disposed) timer = setTimeout(() => { void refresh() }, POLL_MS)
+    }
+
+    const applyTask = (next: WorkspaceChatTaskView) => {
+      currentTaskRef.current = next
+      setTask(next)
+      setStatusError('')
+    }
+
+    const startStream = () => {
+      if (disposed || stream || typeof EventSource === 'undefined' || projectId.startsWith('cloud:')) return false
+      try {
+        const source = new EventSource(api.workspaceTaskStreamUrl(projectId, conversationId, messageId))
+        stream = source
+        source.onmessage = (event) => {
+          if (disposed) return
+          try {
+            const parsed = JSON.parse(event.data) as { task?: WorkspaceChatTaskView }
+            if (parsed?.task && parsed.task.taskId === taskId) {
+              applyTask(parsed.task)
+              if (!shouldPollWorkspaceTask(parsed.task.state, parsed.task.cycleStatus)) {
+                source.close()
+                if (stream === source) stream = undefined
+              }
+            }
+          } catch {
+            // Keep stream open if one frame cannot be decoded.
+          }
+        }
+        source.onerror = () => {
+          source.close()
+          if (stream === source) stream = undefined
+          if (!disposed && shouldPollWorkspaceTask(currentTaskRef.current?.state, currentTaskRef.current?.cycleStatus)) {
+            schedule()
+          }
+        }
+        return true
+      } catch {
+        stream = undefined
+        return false
+      }
     }
 
     const refresh = async (): Promise<void> => {
@@ -86,25 +127,30 @@ export function useAssistantWorkspaceTask({
         const response = await api.workspaceTask(projectId, conversationId, messageId)
         if (disposed) return
         const next = response.task
-        currentTaskRef.current = next
-        setTask(next)
-        setStatusError('')
-        if (shouldPollWorkspaceTask(next.state,next.cycleStatus)) schedule()
+        applyTask(next)
+        if (shouldPollWorkspaceTask(next.state, next.cycleStatus)) {
+          if (!startStream()) schedule()
+        } else {
+          stream?.close()
+          stream = undefined
+        }
       } catch (reason) {
         if (disposed) return
         setStatusError(workspaceTaskErrorText(reason, t('Could not refresh task status')))
         // Keep the log and controls usable during a temporary network or
         // stale-folder error. A terminal view will stop the loop on success.
-        if (shouldPollWorkspaceTask(currentTaskRef.current?.state,currentTaskRef.current?.cycleStatus)) schedule()
+        if (shouldPollWorkspaceTask(currentTaskRef.current?.state, currentTaskRef.current?.cycleStatus)) schedule()
       }
     }
 
     // A saved failed view may have become resumable during Host recovery.
-    // Fetch once on mount; only active states keep the polling loop alive.
+    // Fetch once on mount; active tasks upgrade to SSE with polling fallback.
     void refresh()
     return () => {
       disposed = true
       if (timer) clearTimeout(timer)
+      stream?.close()
+      stream = undefined
     }
   }, [conversationId, enabled, messageId, projectId, t, taskId])
 
@@ -176,6 +222,8 @@ export interface AssistantWorkspaceTaskControlsProps {
   enabled?: boolean
   onAction(action: WorkspaceTaskAction): void
   onExtendBudget?(): void
+  onRunPlan?(): void
+  onRevisePlan?(): void
 }
 
 function stateLabel(t: ReturnType<typeof useT>, state: string): string {
@@ -192,6 +240,8 @@ export function AssistantWorkspaceTaskControls({
   enabled = true,
   onAction,
   onExtendBudget,
+  onRunPlan,
+  onRevisePlan,
 }: AssistantWorkspaceTaskControlsProps) {
   const t = useT()
   if (!task && !statusError && !controlError) return null
@@ -216,7 +266,7 @@ export function AssistantWorkspaceTaskControls({
         <span>{t('Model calls: {0} / {1}', { 0: task.modelCallsUsed, 1: task.modelCallsLimit })}</span>
       </div>
       {task.progressText && <p className="assistant-workspace-task-progress" role="status">{t(task.progressText)}</p>}
-      <AssistantWorkspacePlan task={task} />
+      <AssistantWorkspacePlan task={task} onRunPlan={onRunPlan} onRevisePlan={onRevisePlan} />
       {task.error && <p className="assistant-workspace-task-error" role="alert">{task.error}</p>}
       {task.budgetExhausted && !terminal && <p className="assistant-workspace-task-note" role="status">{t('The approved budget is used up. Progress is saved; review a new estimate to continue.')}</p>}
       {!terminal && enabled && <div className="assistant-workspace-task-actions">

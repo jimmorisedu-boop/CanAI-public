@@ -22,8 +22,8 @@ import {
   MAX_INSTRUCTIONS,
   MAX_OUTPUT_BYTES,
   OPERATION_ID_MAX,
-  isContextDocument,
   isKnownBinaryName,
+  isContextDocument,
   isProbablyBinary,
   lineSlice,
   packageScriptsView,
@@ -322,7 +322,11 @@ export class WorkspaceProjectContext {
             const policy = workspacePathPolicy(root, child, snapshot, isDirectory)
             if (isWorkspaceProtectedName(name) || isWorkspaceSecretName(name)) continue
             if (isDirectory && isWorkspaceBuiltinIgnoredDirectory(name)) continue
-            if (!isDirectory && isKnownBinaryName(name)) continue
+            // Binary files are deliberately never read as text.  Supported
+            // image filenames remain in the bounded inventory so the assistant
+            // can request an explicitly selected image through the Host-owned
+            // capture tool without attaching every media file.
+            if (!isDirectory && isKnownBinaryName(name) && !/\.(?:gif|jpe?g|png|webp)$/iu.test(name)) continue
             if (policy === 'ignored' && !(isDirectory && workspaceMayContainNegation(snapshot, child))) continue
             const childRelative = relativeOutput(root, child)
             if (policy === 'visible' && entries.length < this.maxEntries) {

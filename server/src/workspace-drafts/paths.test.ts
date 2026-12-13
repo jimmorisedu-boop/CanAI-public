@@ -220,3 +220,64 @@ test('after a manual conflict restoring the saved bytes permits an explicitly re
   await history().revert(location, 'undo', 'explicit-undo', 1)
   assert.equal(await f.sourceText('docs/brief.md'), 'Original brief\n')
 })
+
+test('temporary Windows replacement locks recover within apply, undo and redo', async t => {
+  const { f, history, location } = await setup(t)
+  await f.write('a.txt', 'Assistant edit'); await f.finish()
+  const rename = fs.rename.bind(fs), target = path.join(f.source, 'a.txt')
+  let attempts = 0
+  t.mock.method(fs, 'rename', async (...args: Parameters<typeof fs.rename>) => {
+    if (String(args[1]) === target && path.basename(String(args[0])).startsWith('.canai-path-') && ++attempts === 1) {
+      throw Object.assign(new Error('Windows reader briefly holds the file'), { code: 'EPERM' })
+    }
+    return rename(...args)
+  })
+  await f.engine.actions.apply(await f.task(), 'locked-apply', 1)
+  assert.equal(attempts, 2); assert.equal(await f.sourceText('a.txt'), 'Assistant edit')
+  attempts = 0
+  await history().revert(location, 'undo', 'locked-undo', 1)
+  assert.equal(attempts, 2); assert.equal(await f.sourceText('a.txt'), 'original A\n')
+  attempts = 0
+  await history().revert(location, 'redo', 'locked-redo', 1)
+  assert.equal(attempts, 2); assert.equal(await f.sourceText('a.txt'), 'Assistant edit')
+})
+
+test('a manual edit during a Windows replacement retry is preserved', async t => {
+  const { f } = await setup(t)
+  await f.write('a.txt', 'Assistant edit'); await f.finish()
+  const rename = fs.rename.bind(fs), target = path.join(f.source, 'a.txt')
+  let attempts = 0
+  t.mock.method(fs, 'rename', async (...args: Parameters<typeof fs.rename>) => {
+    if (String(args[1]) === target && path.basename(String(args[0])).startsWith('.canai-path-')) {
+      attempts++
+      await fs.writeFile(target, 'New manual edit while replacement waits')
+      throw Object.assign(new Error('File busy'), { code: 'EBUSY' })
+    }
+    return rename(...args)
+  })
+  await assert.rejects(f.engine.actions.apply(await f.task(), 'locked-manual', 1), /file changed before replacement/iu)
+  assert.equal(attempts, 1)
+  assert.equal(await f.sourceText('a.txt'), 'New manual edit while replacement waits')
+  assert.equal((await fs.readdir(f.source)).some(name => name.startsWith('.canai-path-')), false)
+})
+
+test('persistent replacement locks stop after bounded retries and resume the same transaction', async t => {
+  const { f } = await setup(t)
+  await f.write('a.txt', 'Assistant edit'); await f.finish()
+  const rename = fs.rename.bind(fs), target = path.join(f.source, 'a.txt')
+  let locked = true, attempts = 0
+  t.mock.method(fs, 'rename', async (...args: Parameters<typeof fs.rename>) => {
+    if (String(args[1]) === target && path.basename(String(args[0])).startsWith('.canai-path-')) {
+      attempts++
+      if (locked) throw Object.assign(new Error('File remains locked'), { code: 'EPERM' })
+    }
+    return rename(...args)
+  })
+  await assert.rejects(f.engine.actions.apply(await f.task(), 'persistent-lock', 1), /remains locked/u)
+  assert.equal(attempts, 5); assert.equal(await f.sourceText('a.txt'), 'original A\n')
+  assert.equal((await fs.readdir(f.source)).some(name => name.startsWith('.canai-path-')), false)
+  locked = false; f.restart()
+  await f.engine.actions.apply(await f.task(), 'persistent-lock', 1)
+  assert.equal(await f.sourceText('a.txt'), 'Assistant edit')
+  assert.equal((await f.task()).workspaceDraft!.filesystem!.requests['persistent-lock']!.status, 'done')
+})

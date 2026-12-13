@@ -22,7 +22,12 @@ export function createPromptChatGroupDrop(
     const result = createPromptChatDropResult(store.getItem(id), store.getPending().find((item) => item.id === id))
     return result ? [result.event] : []
   })
-  const refs = results.flatMap((event) => event.kind === 'reference' ? [event.ref] : [])
+  // The assistant accepts at most eight references. Keep the group gesture
+  // bounded here as well as in the composer, so a culled/large selection
+  // cannot overflow the drop event or its serialized draft.
+  const refs = results
+    .flatMap((event) => event.kind === 'reference' ? [event.ref] : [])
+    .slice(0, 8)
   return refs.length ? { kind: 'references', refs } : results[0] ?? null
 }
 

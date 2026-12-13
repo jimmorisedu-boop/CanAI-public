@@ -3,7 +3,7 @@ import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import type { CanvasItem } from '../spaces/canvas/konva/types'
 import { boardHistoryInputAllowed } from './boardHistoryInput'
 
-const KIND = { text: 'Text', image: 'Image', video: 'Video', audio: 'Audio', link: 'Link' }
+const KIND = { text: 'Text', image: 'Image', video: 'Video', audio: 'Audio', link: 'Link', ink: 'Drawing' }
 export function boardObjectLabel(item: CanvasItem): string {
   const title = item.name || item.text || item.link?.title || item.link?.url
   return `${KIND[item.kind]}${title ? `: ${title.slice(0, 100)}` : ''}`

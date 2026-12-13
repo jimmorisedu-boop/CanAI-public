@@ -45,7 +45,7 @@ test('имя подключения доезжает до человека — �
 
 test('узнаём привычные виртуальные подключения обеих систем', () => {
   for (const name of ['utun4', 'vEthernet (Default Switch)', 'VirtualBox Host-Only Network',
-    'VMware Network Adapter VMnet1', 'docker0', 'tailscale0', 'bridge100', 'ZeroTier One']) {
+    'VMware Network Adapter VMnet1', 'docker0', 'tailscale0', 'bridge100', 'ZeroTier One', 'chaostun', 'wintun']) {
     assert.equal(looksVirtualInterface(name), true, name)
   }
   for (const name of ['Wi-Fi', 'Ethernet', 'en0', 'eth0', 'Беспроводная сеть']) {

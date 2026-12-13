@@ -41,7 +41,7 @@ async function fixture(t:TestContext,withCaptions=false,nested=false) {
   const captionFile=(index:number)=>(nested?'captions/':'')+'caption-'+index+'.txt'
   for(const [index,caption]of captions.entries())await fs.writeFile(path.join(source,'caption-'+index+'.txt'),caption.text)
   const project=await createProject('Owned series Host verification',{version:1,items:[...cards,...captions],camera:{x:0,y:0,scale:1},archive:[],assets:[]})
-  const folders=new WorkspaceFolderService({dataRoot:path.join(root,'folders'),picker:async()=>source}),selection=await folders.browse(project.id);if(selection.cancelled)throw Error('Cancelled fixture');await folders.bind(project.id,selection.selectionId)
+  const folders=new WorkspaceFolderService({dataRoot:path.join(root,'folders'),platform:'win32',picker:async()=>source}),selection=await folders.browse(project.id);if(selection.cancelled)throw Error('Cancelled fixture');await folders.bind(project.id,selection.selectionId)
   const journal=new AgentTaskJournal(path.join(root,'journal.json'),{workspaceRoot:work,checkpointRoot:path.join(root,'checkpoints')})
   const validator=new AgentProtocolValidator(path.resolve(import.meta.dirname,'../../../docs/agents'))
   const packages=new AgentPackageRegistry(validator,path.join(import.meta.dirname,'bundled'));await packages.loadBundled()

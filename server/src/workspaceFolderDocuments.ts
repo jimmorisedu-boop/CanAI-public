@@ -4,18 +4,25 @@ import { createHash } from 'node:crypto'
 import { MAX_DOCUMENT_BYTES } from '../../packages/document-analysis/types.js'
 import type { WorkspaceDocuments } from '../../packages/document-analysis/documents.js'
 import { workspaceDocuments } from './workspaceDocuments.js'
+import { assertSafeCanaiDir, CANAI_MANIFEST_NAME, CANAI_MANIFEST_REL, isCanaiRootEntry } from './workspaceFolderLayout.js'
 
 /** Only the local board's chosen folder is discovered automatically. Network
  * folders do not call this: untracked team-folder files remain personal. */
 export async function importFolderDocuments(projectId: string, folder: string, documents: Pick<WorkspaceDocuments, 'add'> = workspaceDocuments) {
   const realRoot = await fs.realpath(folder)
-  const ledger = path.join(folder, '.canai-project-files.json')
-  const projections = new Map<string, { checksum: string; bytes?: number; targetMtimeMs?: number }>()
-  const ledgerStat = await fs.lstat(ledger).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error })
-  if (ledgerStat) {
-    if (!ledgerStat.isFile() || ledgerStat.isSymbolicLink() || ledgerStat.size > 8_000_000) throw new Error('Invalid project export manifest')
-    const value = JSON.parse(await fs.readFile(ledger, 'utf8')) as { projectId: string; files: Record<string, { path: string; checksum: string; bytes?: number; targetMtimeMs?: number }> }
+  const canaiDir = await assertSafeCanaiDir(realRoot, false).catch(() => { throw new Error('Invalid project export manifest') })
+  const parseLedger = async (file: string) => {
+    const stat = await fs.lstat(file).catch(error => { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error })
+    if (!stat) return null
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8_000_000) throw new Error('Invalid project export manifest')
+    const value = JSON.parse(await fs.readFile(file, 'utf8')) as { projectId: string; files: Record<string, { path: string; checksum: string; bytes?: number; targetMtimeMs?: number }> }
     if (value.projectId !== projectId) throw new Error('The export belongs to another board')
+    return value
+  }
+  const value = (canaiDir ? await parseLedger(path.join(realRoot, CANAI_MANIFEST_REL)) : null)
+    ?? await parseLedger(path.join(realRoot, CANAI_MANIFEST_NAME))
+  const projections = new Map<string, { checksum: string; bytes?: number; targetMtimeMs?: number }>()
+  if (value) {
     for (const entry of Object.values(value.files ?? {})) if (entry && typeof entry.path === 'string') projections.set(path.normalize(entry.path), entry)
   }
   let visited = 0
@@ -27,7 +34,7 @@ export async function importFolderDocuments(projectId: string, folder: string, d
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
       const file = path.join(directory, entry.name)
       if (entry.isDirectory()) {
-        if (!['conversations', 'board', 'memory'].includes(entry.name.toLowerCase())) await walk(file, depth + 1)
+        if (!((depth === 0 && isCanaiRootEntry(entry.name)) || ['conversations', 'board', 'memory'].includes(entry.name.toLowerCase()))) await walk(file, depth + 1)
         continue
       }
       if (!entry.isFile() || !/\.(pdf|png|jpe?g|webp)$/iu.test(entry.name)) continue

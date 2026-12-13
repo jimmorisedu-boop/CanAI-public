@@ -1,23 +1,30 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs/promises'
 import { WORKSPACE_DRAFT_OUTPUT_TOKENS } from '../workspace-drafts/limits.js'
+import { config } from '../config.js'
 import type {
   AgentConnection,
   AgentGrant,
   AgentLlmAuthorization,
   AgentLlmBudgetView,
   AgentLlmCatalogView,
+  AgentArtifactRef,
 } from '../../../packages/agent-protocol/index.js'
 import { resolveCatalogPreset, type CatalogModel, type TextTokenPricing } from '../../../packages/model-catalog/catalog.js'
 import { generationGate, type GenerationGate } from '../generationGate.js'
 import {
   cancelFalRequest,
+  falErrorMessage,
   generateTextForAgent,
   resumeTextForAgent,
+  uploadToFal,
   type FalTextResult,
 } from '../fal.js'
+import { logError } from '../log.js'
 import { AgentTaskJournal } from './journal.js'
 import { syncSpendBudget, type AgentLlmOperation, type AgentTaskRecord } from './types.js'
 import { AgentToolError, sharedSpendStatusFor, stableScopedId, type ToolResult } from './tool-shared.js'
+import { parseArtifactRef, resolveVerifiedSource } from './tool-media-read.js'
 
 export const AGENT_LLM_CONNECTION = 'local-fal' as const
 export const AGENT_LLM_MAX_CALLS = 8
@@ -44,8 +51,9 @@ export interface AgentLlmProvider {
     messages: AgentLlmMessage[],
     maxTokens: number,
     onEnqueued: (requestId: string, endpoint: string) => Promise<void>,
+    imageUrls?: string[],
   ): Promise<AgentLlmProviderResult>
-  resume(model: CatalogModel, requestId: string): Promise<AgentLlmProviderResult>
+  resume(model: CatalogModel, requestId: string, providerEndpoint?: string): Promise<AgentLlmProviderResult>
   cancel(model: CatalogModel, requestId: string): Promise<void>
 }
 
@@ -58,6 +66,10 @@ export interface AgentLlmCatalogSource {
 export interface AgentLlmBrokerOptions {
   journal: AgentTaskJournal
   catalog: AgentLlmCatalogSource
+  /** Host-owned media root used to verify and upload approved vision refs. */
+  mediaDir?: string
+  /** Injectable uploader for deterministic tests; production uses fal upload. */
+  uploadImage?: (bytes: Buffer, mime: string) => Promise<string>
   provider?: AgentLlmProvider
   generationGate?: GenerationGate
   connectionReady?: () => boolean
@@ -69,12 +81,12 @@ export interface AgentLlmBrokerOptions {
 }
 
 const defaultProvider: AgentLlmProvider = {
-  async submit(model, messages, maxTokens, onEnqueued): Promise<AgentLlmProviderResult> {
-    const result = await generateTextForAgent(resolveCatalogPreset(model), messages, maxTokens, onEnqueued)
+  async submit(model, messages, maxTokens, onEnqueued, imageUrls = []): Promise<AgentLlmProviderResult> {
+    const result = await generateTextForAgent(resolveCatalogPreset(model), messages, maxTokens, onEnqueued, imageUrls)
     return normalizeProviderResult(result)
   },
-  async resume(model, requestId): Promise<AgentLlmProviderResult> {
-    const result = await resumeTextForAgent(resolveCatalogPreset(model), requestId)
+  async resume(model, requestId, providerEndpoint): Promise<AgentLlmProviderResult> {
+    const result = await resumeTextForAgent(resolveCatalogPreset(model), requestId, providerEndpoint)
     return normalizeProviderResult(result)
   },
   async cancel(model, requestId): Promise<void> {
@@ -157,6 +169,22 @@ function estimateMicros(pricing: TextTokenPricing, inputTokens: number, outputTo
   return estimate
 }
 
+function refKey(ref: AgentArtifactRef): string {
+  return `${ref.artifactId}\0${ref.revision}\0${ref.checksum}`
+}
+
+function parseImageRefs(value: unknown): AgentArtifactRef[] {
+  if (!Array.isArray(value) || value.length > 16) throw new AgentToolError('INPUT_INVALID', 'llm.request.refs has an invalid size')
+  const refs = value.map((item, index) => parseArtifactRef(item, `llm.request.refs[${index}]`))
+  const seen = new Set<string>()
+  for (const ref of refs) {
+    const key = refKey(ref)
+    if (seen.has(key)) throw new AgentToolError('INPUT_INVALID', 'llm.request.refs must not contain duplicates')
+    seen.add(key)
+  }
+  return refs
+}
+
 function operationOf(task: AgentTaskRecord, operationId: string): AgentLlmOperation | undefined {
   return task.llmOperations?.find((operation) => operation.operationId === operationId)
 }
@@ -190,8 +218,18 @@ function messageInput(value: unknown): AgentLlmMessage[] {
   return messages
 }
 
+const DEFINITIVE_PROVIDER_REJECTION_STATUSES = new Set([400, 401, 402, 403, 404, 422])
+
+function isDefinitiveProviderRejection(error: unknown): boolean {
+  const status = (error as { status?: unknown })?.status
+  return typeof status === 'number' && DEFINITIVE_PROVIDER_REJECTION_STATUSES.has(status)
+}
+
 function providerError(error: unknown): { code: string; message: string; retryable: boolean } {
   if (error instanceof AgentToolError) return { code: error.code, message: error.message, retryable: error.retryable }
+  if (isDefinitiveProviderRejection(error)) {
+    return { code: 'LLM_PROVIDER_REJECTED', message: falErrorMessage(error), retryable: false }
+  }
   return { code: 'LLM_OUTCOME_UNCERTAIN', message: 'fal did not confirm the external operation outcome; resubmission is forbidden', retryable: true }
 }
 
@@ -225,6 +263,9 @@ export class AgentLlmBroker {
       active: model.lifecycle === 'active',
       ...(model.textPricing ? { textPricing: { inputPerMillion: model.textPricing.inputPerMillion, outputPerMillion: model.textPricing.outputPerMillion, checkedAt: model.textPricing.checkedAt } } : {}),
       ...(model.contextWindowTokens ? { contextWindowTokens: model.contextWindowTokens } : {}),
+      ...(model.inputModalities ? { inputModalities: [...model.inputModalities] } : {}),
+      ...(model.maxImageRefs !== undefined ? { maxImageRefs: model.maxImageRefs } : {}),
+      ...(model.maxTotalRefs !== undefined ? { maxTotalRefs: model.maxTotalRefs } : {}),
     }))
     return {
       revision: this.options.catalog.view().revision,
@@ -289,6 +330,8 @@ export class AgentLlmBroker {
       catalogRevision,
       pricing: { inputPerMillion: pricing.inputPerMillion, outputPerMillion: pricing.outputPerMillion, checkedAt: pricing.checkedAt },
       modelSnapshot: structuredClone(model),
+      ...(authorization.mediaTransferConsent === true ? { mediaTransferConsent: true as const } : {}),
+      ...(authorization.artifactRefs?.length ? { artifactRefs: structuredClone(authorization.artifactRefs) } : {}),
       ...(allowReasoning ? { allowReasoning: true } : {}),
     }
     return budget
@@ -298,7 +341,7 @@ export class AgentLlmBroker {
     if (!task.llmBudget) return { connections: [], grants: [] }
     return {
       connections: [{ id: AGENT_LLM_CONNECTION, kind: 'llm', status: this.connectionStatus() }],
-      grants: [{ id: task.llmBudget.grantId, tools: ['llm.request'], connectionId: AGENT_LLM_CONNECTION, artifactRefs: [], maxCalls: task.llmBudget.maxCalls, maxCost: { currency: 'USD', amountMicros: task.llmBudget.maxCostMicros }, status: task.llmBudget.status === 'active' ? 'active' : 'exhausted' }],
+      grants: [{ id: task.llmBudget.grantId, tools: ['llm.request'], connectionId: AGENT_LLM_CONNECTION, artifactRefs: structuredClone(task.llmBudget.artifactRefs ?? []), maxCalls: task.llmBudget.maxCalls, maxCost: { currency: 'USD', amountMicros: task.llmBudget.maxCostMicros }, status: task.llmBudget.status === 'active' ? 'active' : 'exhausted' }],
     }
   }
 
@@ -324,7 +367,7 @@ export class AgentLlmBroker {
     if (Object.keys(args).some((key) => !allowed.has(key))) throw new AgentToolError('INPUT_INVALID', 'llm.request contains an unsupported field')
     if (args.connectionId !== AGENT_LLM_CONNECTION || args.grantId !== (spend?.grantId ?? budget.grantId)) throw new AgentToolError('GRANT_REQUIRED', 'LLM connection or grant does not belong to this task')
     if (args.modelId !== undefined && args.modelId !== budget.modelId) throw modelError('Attempt to change the pinned assistant model', 'LLM_MODEL_PIN_MISMATCH')
-    if (!Array.isArray(args.refs) || args.refs.length !== 0) throw new AgentToolError('INPUT_INVALID', 'llm.request v1 accepts only text and refs=[]')
+    const refs = parseImageRefs(args.refs)
     const messages = messageInput(args.messages)
     const argumentsHash = digest({ tool: 'llm.request', arguments: args })
     const previous = operationOf(task, operationId)
@@ -340,9 +383,19 @@ export class AgentLlmBroker {
     }
     if (task.state !== 'running') throw new AgentToolError('TASK_NOT_RUNNING', 'New LLM actions are forbidden in the current task state')
     const model = this.pinnedCurrentModel(budget)
+    if (refs.length > 0) {
+      const budgetWithPolicy = budget as BudgetWithModelSnapshot
+      if (budgetWithPolicy.mediaTransferConsent !== true) throw new AgentToolError('INPUT_INVALID', 'llm.request image refs require explicit media transfer consent')
+      if (!model.inputModalities?.includes('image')) throw new AgentToolError('LLM_REFS_UNSUPPORTED', 'The selected assistant model does not accept image references')
+      if (model.maxImageRefs !== undefined && refs.length > model.maxImageRefs) throw new AgentToolError('LLM_REFS_INVALID', 'Too many image refs for the selected assistant model')
+      if (model.maxTotalRefs !== undefined && refs.length > model.maxTotalRefs) throw new AgentToolError('LLM_REFS_INVALID', 'Too many refs for the selected assistant model')
+      const approved = new Set((budgetWithPolicy.artifactRefs ?? []).map(refKey))
+      if (refs.some(ref => !approved.has(refKey(ref)))) throw new AgentToolError('REF_NOT_APPROVED', 'Image ref was not approved for this assistant task')
+    }
     const outputTokens = task.packageId === 'canai.workspace-assistant' && task.input.workspaceStage9 === true ? WORKSPACE_DRAFT_OUTPUT_TOKENS : task.packageId === 'canai.workspace-assistant' && task.input.workspaceStage7 === true ? WORKSPACE_CANVAS_OUTPUT_TOKENS : AGENT_LLM_OUTPUT_TOKENS
-    const inputTokens = Math.ceil((messages.reduce((sum, message) => sum + message.text.length, 0) + messages.length * 8) / 4)
+    const inputTokens = Math.ceil((messages.reduce((sum, message) => sum + message.text.length, 0) + messages.length * 8) / 4) + refs.length * 256
     if (inputTokens + outputTokens > (model.contextWindowTokens ?? 0)) throw new AgentToolError('INPUT_INVALID', 'LLM input exceeds the pinned context window')
+    const imageUrls = refs.length ? await this.resolveImageUrls(task, refs) : []
     const reserved = estimateMicros(model.textPricing!, inputTokens, outputTokens)
     const reservation = await this.reserve(task, operationId, argumentsHash, model, reserved, outputTokens)
     const operation = reservation.operation
@@ -355,7 +408,7 @@ export class AgentLlmBroker {
       }
       return this.resume(task.taskId, operation, this.modelForOperation(budget, operation))
     }
-    return this.submit(task.taskId, operation, model, messages)
+    return this.submit(task.taskId, operation, model, messages, imageUrls)
   }
 
   async cancelTask(task: AgentTaskRecord): Promise<void> {
@@ -380,7 +433,7 @@ export class AgentLlmBroker {
         // Cancellation is best-effort and deliberately does not wait for the
         // broker's paid request lock.  fal may ACK queue cancellation while a
         // result is already in flight; reconcile then charges that result once.
-        await this.cancelProvider(model, latest.providerRequestId)
+        await this.cancelProvider(model, latest.providerRequestId, latest.providerEndpoint)
         await this.options.journal.mutate(task.taskId, (entry) => {
           const currentOperation = entry.llmOperations?.find((item) => item.operationId === latest.operationId)
           if (!currentOperation || !entry.llmBudget || !['submitted', 'uncertain'].includes(currentOperation.status)) return
@@ -442,15 +495,31 @@ export class AgentLlmBroker {
     return model
   }
 
-  private async cancelProvider(model: CatalogModel, providerRequestId: string): Promise<void> {
+  private async cancelProvider(model: CatalogModel, providerRequestId: string, providerEndpoint?: string): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
-    const cancellation = Promise.resolve().then(() => this.provider.cancel(model, providerRequestId))
+    const cancellation = Promise.resolve().then(() => this.provider.cancel(providerEndpoint && providerEndpoint !== model.endpoint ? { ...model, endpoint: providerEndpoint } : model, providerRequestId))
     await new Promise<void>((resolve, reject) => {
       timer = setTimeout(() => reject(new AgentToolError('LLM_CANCEL_TIMEOUT', 'LLM cancellation confirmation did not arrive in time', true)), this.cancelTimeoutMs)
       cancellation.then(resolve, reject)
     }).finally(() => {
       if (timer) clearTimeout(timer)
     })
+  }
+
+  private async resolveImageUrls(task: AgentTaskRecord, refs: AgentArtifactRef[]): Promise<string[]> {
+    const urls: string[] = []
+    for (const ref of refs) {
+      const source = await resolveVerifiedSource(task, this.options.mediaDir ?? config.mediaDir, ref)
+      if (source.artifact.kind !== 'image') throw new AgentToolError('LLM_REFS_INVALID', 'Only image refs are supported by the assistant vision path')
+      try {
+        const bytes = await fs.readFile(source.file)
+        urls.push(await (this.options.uploadImage ?? uploadToFal)(bytes, source.artifact.mimeType))
+      } catch (error) {
+        if (error instanceof AgentToolError) throw error
+        throw new AgentToolError('LLM_REF_UPLOAD_FAILED', error instanceof Error ? error.message : 'Could not upload the selected image', true)
+      }
+    }
+    return urls
   }
 
   private modelForOperation(budget: AgentLlmBudgetView, operation: AgentLlmOperation): CatalogModel {
@@ -513,9 +582,10 @@ export class AgentLlmBroker {
     return { operation: result, created }
   }
 
-  private async submit(taskId: string, operation: AgentLlmOperation, model: CatalogModel, messages: AgentLlmMessage[]): Promise<ToolResult> {
+  private async submit(taskId: string, operation: AgentLlmOperation, model: CatalogModel, messages: AgentLlmMessage[], imageUrls: string[] = []): Promise<ToolResult> {
     let lease = this.gate.tryEnter()
     let gateRejected = false
+    let enqueued = false
     const release = () => {
       if (!lease) return
       lease.release()
@@ -538,7 +608,6 @@ export class AgentLlmBroker {
         await this.markFailure(taskId, operation.operationId, { code: 'LLM_OUTCOME_UNCERTAIN', message: 'LLM operation already stopped; resubmission is forbidden', retryable: true }, true)
         throw new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'LLM operation already stopped; resubmission is forbidden', true)
       }
-      let enqueued = false
       const result = await this.provider.submit(model, messages, operation.maxOutputTokens ?? AGENT_LLM_OUTPUT_TOKENS, async (providerRequestId, endpoint) => {
         if (typeof providerRequestId !== 'string' || !/^[^\s]{1,300}$/u.test(providerRequestId)) throw new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'Provider did not return a valid request ID', true)
         await this.options.journal.mutate(taskId, (entry) => {
@@ -551,7 +620,7 @@ export class AgentLlmBroker {
         // after this point can only resume the same request, never submit a
         // second paid request.
         release()
-      })
+      }, imageUrls)
       release()
       if (!enqueued) {
         await this.markFailure(taskId, operation.operationId, { code: 'LLM_OUTCOME_UNCERTAIN', message: 'Provider did not confirm the durable request ID; resubmission is forbidden', retryable: true }, true)
@@ -560,18 +629,30 @@ export class AgentLlmBroker {
       return this.reconcile(taskId, operation.operationId, result)
     } catch (error) {
       release()
-      try { await this.markFailure(taskId, operation.operationId, providerError(error), !gateRejected, gateRejected) } catch { /* journal failure keeps the prior intent; retry must reconcile, never submit */ }
-      throw error instanceof AgentToolError ? error : new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'fal did not confirm the LLM operation outcome; resubmission is forbidden', true)
+      const detail = providerError(error)
+      const definitive = !(error instanceof AgentToolError) && isDefinitiveProviderRejection(error)
+      if (!(error instanceof AgentToolError)) logError('agent-llm-broker', error)
+      const holdReservation = !gateRejected && !definitive
+      const refundUnsubmittedCall = gateRejected || (definitive && !enqueued)
+      try { await this.markFailure(taskId, operation.operationId, detail, holdReservation, refundUnsubmittedCall) } catch { /* journal failure keeps the prior intent; retry must reconcile, never submit */ }
+      if (error instanceof AgentToolError) throw error
+      if (definitive) throw new AgentToolError(detail.code, detail.message, false)
+      throw new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'fal did not confirm the LLM operation outcome; resubmission is forbidden', true)
     }
   }
 
   private async resume(taskId: string, operation: AgentLlmOperation, model: CatalogModel): Promise<ToolResult> {
     try {
-      const result = await this.provider.resume(model, operation.providerRequestId!)
+      const result = await this.provider.resume(model, operation.providerRequestId!, operation.providerEndpoint)
       return this.reconcile(taskId, operation.operationId, result)
     } catch (error) {
-      try { await this.markFailure(taskId, operation.operationId, providerError(error), true) } catch { /* preserve uncertain intent when the journal is unavailable */ }
-      throw error instanceof AgentToolError ? error : new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'fal did not confirm the saved LLM operation outcome; resubmission is forbidden', true)
+      const detail = providerError(error)
+      const definitive = !(error instanceof AgentToolError) && isDefinitiveProviderRejection(error)
+      if (!(error instanceof AgentToolError)) logError('agent-llm-broker', error)
+      try { await this.markFailure(taskId, operation.operationId, detail, !definitive) } catch { /* preserve uncertain intent when the journal is unavailable */ }
+      if (error instanceof AgentToolError) throw error
+      if (definitive) throw new AgentToolError(detail.code, detail.message, false)
+      throw new AgentToolError('LLM_OUTCOME_UNCERTAIN', 'fal did not confirm the saved LLM operation outcome; resubmission is forbidden', true)
     }
   }
 

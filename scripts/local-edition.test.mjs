@@ -3,10 +3,11 @@ import test from 'node:test'
 import { assertLocalEditionRuntime, isLocalEditionSourcePath, localOverridePath, transformLocalPackage } from './local-edition.mjs'
 
 test('combined local policy preserves each runtime root and excludes shared-network tools', () => {
+  assert.equal(isLocalEditionSourcePath('docs/assistant-network-native.md'),false)
   for (const filename of ['client/src/App.tsx', 'server/src/index.ts', 'packages/agent-protocol/index.ts', 'scripts/scan-secrets.mjs', 'package.json']) {
     assert.equal(isLocalEditionSourcePath(filename), true, filename)
   }
-  for (const filename of ['scripts/network-board-e2e.mjs', 'scripts/hybrid-cloud-e2e.mjs', 'scripts/package-cloud-tablet.test.mjs', 'packages/model-catalog/cloudRefs.ts', 'client/src/cloud/transport.ts', 'server/src/cloud/transport.ts', '/server/src/index.ts', 'server/../secret.ts']) {
+  for (const filename of ['scripts/network-board-e2e.mjs', 'scripts/hybrid-cloud-e2e.mjs', 'scripts/package-cloud-tablet.test.mjs', 'scripts/document-analysis-sync.mjs', 'scripts/assistant-knowledge-sources.mjs', 'scripts/check-web-demo.mjs', 'packages/model-catalog/cloudRefs.ts', 'client/src/cloud/transport.ts', 'server/src/cloud/transport.ts', '/server/src/index.ts', 'server/../secret.ts']) {
     assert.equal(isLocalEditionSourcePath(filename), false, filename)
   }
 })
@@ -62,6 +63,8 @@ test('a locally named source cannot smuggle a Cloud endpoint through an override
   assert.throws(() => assertLocalEditionRuntime('client/src/api.ts', Buffer.from("fetch('/api/cloud-account/login')")), /Cloud endpoint/u)
   assert.throws(() => assertLocalEditionRuntime('server/src/routes.ts', Buffer.from("fetch('/v3/boards/socket')")), /Cloud endpoint/u)
   assert.throws(() => assertLocalEditionRuntime('packages/shared/transport.ts', Buffer.from("fetch('/api/cloud-account')")), /Cloud endpoint/u)
+  assert.throws(() => assertLocalEditionRuntime('client/src/media.ts', Buffer.from("/\\/api\\/cloud-assets\\//u")), /Cloud endpoint/u)
+  assert.throws(() => assertLocalEditionRuntime('client/src/media.ts', Buffer.from("/\\/v3\\/boards\\//u")), /Cloud endpoint/u)
   assert.doesNotThrow(() => assertLocalEditionRuntime('client/src/api.ts', Buffer.from("fetch('/api/projects')")))
   assert.doesNotThrow(() => assertLocalEditionRuntime('server/src/fal.ts', Buffer.from("fetch('https://queue.fal.run/model')")))
 })

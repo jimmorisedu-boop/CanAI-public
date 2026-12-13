@@ -21,17 +21,34 @@ import {
  * Ведущее видео — САМОЕ ДЛИННОЕ: тогда общая шкала покрывает всё, а короткие
  * сами замирают на последнем кадре (браузер зажимает currentTime по duration).
  */
-export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoElement | null)[]>, deps: unknown, canHandleFrameKey?: () => boolean) {
+export interface ComparePlayerOptions {
+  timeRef?: React.MutableRefObject<number>
+  muted?: boolean
+  onMutedChange?: (muted: boolean) => void
+}
+
+export function useComparePlayer(
+  videoRefs: React.MutableRefObject<(HTMLVideoElement | null)[]>,
+  deps: unknown,
+  canHandleFrameKey?: () => boolean,
+  options?: ComparePlayerOptions,
+) {
   const [durations, setDurations] = useState<number[]>([])
   const [playing, setPlaying] = useState(false)
-  const [time, setTime] = useState(0)
+  const [time, setTime] = useState(() => options?.timeRef?.current ?? 0)
   const [rate, setRate] = useState(1)
   const [alternate, setAlternate] = useState(false)
+  const [mutedState, setMutedState] = useState(Boolean(options?.muted))
   const alternateRef = useRef<AlternateState | null>(null)
   const rafRef = useRef(0)
   const fpsRef = useRef(new Map<string, number | undefined>())
   const frameKeyGuard = useRef(canHandleFrameKey)
   frameKeyGuard.current = canHandleFrameKey
+  const optionsRef = useRef(options)
+  optionsRef.current = options
+  const muted = options?.muted ?? mutedState
+  const mutedRef = useRef(muted)
+  mutedRef.current = muted
 
   const videoEls = useCallback(
     () => videoRefs.current.filter((el): el is HTMLVideoElement => Boolean(el)),
@@ -57,14 +74,25 @@ export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoEle
     }
   }, [deps, videoEls])
 
+  const safePlay = useCallback((el: HTMLVideoElement) => {
+    void el.play().catch(() => {
+      if (!el.muted) {
+        el.muted = true
+        setMutedState(true)
+        optionsRef.current?.onMutedChange?.(true)
+        void el.play().catch(() => {})
+      }
+    })
+  }, [])
+
   const applySync = useCallback(
-    (options: SyncOptions = {}) => {
+    (syncOptions: SyncOptions = {}) => {
       if (alternate) return // в режиме «по очереди» синхронизация не нужна
       const els = videoEls()
       if (els.length < 2) return
       const primary = els[Math.min(primaryIndex, els.length - 1)]
       const rest = els.filter((el) => el !== primary)
-      for (const command of syncPlan(primary, rest, options)) {
+      for (const command of syncPlan(primary, rest, syncOptions)) {
         const el = rest[command.index]
         if (!el) continue
         if (command.setRate !== undefined) el.playbackRate = command.setRate
@@ -75,11 +103,11 @@ export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoEle
             /* элемент ещё не готов — подтянется на canplay */
           }
         }
-        if (command.play === true) void el.play().catch(() => {})
+        if (command.play === true) safePlay(el)
         if (command.play === false) el.pause()
       }
     },
-    [alternate, primaryIndex, videoEls],
+    [alternate, primaryIndex, safePlay, videoEls],
   )
 
   const scheduleSync = useCallback(
@@ -93,18 +121,38 @@ export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoEle
     [applySync],
   )
 
+  useEffect(() => {
+    for (const el of videoEls()) {
+      el.muted = muted
+    }
+  }, [deps, muted, videoEls])
+
   // подписка на ведущее видео: время, готовность, смена скорости
   useEffect(() => {
     const els = videoEls()
     const primary = els[Math.min(primaryIndex, els.length - 1)]
     if (!primary) return
+    let restoredSavedTime = false
 
     const onTime = () => {
-      setTime(primary.currentTime)
+      const current = primary.currentTime
+      if (optionsRef.current?.timeRef && (restoredSavedTime || current > 0 || !primary.paused)) {
+        optionsRef.current.timeRef.current = current
+      }
+      setTime(current)
       applySync()
     }
     const onMeta = () => {
-      setDurations(videoEls().map((el) => el.duration || 0))
+      const currentEls = videoEls()
+      const nextDurations = currentEls.map((el) => el.duration || 0)
+      setDurations(nextDurations)
+      const saved = optionsRef.current?.timeRef?.current ?? 0
+      if (!restoredSavedTime && saved > 0 && currentEls.some((el) => el.readyState >= 1)) {
+        restoredSavedTime = true
+        const clamped = clampToDuration(saved, timelineDuration(nextDurations))
+        seekCompareVideos(currentEls, clamped)
+        setTime(clamped)
+      }
       scheduleSync({ force: true })
     }
     const onPlay = () => {
@@ -150,26 +198,33 @@ export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoEle
       const other = els[step.pause]
       other.pause()
       target.currentTime = 0
-      void target.play().catch(() => {})
+      safePlay(target)
       setPlaying(true)
       return
     }
 
+    const primary = els[Math.min(primaryIndex, els.length - 1)]
     const shouldPlay = els.some((el) => el.paused)
     els.forEach((el) => {
-      if (shouldPlay) void el.play().catch(() => {})
-      else el.pause()
+      if (!shouldPlay) {
+        el.pause()
+        return
+      }
+      const hasDur = Number.isFinite(el.duration) && el.duration > 0
+      const atEnd = primary && el !== primary && hasDur && (primary.currentTime || 0) >= el.duration - 0.02
+      if (!atEnd) safePlay(el)
     })
     setPlaying(shouldPlay)
     // СИНХРОННО, не через rAF: play() у подчинённого видео обязан вызваться
     // внутри пользовательского жеста, иначе браузер режет автоплей со звуком
     // и второе видео молча не стартует
     applySync({ force: true })
-  }, [alternate, applySync, videoEls])
+  }, [alternate, applySync, primaryIndex, safePlay, videoEls])
 
   const seek = useCallback(
     (next: number) => {
       const value = clampToDuration(next, duration)
+      if (optionsRef.current?.timeRef) optionsRef.current.timeRef.current = value
       setTime(value)
       seekCompareVideos(videoEls(), value)
     },
@@ -180,8 +235,19 @@ export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoEle
     const next = stepCompareFrames(videoEls(), frames, (video) => fpsRef.current.get(video.getAttribute('src') ?? ''))
     setPlaying(false)
     if (next === null) return false
+    if (optionsRef.current?.timeRef) optionsRef.current.timeRef.current = next
     setTime(next)
     return true
+  }, [videoEls])
+
+  const toggleMute = useCallback(() => {
+    const next = !mutedRef.current
+    mutedRef.current = next
+    setMutedState(next)
+    optionsRef.current?.onMutedChange?.(next)
+    for (const el of videoEls()) {
+      el.muted = next
+    }
   }, [videoEls])
 
   useEffect(() => {
@@ -210,8 +276,10 @@ export function useComparePlayer(videoRefs: React.MutableRefObject<(HTMLVideoEle
     duration,
     rate,
     alternate,
+    muted,
     setAlternate,
     togglePlay,
+    toggleMute,
     seek,
     stepFrames,
     changeRate,

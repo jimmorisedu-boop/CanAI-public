@@ -829,7 +829,9 @@
   background: var(--surface-3);
   border-radius: var(--radius-compact);
   font-size: var(--text-micro);
-  word-break: break-all;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /*
@@ -913,4 +915,56 @@
 
 .problem-report .inline-notice {
   margin-top: var(--space-3);
+}
+
+.mcp-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--text-3);
+}
+
+.mcp-meta-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.mcp-config-block {
+  margin-top: var(--space-3);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.mcp-endpoint-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mcp-endpoint-row .settings-firewall-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mcp-endpoint-row .ui-btn,
+.mcp-config-actions .ui-btn {
+  flex: none;
+}
+
+.mcp-code-pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  overflow-x: auto;
+}
+
+.mcp-config-actions {
+  display: flex;
+  justify-content: flex-start;
 }

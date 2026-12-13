@@ -6,8 +6,26 @@ import { AssistantImageComparison } from './AssistantImageComparison'
 
 export function DraftDetails({ view, busy, onKeep, editable = true }: { view: WorkspaceDraftView; busy: boolean; onKeep(path: string): void; editable?: boolean }) {
   const t = useT()
+  const lineStats = view.files.reduce(
+    (acc, file) => {
+      for (const line of file.diff.lines) {
+        if (line.kind === 'added') acc.added += 1
+        else if (line.kind === 'removed') acc.removed += 1
+      }
+      return acc
+    },
+    { added: 0, removed: 0 },
+  )
   return <div className="assistant-draft-details">
-    <p>{t('Files changed: {0}', { 0: view.files.length })} · {t('Canvas objects')}: {view.canvas.length}</p>
+    <p className="codex-draft-summary-row">
+      <span>{t('Files changed: {0}', { 0: view.files.length })} · {t('Canvas objects')}: {view.canvas.length}</span>
+      {(lineStats.added > 0 || lineStats.removed > 0) && (
+        <span className="codex-diff-counts" aria-label={t('Diff summary')}>
+          <span className="codex-diff-added">+{lineStats.added}</span>
+          <span className="codex-diff-removed">−{lineStats.removed}</span>
+        </span>
+      )}
+    </p>
     <AssistantPathOperations operations={view.pathOperations} busy={busy} onKeep={editable && !view.pendingRequestId && view.status !== 'applied' ? onKeep : undefined} />
     <AssistantDirectoryChanges directories={view.directories} operations={view.pathOperations} busy={busy} onKeep={editable && !view.pendingRequestId && view.status !== 'applied' ? onKeep : undefined} />
     <ol className="assistant-task-changes-files">{view.files.map(file => <li key={file.path} className="assistant-task-change-file">

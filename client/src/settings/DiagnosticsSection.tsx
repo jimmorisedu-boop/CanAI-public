@@ -12,7 +12,8 @@ import { notify } from '../spaces/canvas/notifications'
 import { api } from '../api'
 import { clientBuild, formatBuild, type BuildInfo } from '../diag/buildInfo'
 import { ProblemReport } from './ProblemReport'
-import { useT } from '../i18n/context.js'
+import { useLocale, useT } from '../i18n/context.js'
+import { PLURAL_UNITS, formatCount } from '../i18n/plural.js'
 
 
 const VISIBLE = 14
@@ -27,8 +28,10 @@ const VISIBLE = 14
  */
 export function DiagnosticsSection() {
   const t = useT()
+  const locale = useLocale()
   const [entries, setEntries] = useState<LogEntry[]>(() => getLogEntries())
   const [console_, setConsole] = useState(false)
+  const [copied, setCopied] = useState(false)
   // Сборка сервера: undefined — ещё спрашиваем, null — старый сервер не говорит.
   const [serverBuild, setServerBuild] = useState<BuildInfo | null | undefined>(undefined)
 
@@ -57,7 +60,7 @@ export function DiagnosticsSection() {
           <p>{t('What the app did and how the server responded. It is always recorded, so a log is ready when something goes wrong.')}</p>
         </div>
         <span className="settings-connection" data-tone="neutral" role="status">
-          {t('{0} {1}', { 0: entries.length, 1: t(entries.length === 1 ? 'entry' : 'entries') })}
+          {formatCount(locale, entries.length, PLURAL_UNITS.entry)}
         </span>
       </div>
 
@@ -93,13 +96,19 @@ export function DiagnosticsSection() {
           type="button"
           className="ui-btn"
           onClick={() => {
-            void copyLogText(header).then((ok) => notify(ok
-              ? { kind: 'success', message: t('Log copied') }
-              : { kind: 'error', message: t('Could not copy log — save it as a file') }))
+            void copyLogText(header).then((ok) => {
+              if (ok) {
+                setCopied(true)
+                window.setTimeout(() => setCopied(false), 2000)
+              }
+              notify(ok
+                ? { kind: 'success', message: t('Log copied') }
+                : { kind: 'error', message: t('Could not copy log — save it as a file') })
+            })
           }}
         >
 
-          {t('Copy')}
+          {copied ? t('Copied') : t('Copy')}
         </button>
         <button
           type="button"

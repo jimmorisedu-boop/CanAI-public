@@ -47,6 +47,7 @@ import {
   findFreeNodePosition,
   placementScreenArea,
   visibleFlowViewportForPlacement,
+  type NodeRect,
 } from './nodePlacement'
 import {
   placeNodeAddMenu,
@@ -75,6 +76,10 @@ import { useT } from '../../i18n/context.js'
 const nodeTypes = { gen: GenNode }
 const NEW_NODE_SIZE = { width: 240, height: 150 }
 const NEW_NODE_GAP = 48
+const FLOW_FIT_VIEW_OPTIONS = {
+  maxZoom: 1,
+  padding: { top: '140px' as const, right: '48px' as const, bottom: '48px' as const, left: '48px' as const },
+}
 
 // Магнит связей: в этом радиусе React Flow подхватывает порт, к которому тянут
 // провод. Он берёт БЛИЖАЙШИЙ порт по расстоянию (getClosestHandle в
@@ -168,6 +173,10 @@ function Flow({
   const hasDiagnostics = diagnostics.length > 0
   const edgesRef = useRef(edges)
   edgesRef.current = edges
+  const pendingPlacedRef = useRef<NodeRect[]>([])
+  useEffect(() => {
+    pendingPlacedRef.current = []
+  }, [nodes])
 
   useLayoutEffect(() => {
     if (!addMenu) {
@@ -258,6 +267,16 @@ function Flow({
 
   // «‹ Канвас»: пустой граф освобождает слот, непустой — сохраняется
   async function close(): Promise<void> {
+    if (graph.loaded && ((nodes.length > 0 && diagnosticSummary.errors > 0) || (graph.hasUnsavedChanges && graph.saveError))) {
+      const ok = await askConfirm({
+        title: translate('Macro has errors'),
+        detail: translate('Fix the highlighted connections or fields before running this macro, or exit anyway?'),
+        confirmLabel: translate('Exit anyway'),
+        cancelLabel: translate('Stay'),
+        danger: false,
+      })
+      if (!ok) return
+    }
     const closed = await onClose()
     if (closed) {
       notifyMacrosChanged()
@@ -322,6 +341,7 @@ function Flow({
       // Ctrl+Space — меню добавления ноды в центре холста
       if (e.code === 'Space' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault()
+        e.stopPropagation()
         const el = document.querySelector('.nodes-space')?.getBoundingClientRect()
         const sx = el ? el.x + el.width / 2 : 400
         const sy = el ? el.y + el.height / 2 : 300
@@ -331,36 +351,37 @@ function Flow({
       if (!(e.ctrlKey || e.metaKey)) return
       const g = graphRef.current
       const k = e.key.toLowerCase()
+      const code = e.code
       if (hits('nodes.save', e)) {
         e.preventDefault()
         void g.forceSave()
           .then(() => notifyMacrosChanged())
           .catch((cause) => showErrorToast(cause instanceof Error ? cause.message : 'Could not save macro'))
-      } else if (k === 'a' || k === 'ф') {
+      } else if (k === 'a' || k === 'ф' || code === 'KeyA') {
         e.preventDefault()
         g.selectAll()
-      } else if (k === 'd' || k === 'в') {
+      } else if (k === 'd' || k === 'в' || code === 'KeyD') {
         e.preventDefault()
         g.duplicateSelected()
-      } else if (k === 'c' || k === 'с') {
+      } else if (k === 'c' || k === 'с' || code === 'KeyC') {
         e.preventDefault()
         g.copySelected()
-      } else if (k === 'v' || k === 'м') {
+      } else if (k === 'v' || k === 'м' || code === 'KeyV') {
         e.preventDefault()
         g.paste()
-      } else if ((k === 'z' || k === 'я') && !e.shiftKey) {
+      } else if ((k === 'z' || k === 'я' || code === 'KeyZ') && !e.shiftKey) {
         e.preventDefault()
         g.undo()
-      } else if ((k === 'z' || k === 'я') && e.shiftKey) {
+      } else if ((k === 'z' || k === 'я' || code === 'KeyZ') && e.shiftKey) {
         e.preventDefault()
         g.redo()
-      } else if (k === 'y' || k === 'н') {
+      } else if (k === 'y' || k === 'н' || code === 'KeyY') {
         e.preventDefault()
         g.redo()
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
   // dev-ручка для живой проверки из превью (эмуляция drag-соединения там
@@ -428,7 +449,8 @@ function Flow({
       )
       void rf.fitView({
         nodes: [{ id: nodeId }],
-        padding: 0.6,
+        padding: { top: '140px', right: '60px', bottom: '60px', left: '60px' },
+        maxZoom: 1,
         duration: 250,
       }).then(() => {
         window.requestAnimationFrame(() => {
@@ -616,25 +638,46 @@ function Flow({
     }
     const position = findFreeNodePosition({
       preferred,
-      existing: nodes.map((node) => ({
-        x: node.position.x,
-        y: node.position.y,
-        width: node.measured?.width ?? node.width ?? NEW_NODE_SIZE.width,
-        height: node.measured?.height ?? node.height ?? NEW_NODE_SIZE.height,
-      })),
+      existing: [
+        ...nodes.map((node) => ({
+          x: node.position.x,
+          y: node.position.y,
+          width: node.measured?.width ?? node.width ?? NEW_NODE_SIZE.width,
+          height: node.measured?.height ?? node.height ?? NEW_NODE_SIZE.height,
+        })),
+        ...pendingPlacedRef.current,
+      ],
       viewport: flowViewport.viewport,
       nodeSize: NEW_NODE_SIZE,
       gap: placementArea?.gap ?? NEW_NODE_GAP,
+    })
+    pendingPlacedRef.current.push({
+      x: position.x,
+      y: position.y,
+      width: NEW_NODE_SIZE.width,
+      height: NEW_NODE_SIZE.height,
     })
     addNode(kind, position)
   }
 
   function handleAdd(kind: NodeKind): void {
     const bounds = document.querySelector('.nodes-flow')?.getBoundingClientRect()
-    const center = bounds
+    const toolbarBounds = document.querySelector('.nodes-toolbar')?.getBoundingClientRect()
+    const placementArea = bounds
+      ? placementScreenArea({
+          flow: { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height },
+          toolbar: toolbarBounds
+            ? { x: toolbarBounds.left, y: toolbarBounds.top, width: toolbarBounds.width, height: toolbarBounds.height }
+            : null,
+          baseGap: NEW_NODE_GAP,
+          compactGap: 32,
+          compactWidth: 900,
+        })
+      : null
+    const center = placementArea
       ? rf.screenToFlowPosition({
-          x: bounds.left + bounds.width / 2,
-          y: bounds.top + bounds.height / 2,
+          x: placementArea.rect.x + placementArea.rect.width / 2,
+          y: placementArea.rect.y + placementArea.rect.height / 2,
         })
       : { x: 0, y: 0 }
     placeNode(kind, {
@@ -811,6 +854,23 @@ function Flow({
                 onAdd={handleAdd}
               />
             ))}
+          {/* Разделитель 3-4 */}
+          {addButtons.some((b) => ['combine', 'other', 'output'].includes(b.kind)) &&
+            addButtons.some((b) => ['audio', 'muxAudio', 'extractAudio'].includes(b.kind)) && (
+              <div className="nodes-toolbar-divider" />
+            )}
+          {/* Group 4: Звук, Видео+звук, Извлечь звук */}
+          {addButtons
+            .filter((b) => ['audio', 'muxAudio', 'extractAudio'].includes(b.kind))
+            .map((b) => (
+              <NodePaletteButton
+                key={b.kind}
+                kind={b.kind}
+                label={b.label}
+                loaded={graph.loaded}
+                onAdd={handleAdd}
+              />
+            ))}
           <div className="nodes-toolbar-spacer" />
           {validationAction}
           {saveAction}
@@ -883,6 +943,7 @@ function Flow({
         elementsSelectable={graph.loaded}
         deleteKeyCode={null}
         fitView
+        fitViewOptions={FLOW_FIT_VIEW_OPTIONS}
         zoomOnScroll={flowNavigation.zoomOnScroll}
         zoomOnPinch={flowNavigation.zoomOnPinch}
         panOnScroll={flowNavigation.panOnScroll}
@@ -895,13 +956,13 @@ function Flow({
         defaultEdgeOptions={{ animated: true }}
       >
         <Background gap={20} color={theme === 'dark' ? 'rgba(255,255,255,0.12)' : '#d9d5cd'} />
-        <Controls />
+        <Controls fitViewOptions={FLOW_FIT_VIEW_OPTIONS} />
         <ZoomIndicator />
       </ReactFlow>
       </div>
 
       {hasDiagnostics && diagnosticsOpen && (
-        <GraphDiagnosticsPanel diagnostics={diagnostics} onFocus={focusDiagnostic} />
+        <GraphDiagnosticsPanel diagnostics={diagnostics} nodes={nodes} onFocus={focusDiagnostic} />
       )}
 
       {connectionError && (
@@ -953,8 +1014,8 @@ function Flow({
             <h3>{`Build a macro for slot ${slot + 1}`}</h3>
             <p>
 
-              {translate('Start with the')} <b>{translate('Input')}</b>  {translate('— it receives what you select on the board. Finish with the')}
-              <b>{translate('Output')}</b>  {translate('— its result appears on the board. Wires are highlighted by type:')}{' '}
+              {translate('Start with the')} <b>{translate('Input')}</b> {translate('— it receives what you select on the board. Finish with the')}{' '}
+              <b>{translate('Output')}</b> {translate('— its result appears on the board. Wires are highlighted by type:')}{' '}
               <b style={{ color: PORT_COLORS.text }}>{translate('text')}</b>,{' '}
               <b style={{ color: PORT_COLORS.image }}>{translate('image')}</b>,{' '}
               <b style={{ color: PORT_COLORS.video }}>{translate('video')}</b>.

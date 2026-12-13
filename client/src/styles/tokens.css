@@ -172,10 +172,29 @@
   --font-ui-md: var(--text-control);
   --control-h-sm: var(--control-h-standard);
   --control-h-md: var(--control-h-emphasis);
+  --control-h: var(--control-h-standard);
   --r-pill: var(--radius-pill);
   --r-lg: var(--radius-panel);
   --r-md: var(--radius-control);
   --r-sm: var(--radius-compact);
+  --radius-sm: var(--radius-compact);
+  --radius-card: var(--radius-panel);
+  --space-6: 24px;
+  --surface-1: var(--surface-solid);
+  --surface-4: #343841;
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --bg-hover: var(--surface-hover);
+  --line: var(--border);
+  --text-1: var(--text);
+  --text-muted: var(--text-3);
+  --text-sm: var(--text-secondary);
+  --text-small: var(--text-secondary);
+  --text-meta: var(--text-micro);
+  --success: var(--ok);
+  --success-border: var(--ok-border);
+  --warning: var(--warn-text);
+  --warning-border: var(--warn-border);
+  --transition-fast: 140ms var(--ease-out);
 
   --z-canvas-ui: 300;
   --z-overlay: 400;
@@ -206,6 +225,8 @@
   --surface-solid: #ffffff;
   --surface-2: #fafbfc;
   --surface-3: #eef0f2;
+  --surface-4: #e2e6ea;
+  --surface-hover: rgba(23, 24, 26, 0.05);
   --canvas-bg: #edeff2;
   --dot-grid: rgba(23, 24, 26, 0.09);
 

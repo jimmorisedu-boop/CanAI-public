@@ -10,7 +10,8 @@ import { notify } from '../spaces/canvas/notifications'
 import { TabletFullScreen } from './TabletFullScreen'
 import { previewSrc } from './remoteSession'
 import { useBoardHistory } from './boardHistory'
-import { useT } from '../i18n/context.js'
+import { useLocale, useT } from '../i18n/context.js'
+import { PLURAL_UNITS, formatCount, pluralWord } from '../i18n/plural.js'
 
 
 // Архив доски.
@@ -24,6 +25,7 @@ import { useT } from '../i18n/context.js'
 
 export function TabletArchive({ store, onClose }: { store: CanvasStore; onClose(): void }) {
   const t = useT()
+  const locale = useLocale()
   const history = useBoardHistory()
   useContentVersion(store)
   const [query, setQuery] = useState('')
@@ -54,7 +56,7 @@ export function TabletArchive({ store, onClose }: { store: CanvasStore; onClose(
   return (
     <TabletFullScreen
       title={t('Board archive')}
-      subtitle={<span className="tablet-mono">{entries.length} {t(Math.abs(entries.length) === 1 ? 'object' : 'objects')}</span>}
+      subtitle={<span className="tablet-mono">{formatCount(locale, entries.length, PLURAL_UNITS.object)}</span>}
       onCancel={onClose}
       cancelLabel={t('Close')}
       center={entries.length > 0 ? (
@@ -102,7 +104,7 @@ export function TabletArchive({ store, onClose }: { store: CanvasStore; onClose(
                   setPicked(new Set())
                   notify({
                     kind: 'success',
-                    message: t('To canvas: {0} {1}', { 0: returned.length, 1: t(Math.abs(returned.length) === 1 ? 'object' : 'objects') }),
+                    message: t('To canvas: {0} {1}', { 0: returned.length, 1: pluralWord(locale, returned.length, PLURAL_UNITS.object) }),
                     action: { label: t('Undo'), run: history.undo },
                   })
                 }}

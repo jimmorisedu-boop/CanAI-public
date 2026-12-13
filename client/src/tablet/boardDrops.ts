@@ -3,6 +3,8 @@ import { assetToRef } from '../spaces/canvas/konva/assetRef'
 import { notify } from '../spaces/canvas/notifications'
 import { itemToRef } from '../spaces/canvas/konva/selection'
 import { requestAddPromptAsset } from '../spaces/canvas/promptAssetBus'
+import { languageStore } from '../i18n/language.js'
+import { PLURAL_UNITS, pluralWord } from '../i18n/plural.js'
 import { t } from '../i18n/translate.js'
 
 // Куда можно отпустить объект: полка ассетов и плитка архива.
@@ -73,7 +75,7 @@ export function applyBoardDrop(
     kind: 'success',
     message: t('Archive: {0} {1}', {
       0: moved,
-      1: t(Math.abs(moved) === 1 ? 'object' : 'objects'),
+      1: pluralWord(languageStore.getSnapshot(), moved, PLURAL_UNITS.object),
     }),
     ...(onUndo ? { action: { label: t('Undo'), run: onUndo } } : {}),
   })

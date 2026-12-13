@@ -5,6 +5,32 @@ import path from 'node:path'
 import test from 'node:test'
 import { PromptChatRepository } from './promptChatStorage.js'
 import type { PromptChatMessageV2 } from './promptChatTypes.js'
+import { containsInlineData } from './promptChatValidation.js'
+import type { OriginalAsset } from '../../packages/project-context/originals.js'
+import type { PrepareGenerationAction } from '../../packages/prompt-chat/actions.js'
+
+test('opening a saved batch removes a spurious inferred package reference while keeping the explicit product shot', async t => {
+  const tmp = path.resolve(import.meta.dirname, '../../artifacts/.tmp')
+  await fs.mkdir(tmp, { recursive: true })
+  const rootDir = await fs.mkdtemp(path.join(tmp, 'chat-original-read-'))
+  t.after(() => removeTempDir(rootDir))
+  const repo = new PromptChatRepository({ rootDir, now: Date.now, id: () => 'chat01' })
+  const chat = await repo.createOrReuseEmpty('board01', 'assistant')
+  const asset: OriginalAsset = { path: 'Products.pptx/slides-2/image12.png', kind: 'image', bytes: 42, checksum: 'a'.repeat(64), label: 'Cup',
+    source: { presentationPath: 'Products.pptx', presentationChecksum: 'b'.repeat(64), sourcePath: 'Products.pptx', sourceChecksum: 'b'.repeat(64), archiveEntry: 'ppt/media/image12.png', slideNumbers: [2] } }
+  const original = { status: 'selected' as const, asset }
+  const base: PrepareGenerationAction = { kind: 'prepare-generation', mediaKind: 'image', title: 'Casting portrait', prompt: 'A young woman for a yogurt brand commercial. No packaging or lettering.',
+    references: [{ kind: 'image', path: asset.path, role: 'verified product original' }], original }
+  await repo.appendMessages('board01', chat.id, [{ id: 'm1', role: 'assistant', status: 'done', text: '', createdAt: 1,
+    originalSelection: { version: 1, status: 'selected', selected: asset, candidates: [asset], query: 'original' },
+    actions: [base, { ...base, title: 'Final packshot', prompt: 'Center the original yogurt cup.', references: [{ kind: 'image', path: asset.path, role: 'Yogurt tub' }] }] }])
+  const [message] = await repo.loadAll('board01', chat.id)
+  const [casting, product] = message!.actions! as PrepareGenerationAction[]
+  assert.deepEqual(casting?.references, [])
+  assert.equal(casting?.original, undefined)
+  assert.equal(product?.original?.status, 'selected')
+  assert.equal(product?.references[0]?.role, 'Yogurt tub')
+})
 
 function makeMessages(count: number): PromptChatMessageV2[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -51,6 +77,33 @@ function removeTempDir(rootDir: string): Promise<void> {
     retryDelay: 20,
   }).catch(() => {})
 }
+
+test('inline guard permits shared source objects but rejects an actual cycle', () => {
+  const shared = { src: '/media/reference.png' }
+  assert.equal(containsInlineData({ first: shared, second: shared }), false)
+  const cycle: Record<string, unknown> = {}
+  cycle.self = cycle
+  assert.equal(containsInlineData(cycle), true)
+})
+
+test('rejects malformed summary rows before list or empty-chat reuse', async (t) => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-chat-index-summary-'))
+  t.after(() => removeTempDir(rootDir))
+  const indexFile = path.join(rootDir, 'p1', 'index.json')
+  await fs.mkdir(path.dirname(indexFile), { recursive: true })
+  const raw = JSON.stringify({
+    version: 2,
+    revision: 1,
+    activeConversationId: null,
+    conversations: [{ id: 'c1', title: 42, createdAt: 'bad', updatedAt: null, preview: '', attention: '???' }],
+    hasTrash: false,
+  })
+  await fs.writeFile(indexFile, raw)
+  const repo = new PromptChatRepository({ rootDir, now: () => 100, id: () => 'new-chat' })
+  await assert.rejects(() => repo.list('p1'), /corrupted index\.json/u)
+  await assert.rejects(() => repo.createOrReuseEmpty('p1', 'gemini'), /corrupted index\.json/u)
+  assert.equal(await fs.readFile(indexFile, 'utf8'), raw, 'коррумпированный индекс не переписывается')
+})
 
 test('создаёт один пустой диалог и разбивает неограниченную историю на чанки', async (t) => {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-chat-v2-'))
@@ -102,6 +155,31 @@ test('отклоняет inline-data до записи и не поврежда�
   )
   assert.deepEqual((await repo.list('p1')).conversations.map((item) => item.id), [conversation.id])
   assert.deepEqual(await repo.loadAll('p1', conversation.id), [])
+})
+
+test('сохраняет литералы data и ;base64 в тексте, но отклоняет inline source fields', async (t) => {
+  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-chat-text-markers-'))
+  t.after(() => removeTempDir(rootDir))
+  const repo = new PromptChatRepository({ rootDir, now: () => 100, id: () => 'c1' })
+  const conversation = await repo.createOrReuseEmpty('p1', 'gemini')
+  await repo.appendMessages('p1', conversation.id, [{
+    id: 'literal', role: 'user', text: 'Explain the literal data: and ;base64, tokens.', createdAt: 100,
+  }])
+  assert.equal((await repo.loadAll('p1', conversation.id))[0]?.text, 'Explain the literal data: and ;base64, tokens.')
+
+  await assert.rejects(
+    () => repo.appendMessages('p1', conversation.id, [{
+      id: 'unsafe-source',
+      role: 'user',
+      text: 'Source reference',
+      createdAt: 101,
+      contextSources: [{
+        scope: 'folder', materialId: 'file_1', title: 'brief.txt', revision: 1, checksum: 'a'.repeat(64),
+        start: 0, end: 10, src: 'data:text/plain;base64,AAAA',
+      } as never],
+    }]),
+    /base64|data:/u,
+  )
 })
 
 test('сохраняет переключатель памяти доски отдельно от истории и переживает перезагрузку', async (t) => {
@@ -294,4 +372,24 @@ test('черновик по-прежнему отвергает мусорный
     } as never),
     /invalid draft/,
   )
+})
+
+
+
+test('native import normalizes Cloud draft media and repairs only this legacy shape without losing active jobs',async t=>{
+  const {fileURLToPath}=await import('node:url')
+  const owner=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../artifacts/.tmp');await fs.mkdir(owner,{recursive:true})
+  const rootDir=await fs.mkdtemp(path.join(owner,'native-import-'))
+  t.after(async()=>{assert.ok(path.resolve(rootDir).startsWith(owner+path.sep));await removeTempDir(rootDir)})
+  const repo=new PromptChatRepository({rootDir,id:()=>crypto.randomUUID(),now:Date.now})
+  const meta={version:2 as const,revision:1,id:'chat01',projectId:'board01',title:'Native',selectedModelId:'gemini',createdAt:1,updatedAt:1,draft:{text:'Edit',attachments:[{shapeId:'shape01',assetId:'ast_01',kind:'image' as const,label:'Image',src:'/api/cloud-assets/assets/ast_01'}],selectionStart:0,selectionEnd:0},activeJobIds:[]}
+  await repo.seedConversation(meta,[])
+  assert.equal((await repo.loadMeta('board01','chat01')).draft.attachments[0]!.src,undefined)
+  const file=path.join(rootDir,'board01/conversations/chat01/meta.json')
+  const legacy={...meta,activeJobIds:['paid-request-one']};await fs.writeFile(file,JSON.stringify(legacy))
+  await repo.seedConversation(meta,[])
+  const repaired=await repo.loadMeta('board01','chat01');assert.deepEqual(repaired.activeJobIds,legacy.activeJobIds);assert.equal(repaired.draft.text,'Edit');assert.equal(repaired.draft.attachments[0]!.assetId,'ast_01')
+  const unsafe={...legacy,draft:{...legacy.draft,attachments:[{...legacy.draft.attachments[0]!,src:'https://untrusted.invalid/image.png'}]}}
+  const raw=JSON.stringify(unsafe);await fs.writeFile(file,raw)
+  await assert.rejects(repo.seedConversation(meta,[]),/corrupted meta/);assert.equal(await fs.readFile(file,'utf8'),raw)
 })

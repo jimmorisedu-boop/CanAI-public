@@ -49,7 +49,13 @@ export function SketchPalette({
 }) {
   const t = useT()
   return (
-    <div className="sketch-palette" role="toolbar" aria-label={t('Sketch tools')}>
+    <div
+      className="sketch-palette"
+      role="toolbar"
+      aria-label={t('Sketch tools')}
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
       <div className="sketch-scroll">
         <span className="sketch-palette-label">{t('Sketch')}</span>
 

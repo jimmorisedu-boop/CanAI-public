@@ -5,7 +5,7 @@ import type { DocumentAnalysis } from './types.js'
 
 /** Keep native image decoding and OCR out of Express and bound the whole task. */
 export function analyzeInProcess(input: {
-  file: string; mime: string; packageJson: string; runtime: string; timeoutMs?: number; signal?: AbortSignal
+  file: string; mime: string; packageJson: string; runtime: string; pagesDir?: string; timeoutMs?: number; signal?: AbortSignal
 }): Promise<DocumentAnalysis> {
   const require = createRequire(input.packageJson)
   const environment: NodeJS.ProcessEnv = {}
@@ -17,7 +17,11 @@ export function analyzeInProcess(input: {
       execArgv: ['--max-old-space-size=384', '--import', pathToFileURL(require.resolve('tsx')).href],
       env: environment, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true,
     }
-    const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [input.file, input.mime, input.packageJson, input.runtime], options)
+    const child = fork(
+      fileURLToPath(new URL('./worker.ts', import.meta.url)),
+      [input.file, input.mime, input.packageJson, input.runtime, input.pagesDir ?? ''],
+      options,
+    )
     let diagnostic = ''
     child.stderr?.on('data', chunk => { diagnostic = (diagnostic + String(chunk)).slice(-8192) })
     let settled = false
@@ -26,7 +30,18 @@ export function analyzeInProcess(input: {
       settled = true
       clearTimeout(timer)
       input.signal?.removeEventListener('abort', abort)
-      child.kill()
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill()
+        } catch {}
+        const forceKill = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            try { child.kill('SIGKILL') } catch {}
+          }
+        }, 2_000)
+        forceKill.unref?.()
+        child.once('exit', () => clearTimeout(forceKill))
+      }
       if (error) reject(error)
       else resolve(result!)
     }

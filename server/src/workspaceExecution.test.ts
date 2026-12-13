@@ -126,3 +126,29 @@ test('stage7 rejects linked staging/output and permission escalation, and scopes
   assert.deepEqual(await commands.list({ projectId: f.task.projectRef.id, conversationId: 'chat', messageId: 'reply' }), [])
   await assert.rejects(commands.list({ projectId: f.task.projectRef.id, conversationId: 'other', messageId: 'reply' }), /not found/u)
 })
+
+
+test('AppContainer rejects unsupported Node IPC promptly and supports tests without child isolation', windows, async t => {
+  const f=await fixture();t.after(f.cleanup)
+  const started=Date.now()
+  const pipe=await f.call('workspace.run_command',{program:'node',args:['-e',"require('node:child_process').spawnSync(process.execPath,['-e','0'],{encoding:'utf8'})"],timeoutMs:8000},'unsupported-pipes')
+  assert.equal(pipe.status,'failed',JSON.stringify(pipe));assert.match(String(pipe.stderr),/ERR_CANAI_SANDBOX_NODE_IPC/u)
+  assert.ok(Date.now()-started<7000,'IPC must fail before the command deadline')
+  await fs.writeFile(path.join(f.project,'calc.test.mjs'),"import test from 'node:test';import assert from 'node:assert/strict';test('works',()=>assert.equal(2+3,5))")
+  await f.call('workspace.stage_files',{paths:['calc.test.mjs']},'stage-test')
+  const passed=await f.call('workspace.run_command',{program:'node',args:['--experimental-test-isolation=none','--test','calc.test.mjs'],timeoutMs:8000},'in-process-tests')
+  assert.equal(passed.status,'passed',JSON.stringify(passed));assert.match(String(passed.stdout),/# pass 1/u)
+  const forked=await f.call('workspace.run_command',{program:'node',args:['--test','calc.test.mjs'],timeoutMs:8000},'forked-tests')
+  assert.equal(forked.status,'passed',JSON.stringify(forked));assert.match(String(forked.stdout),/# pass 1/u)
+  assert.ok((forked.args as string[]).includes('--experimental-test-isolation=none'))
+})
+
+
+test('npm style Node tests inherit safe test-worker mode inside the same OS sandbox', windows, async t=>{
+  const f=await fixture();t.after(f.cleanup)
+  await fs.writeFile(path.join(f.project,'calc.test.mjs'),"import test from 'node:test';import assert from 'node:assert/strict';test('works',()=>assert.equal(2+3,5))")
+  await f.call('workspace.stage_files',{paths:['calc.test.mjs']},'stage-npm-test')
+  const code="const cp=require('node:child_process');const r=cp.spawnSync(process.env.ComSpec,['/d','/s','/c','node --test calc.test.mjs'],{stdio:'inherit'});process.exit(r.status??1)"
+  const result=await f.call('workspace.run_command',{program:'node',args:['-e',code],timeoutMs:8000},'npm-style-test')
+  assert.equal(result.status,'passed',JSON.stringify(result));assert.match(String(result.stdout),/# pass 1/u)
+})

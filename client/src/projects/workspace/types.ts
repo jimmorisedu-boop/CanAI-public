@@ -7,6 +7,8 @@ export interface WorkspaceDocumentTransport {
   upload(file: File): Promise<WorkspaceDocument>
   retry(id: string): Promise<WorkspaceDocument>
   download(id: string): Promise<Blob>
+  pageImage?(id: string, page: number): Promise<Blob>
+  pageImageUrl?(id: string, page: number): string
 }
 export interface WorkspaceMaterial {
   id: string

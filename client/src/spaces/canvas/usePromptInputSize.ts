@@ -89,20 +89,35 @@ export function usePromptInputSize(input: {
     const textarea = textareaRef.current
     if (!textarea) return
     let lastWidth = textarea.getBoundingClientRect().width
+    let rafId = 0
+    let disposed = false
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       const width = textarea.getBoundingClientRect().width
       // Height is changed by adjustHeight itself. Observe wrapping changes
-      // only, so autosizing never creates a ResizeObserver feedback loop.
+      // only, so autosizing never creates a ResizeObserver feedback loop,
+      // and defer the DOM height write to rAF to avoid undelivered notifications.
       if (Math.abs(width - lastWidth) < 1) return
       lastWidth = width
-      adjustHeightRef.current()
+      if (typeof requestAnimationFrame !== 'function') {
+        adjustHeightRef.current()
+        return
+      }
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        if (!disposed) adjustHeightRef.current()
+      })
     })
     observer?.observe(textarea)
-    let disposed = false
     const fontsChanged = () => { if (!disposed) adjustHeightRef.current() }
     void document.fonts?.ready.then(fontsChanged)
     document.fonts?.addEventListener('loadingdone', fontsChanged)
-    return () => { disposed = true; observer?.disconnect(); document.fonts?.removeEventListener('loadingdone', fontsChanged) }
+    return () => {
+      disposed = true
+      if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      document.fonts?.removeEventListener('loadingdone', fontsChanged)
+    }
   }, [chatOpen, textareaRef])
 
   return { isFocused, setIsFocused, startResize, adjustHeight }

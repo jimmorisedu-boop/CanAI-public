@@ -9,7 +9,7 @@ import { TimelineTrack } from './TimelineTrack'
 import { TimelineTransport } from './TimelineTransport'
 import { runTimelineCommand } from './timelineCommands'
 import { setTimelinePresentation } from './timelineBus'
-import { dispatchTimelineKey } from './timelineKeys'
+import { classifyTimelineKeyTarget, dispatchTimelineKey } from './timelineKeys'
 import { keptSegments, totalLength } from './timelineModel'
 import { notifyInTimeline } from './timelineNotice'
 import { timecode } from './timelineTimecode'
@@ -128,6 +128,7 @@ export function TimelineOverlay({ session, store }: { session: TimelineSession; 
       return
     }
     const target = event.target as HTMLElement | null
+    const targetState = classifyTimelineKeyTarget(target)
     const command = dispatchTimelineKey({
       code: event.code,
       key: event.key,
@@ -138,8 +139,8 @@ export function TimelineOverlay({ session, store }: { session: TimelineSession; 
         meta: event.metaKey,
         alt: event.altKey,
         shift: event.shiftKey,
-        inInput: Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)),
-        onNativeButton: Boolean(target && target.tagName === 'BUTTON'),
+        inInput: targetState.inInput,
+        onNativeButton: targetState.onNativeButton,
       },
     })
     if (!command) return
@@ -150,7 +151,7 @@ export function TimelineOverlay({ session, store }: { session: TimelineSession; 
       cuts: session.cuts.map((cut) => cut.time),
       duration,
       frameStep,
-      targetIsButton: Boolean(target && target.tagName === 'BUTTON'),
+      targetIsButton: targetState.onNativeButton,
       prevent: () => event.preventDefault(),
       close: session.close,
       apply: () => void session.apply(),

@@ -51,8 +51,10 @@ function assistantContent(message: PromptChatMessageV2): string {
     message.actions?.length ? quoteAssistantData({ previousProposals: message.actions.slice(0, 3).map(action => action.kind === 'reply'
       ? { kind: action.kind, title: action.title, text: action.text.slice(0, 500) }
       : action.kind === 'inspect-board' || action.kind === 'import-folder' ? { kind: action.kind, title: action.title, references: action.references }
-      : { kind: action.kind, title: action.title, mediaKind: action.mediaKind, aspectRatio: action.aspectRatio, durationSeconds: action.durationSeconds,
-        settings: action.settings, references: action.references }), state: 'Proposals only; not proof of approval or execution.' }) : '',
+      : action.kind === 'prepare-generation'
+        ? { kind: action.kind, title: action.title, mediaKind: action.mediaKind, aspectRatio: action.aspectRatio, durationSeconds: action.durationSeconds,
+          settings: action.settings, references: action.references }
+        : { kind: action.kind, title: action.title }), state: 'Proposals only; not proof of approval or execution.' }) : '',
     !message.reply && (message.prompts?.length ?? 0) === 0 ? message.text.trim() : '',
   ].filter(Boolean).join('\n')
 }

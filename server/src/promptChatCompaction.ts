@@ -1,5 +1,6 @@
 import { PromptChatRepository } from './promptChatStorage.js'
 import { fitMemory } from './promptChatMemoryFit.js'
+import { containsInlineMediaUrl } from './promptChatValidation.js'
 import type {
   PromptChatCheckpoint,
   PromptChatMemory,
@@ -100,14 +101,17 @@ function validateMemory(value: unknown): PromptChatMemory {
 
 export function parseCompactionResponse(rawResponse: string): PromptChatMemory {
   const raw = rawResponse.trim()
-  if (raw.toLocaleLowerCase('ru-RU').includes('data:')) {
-    throw new Error('prompt-chat: data: in memory forbidden')
-  }
   let parsed: unknown
   try {
     parsed = JSON.parse(cleanFence(raw))
   } catch (error) {
     throw new Error('prompt-chat: compaction must return only JSON', { cause: error })
+  }
+  // A literal `data:` in a memory note is ordinary user text.  Reject only a
+  // complete inline base64 media URL, which must never become persisted chat
+  // data (the same invariant as attachment/source fields).
+  if (containsInlineMediaUrl(parsed)) {
+    throw new Error('prompt-chat: data: in memory forbidden')
   }
   return validateMemory(parsed)
 }

@@ -20,6 +20,8 @@ server/.env
 server/data/
 # копия файлов сетевых досок на этом компьютере (6.2)
 /Копия сетевых досок/
+/Copy network boards/
+/dogfood-output/
 /output/
 /outputs/
 /dist-package/

@@ -4,7 +4,8 @@ import { IconDownload, IconDuplicate, IconEdit, IconTrash } from '../../ui/icons
 import { macroRunnable } from '../nodes/macroPersistence'
 import type { GraphSnapshot } from '../nodes/types'
 import { MACRO_SLOT_COUNT, describeMacro } from './macroLibraryModel'
-import { useT } from '../../i18n/context.js'
+import { useLocale, useT } from '../../i18n/context.js'
+import { PLURAL_UNITS, formatCount } from '../../i18n/plural.js'
 
 
 export interface MacroRowRename {
@@ -43,6 +44,7 @@ export function MacroLibraryRow({
   onRemove(): void
 }) {
   const t = useT()
+  const locale = useLocale()
   const graph = macro.graph as Partial<GraphSnapshot>
   const nodes = Array.isArray(graph?.nodes) ? graph.nodes : []
   const ready = macroRunnable({ nodes, edges: Array.isArray(graph?.edges) ? graph.edges : [] })
@@ -90,10 +92,7 @@ export function MacroLibraryRow({
         <small className={orphan ? 'warn' : undefined}>
           {orphan
             ? t(describeMacro({ orphan, ready, nodeCount: nodes.length, unit }))
-            : t(
-                Math.abs(nodes.length) === 1 ? '{0} node · {1}' : '{0} nodes · {1}',
-                { 0: nodes.length, 1: t(ready ? 'ready' : 'draft') },
-              )}
+            : `${formatCount(locale, nodes.length, PLURAL_UNITS.node)} · ${t(ready ? 'ready' : 'draft')}`}
         </small>
       </div>
 

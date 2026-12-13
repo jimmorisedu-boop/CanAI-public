@@ -52,7 +52,8 @@ export class WorkspaceContentPackages {
     if(input.input.workspaceStage17===true)return this.engine.contentPackageRevisions.prepare(input,args,operationId,context)
     const task=await this.task(input.taskId),pin=task.input.workspaceContentPackage as unknown as ContentPackageQuote
     if(!pin||Object.keys(args).some(k=>!['directory','fit','background','items'].includes(k))||!Array.isArray(args.items)||args.items.length!==pin.items.length)throw pathConflict('Prepare all admitted images in one content package')
-    const directory=relativePath(args.directory),fit=args.fit??'contain',background=args.background??'#ffffff'
+    const directory=relativePath(args.directory),fit=args.fit??'contain',rawBackground=args.background??'#ffffff'
+    const background=typeof rawBackground==='string'&&/^[a-f0-9]{6}$/iu.test(rawBackground)?'#'+rawBackground:rawBackground
     if(directory.length>140||!['contain','cover'].includes(String(fit))||typeof background!=='string'||!/^#[0-9a-f]{6}$/iu.test(background))throw pathConflict('Use a bounded relative folder, contain/cover and a six-digit background colour')
     const formats=pin.formats.map(id=>({id,...sizes[id]})),seen=new Set<string>(),items:ContentPackageRecord['items']=[]
     for(const [index,value]of (args.items as Array<Record<string,unknown>>).entries()){

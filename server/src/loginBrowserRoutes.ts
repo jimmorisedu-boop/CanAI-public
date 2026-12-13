@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import { LoginBrowserError, type LoginBrowser } from './loginBrowser.js'
 import type { LoginBrowserInstallState } from './loginBrowserInstall.js'
 import { loadSettings, saveSettings } from './settings.js'
@@ -24,7 +25,7 @@ function parseProvider(value: unknown): MediaProvider {
 export function createLoginBrowserRouter(browser: LoginBrowser, install: LoginBrowserInstallLike): Router {
   const router = Router()
 
-  router.get('/extractor-login', async (_request, response) => {
+  router.get('/extractor-login', asyncHandler(async (_request, response) => {
     const state = await browser.state()
     // Состояние спрашиваем ПОСЛЕ browser.state(): тот зовёт install.locate(),
     // который и обновляет состояние компонента (ready/missing/unsupported).
@@ -34,10 +35,10 @@ export function createLoginBrowserRouter(browser: LoginBrowser, install: LoginBr
       mode: settings?.extractorCookiesMode ?? 'none',
       browser: install.getState(),
     })
-  })
+  }))
 
   /** Скачать браузер для входа. Сам файл едет с серверов Mozilla. */
-  router.post('/extractor-login/prepare', async (_request, response) => {
+  router.post('/extractor-login/prepare', asyncHandler(async (_request, response) => {
     try {
       await install.prepare()
       response.json({ browser: install.getState() })
@@ -47,9 +48,9 @@ export function createLoginBrowserRouter(browser: LoginBrowser, install: LoginBr
         browser: install.getState(),
       })
     }
-  })
+  }))
 
-  router.post('/extractor-login/open', async (request, response) => {
+  router.post('/extractor-login/open', asyncHandler(async (request, response) => {
     try {
       await browser.open(parseProvider(request.body?.provider))
       // Вход включается САМ: человек нажал «Войти» — значит он хочет, чтобы
@@ -67,16 +68,16 @@ export function createLoginBrowserRouter(browser: LoginBrowser, install: LoginBr
         code,
       })
     }
-  })
+  }))
 
-  router.post('/extractor-login/forget', async (_request, response) => {
+  router.post('/extractor-login/forget', asyncHandler(async (_request, response) => {
     await browser.forget()
     const settings = await loadSettings().catch(() => null)
     if (settings && settings.extractorCookiesMode === 'app') {
       await saveSettings({ ...settings, extractorCookiesMode: 'none' })
     }
     response.json({ ok: true })
-  })
+  }))
 
   return router
 }

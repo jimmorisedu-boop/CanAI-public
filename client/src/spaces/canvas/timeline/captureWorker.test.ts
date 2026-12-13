@@ -115,3 +115,112 @@ test('у клипа без файла работа падает словами, 
   assert.equal(record.phase, 'error')
   assert.equal(record.error, 'Clip has no file')
 })
+
+test('отмена пробрасывает signal в decode и не кладёт кадр на доску после upload', async () => {
+  const store = boardWithClip()
+  const queue = new FrameCaptureQueue()
+  let receivedSignal: AbortSignal | undefined
+  let releaseUpload!: (v: { url: string; mime: string }) => void
+  const uploadPromise = new Promise<{ url: string; mime: string }>((resolve) => { releaseUpload = resolve })
+  const work = makeFrameCaptureWork(store, CLIP, {
+    decode: async (_src, _time, options) => {
+      receivedSignal = options.signal
+      return fakeDecode()
+    },
+    upload: () => uploadPromise,
+  })
+  const { record } = queue.enqueue({ itemId: CLIP.id, src: CLIP.src }, 2, work)
+  await settle()
+  assert.ok(receivedSignal)
+  assert.equal(receivedSignal.aborted, false)
+  queue.cancel(record.id)
+  assert.equal(receivedSignal.aborted, true)
+  releaseUpload({ url: '/media/late-frame.png', mime: 'image/png' })
+  await settle()
+  assert.equal(store.getItems().length, 1)
+  assert.equal(store.getPending().length, 0)
+  assert.equal(queue.getRecords()[0].phase, 'cancelled')
+})
+
+test('resultAssetId и переданный upload AbortSignal доезжают до provenance и записи очереди', async () => {
+  const store = boardWithClip()
+  const queue = new FrameCaptureQueue()
+  let uploadSignal: AbortSignal | undefined
+  const work = makeFrameCaptureWork(store, CLIP, {
+    upload: async (_file, signal) => {
+      uploadSignal = signal
+      return { assetId: 'ast_saved_1', url: '/media/frame-ast.png', mime: 'image/png' }
+    },
+    decode: fakeDecode,
+  })
+  queue.enqueue({ itemId: CLIP.id, src: CLIP.src }, 4.5, work)
+  await settle()
+
+  const record = queue.getRecords()[0]
+  assert.equal(uploadSignal?.aborted, false)
+  assert.equal(record.phase, 'saved')
+  assert.equal(record.resultAssetId, 'ast_saved_1')
+  assert.equal(store.getItem(record.resultItemId!)?.timelineCapture?.resultAssetId, 'ast_saved_1')
+})
+
+test('отмена во время upload переводит uploadSignal.aborted в true', async () => {
+  const store = boardWithClip()
+  const queue = new FrameCaptureQueue()
+  let uploadSignal: AbortSignal | undefined
+  let releaseUpload!: (v: { url: string; mime: string }) => void
+  const uploadPromise = new Promise<{ url: string; mime: string }>((resolve) => { releaseUpload = resolve })
+  const work = makeFrameCaptureWork(store, CLIP, {
+    decode: fakeDecode,
+    upload: (_file, signal) => {
+      uploadSignal = signal
+      return uploadPromise
+    },
+  })
+  const { record } = queue.enqueue({ itemId: CLIP.id, src: CLIP.src }, 5.5, work)
+  await settle()
+  assert.equal(uploadSignal?.aborted, false)
+  queue.cancel(record.id)
+  assert.equal(uploadSignal?.aborted, true)
+  releaseUpload({ url: '/media/cancelled.png', mime: 'image/png' })
+  await settle()
+  assert.equal(queue.getRecords()[0].phase, 'cancelled')
+  assert.equal(store.getItems().length, 1)
+})
+
+test('retry после ошибки upload переиспользует кешированный кадр без повторного decode и очищает кеш после успеха', async () => {
+  const store = boardWithClip()
+  const queue = new FrameCaptureQueue()
+  let decodeCalls = 0
+  let uploadAttempts = 0
+  let cachedFrame: { blob: Blob; width: number; height: number } | undefined
+  const frameCache = {
+    get: () => cachedFrame,
+    set: (frame: { blob: Blob; width: number; height: number }) => { cachedFrame = frame },
+    clear: () => { cachedFrame = undefined },
+  }
+  const makeWork = () => makeFrameCaptureWork(store, CLIP, {
+    frameCache,
+    decode: async () => {
+      decodeCalls += 1
+      return fakeDecode()
+    },
+    upload: async () => {
+      uploadAttempts += 1
+      if (uploadAttempts === 1) throw new Error('Временная ошибка загрузки')
+      return { assetId: 'ast_retry', url: '/media/retry-frame.png', mime: 'image/png' }
+    },
+  })
+
+  const { record } = queue.enqueue({ itemId: CLIP.id, src: CLIP.src }, 6.25, makeWork())
+  await settle()
+  assert.equal(queue.getRecords()[0].phase, 'error')
+  assert.equal(decodeCalls, 1)
+  assert.ok(cachedFrame, 'при ошибке загрузки декодированный Blob остаётся для повтора')
+
+  queue.retry(record.id, makeWork())
+  await settle()
+  assert.equal(queue.getRecords()[0].phase, 'saved')
+  assert.equal(decodeCalls, 1, 'повтор использует кешированный кадр и не декодирует заново')
+  assert.equal(uploadAttempts, 2)
+  assert.equal(cachedFrame, undefined, 'после успешной загрузки кеш Blob очищается')
+})

@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '../../i18n/context'
 import { askConfirm } from '../../ui/confirmBus'
@@ -7,46 +7,74 @@ import { IconClose, IconFolder, IconPlus, IconSearch } from '../../ui/icons'
 import { systemErrorMessage } from '../../ui/systemMessage'
 import { Tooltip } from '../../ui/Tooltip'
 import { usePortalTarget } from '../../ui/usePortalTarget'
-import { workspaceFiles, workspaceTransport } from './api'
+import { workspaceFiles, workspaceFolder, workspaceTransport } from './api'
 import { WorkspaceFolderPanel } from './WorkspaceFolderPanel'
 import { WorkspaceDocumentsPanel } from './WorkspaceDocumentsPanel'
 import { PersonalMemoryPanel } from './PersonalMemoryPanel'
 import { ProjectMemoryView } from './ProjectMemoryView'
 import { projectMemoryFacts } from '../../../../packages/project-memory/contract'
 import type { PersonalMemoryTransport } from './personalMemoryTransport'
-import { subscribeWorkspaceDraft } from './draftBus'
+import { subscribeWorkspaceDraft, subscribeWorkspaceFolder } from './draftBus'
 import { WorkspaceStore } from './store'
 import type { MaterialInput, WorkspaceMaterial, WorkspaceTransport, WorkspaceDocumentTransport } from './types'
 
 const blank = (): MaterialInput => ({ title: '', kind: 'note', format: 'markdown', text: '' })
 
-export function ProjectWorkspace({ projectId, canEdit, visible = true, transport, deviceFolder = true }: { projectId: string; canEdit: boolean; visible?: boolean; transport?: WorkspaceTransport; deviceFolder?: boolean }) {
+export function ProjectWorkspace({ projectId, canEdit, visible = true, transport, deviceFolder = false }: { projectId: string; canEdit: boolean; visible?: boolean; transport?: WorkspaceTransport; deviceFolder?: boolean }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const [initialDraft, setInitialDraft] = useState<MaterialInput | undefined>()
+  const [folderRequest, setFolderRequest] = useState(0)
+  const [folderConnected, setFolderConnected] = useState(false)
   const triggerHost = usePortalTarget('top-bar-workspace-portal')
   const connection = useMemo(() => transport ?? workspaceTransport(projectId), [projectId, transport])
   const store = useMemo(() => new WorkspaceStore(projectId, connection), [projectId, connection])
+  const refreshFolderStatus = useCallback(() => {
+    if (!visible || !deviceFolder) {
+      setFolderConnected(false)
+      return
+    }
+    void workspaceFolder.status(projectId)
+      .then((status) => setFolderConnected(Boolean(status?.connected)))
+      .catch(() => setFolderConnected(false))
+  }, [projectId, visible, deviceFolder])
+  useEffect(() => {
+    if (open) return
+    refreshFolderStatus()
+    window.addEventListener('focus', refreshFolderStatus)
+    return () => window.removeEventListener('focus', refreshFolderStatus)
+  }, [refreshFolderStatus, open])
   useEffect(() => subscribeWorkspaceDraft((id, draft) => {
     if (id !== projectId || open || !canEdit || !visible) return false
     setInitialDraft(draft)
     setOpen(true)
     return true
   }), [projectId, open, canEdit, visible])
+  useEffect(() => subscribeWorkspaceFolder((id) => {
+    if (id !== projectId || !visible || !deviceFolder) return false
+    setInitialDraft(undefined)
+    setFolderRequest(count => count + 1)
+    setOpen(true)
+    return true
+  }), [projectId, visible, deviceFolder])
   return <>
     {visible && triggerHost && createPortal(
-      <Tooltip title={deviceFolder ? t('Project folder') : t('Project materials')} hint={deviceFolder ? t('Choose a folder or manage this board’s materials.') : t('Keep briefs and notes with this board.')}>
-        <button type="button" className="tab workspace-trigger icon-btn" onClick={() => setOpen(true)} aria-label={deviceFolder ? t('Project folder') : t('Project materials')} aria-haspopup="dialog" aria-expanded={open}>
-          <IconFolder size={18} aria-hidden="true" />
+      <Tooltip
+        title={deviceFolder ? (folderConnected ? t('Project folder connected') : t('Project folder')) : t('Project materials')}
+        hint={deviceFolder ? (folderConnected ? t('Project folder is connected. Manage the folder or board materials.') : t('Choose a folder or manage this board’s materials.')) : t('Keep briefs and notes with this board.')}
+      >
+        <button type="button" className={`tab workspace-trigger icon-btn${folderConnected ? ' has-folder' : ''}`} onClick={() => setOpen(true)} aria-label={deviceFolder ? (folderConnected ? t('Project folder connected') : t('Project folder')) : t('Project materials')} aria-haspopup="dialog" aria-expanded={open}>
+          <IconFolder size={18} weight={folderConnected ? 'fill' : 'regular'} aria-hidden="true" />
+          {folderConnected && <span className="workspace-trigger-dot" aria-hidden="true" />}
         </button>
       </Tooltip>, triggerHost,
     )}
-    {open && <WorkspaceDialog key={projectId} projectId={projectId} canEdit={canEdit} store={store} documents={connection.documents} personalMemory={connection.personalMemory} deviceFolder={deviceFolder} initialDraft={initialDraft} onClose={() => { setOpen(false); setInitialDraft(undefined) }} />}
+    {open && <WorkspaceDialog key={projectId} projectId={projectId} canEdit={canEdit} store={store} documents={connection.documents} personalMemory={connection.personalMemory} deviceFolder={deviceFolder} initialDraft={initialDraft} folderRequest={folderRequest} onFolderChange={refreshFolderStatus} onClose={() => { setOpen(false); setInitialDraft(undefined) }} />}
   </>
 }
 
-export function WorkspaceDialog({ projectId, canEdit, store, initialDraft, deviceFolder, documents, personalMemory, onClose }: {
-  projectId: string; canEdit: boolean; store: WorkspaceStore; initialDraft?: MaterialInput; deviceFolder: boolean; documents?: WorkspaceDocumentTransport; personalMemory?: PersonalMemoryTransport; onClose: () => void
+export function WorkspaceDialog({ projectId, canEdit, store, initialDraft, deviceFolder, documents, personalMemory, folderRequest = 0, onFolderChange, onClose }: {
+  projectId: string; canEdit: boolean; store: WorkspaceStore; initialDraft?: MaterialInput; deviceFolder: boolean; documents?: WorkspaceDocumentTransport; personalMemory?: PersonalMemoryTransport; folderRequest?: number; onFolderChange?: () => void; onClose: () => void
 }) {
   const t = useT()
   const view = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
@@ -62,6 +90,9 @@ export function WorkspaceDialog({ projectId, canEdit, store, initialDraft, devic
   const [saving, setSaving] = useState(false)
   const [folderBusy, setFolderBusy] = useState(false)
   const [folderView, setFolderView] = useState(deviceFolder && !initialDraft)
+  useEffect(() => {
+    if (folderRequest > 0 && deviceFolder) setFolderView(true)
+  }, [folderRequest, deviceFolder])
   const [memoryEditing, setMemoryEditing] = useState(false)
   const memoryFacts = useMemo(() => draft.kind === 'memory' ? projectMemoryFacts(draft.text) : null, [draft.kind, draft.text])
   const [notice, setNotice] = useState<string | null>(null)
@@ -156,7 +187,7 @@ export function WorkspaceDialog({ projectId, canEdit, store, initialDraft, devic
     setNotice(null)
     try {
       for (const file of Array.from(files).slice(0, 20)) {
-        if (!/\.(txt|md|markdown)$/iu.test(file.name) || file.size > 4_000_000) throw new Error(t('Choose TXT or Markdown files up to 4 MB.'))
+        if (!/\.(txt|md|markdown|json|csv|ya?ml)$/iu.test(file.name) || file.size > 4_000_000) throw new Error(t('Choose TXT, Markdown, JSON, CSV, or YAML files up to 4 MB.'))
         const text = await file.text()
         if (text.length > 1_000_000) throw new Error(t('A document can contain up to 1,000,000 characters.'))
         const saved = await store.create({ title: file.name.slice(0, 200), kind: 'note', format: /\.(md|markdown)$/iu.test(file.name) ? 'markdown' : 'text', text })
@@ -169,9 +200,14 @@ export function WorkspaceDialog({ projectId, canEdit, store, initialDraft, devic
   const materialActions = <>
     <button type="button" className="ui-btn" disabled={!canEdit || saving || folderBusy || !available} onClick={() => choose(null)}><IconPlus size={16} />{t('New note')}</button>
     <button type="button" className="ui-btn" disabled={!canEdit || saving || folderBusy || !available} onClick={() => { void allowLeave().then((allowed) => { if (allowed) picker.current?.click() }) }}>{t('Import text files')}</button>
-    <input ref={picker} type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" multiple hidden onChange={(event) => { void importFiles(event.target.files) }} />
+    <input ref={picker} type="file" accept=".txt,.md,.markdown,.json,.csv,.yaml,.yml,text/plain,text/markdown,application/json,text/csv" multiple hidden onChange={(event) => { void importFiles(event.target.files) }} />
     <span className="workspace-scope">{local ? t('On this computer') : t('Shared with this board')}</span>
   </>
+
+  const handleFolderSynced = useCallback(async () => {
+    await store.load()
+    onFolderChange?.()
+  }, [store, onFolderChange])
 
   return <div className="app-dialog-backdrop workspace-backdrop" onMouseDown={(event) => { if (event.currentTarget === event.target) close() }}>
     <section ref={dialog} className={`app-dialog workspace-dialog${folderView ? ' is-folder' : ''}`} role="dialog" aria-modal="true" aria-labelledby="workspace-title" tabIndex={-1}>
@@ -180,7 +216,7 @@ export function WorkspaceDialog({ projectId, canEdit, store, initialDraft, devic
         <div><h2 id="workspace-title">{folderView ? t('Project folder') : t('Project materials')}</h2>{folderView && <p>{local ? t('Keep this board’s files in a folder on this computer.') : t('Your private folder on this computer.')}</p>}</div>
         <button type="button" className="app-dialog-close" aria-label={t('Close')} onClick={close} disabled={(saving || folderBusy) && !view.accessDenied}><IconClose size={18} /></button>
       </header>
-      {!view.accessDenied && deviceFolder && <WorkspaceFolderPanel projectId={projectId} disabled={saving} compact={!folderView} onManage={() => showFolder(true)} onBusyChange={setFolderBusy} onChoosing={() => showFolder(true)} onSynced={() => store.load()} />}
+      {!view.accessDenied && deviceFolder && <WorkspaceFolderPanel projectId={projectId} disabled={saving} compact={!folderView} onManage={() => showFolder(true)} onBusyChange={setFolderBusy} onChoosing={() => showFolder(true)} onSynced={handleFolderSynced} />}
       {(notice || Boolean(view.error)) && <div className="workspace-notice" role="status">
         {notice || systemErrorMessage(view.error, t('Could not load project materials'))}
         {Boolean(view.error) && <button type="button" className="ui-btn quiet" onClick={() => { void store.load() }}>{t('Retry')}</button>}

@@ -1,7 +1,7 @@
 import Konva from 'konva'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Group, Layer, Line, Rect, Stage, Transformer } from 'react-konva'
+import { Group, Layer, Line, Rect, Shape, Stage, Transformer } from 'react-konva'
 import { getCropTarget, onCropTarget, setCropTarget } from '../cropBus'
 import { cropSessionForItem } from './cropState'
 import { CompareMarks } from '../compare/CompareMarks'
@@ -13,7 +13,12 @@ import { CanvasStore } from './canvasStore'
 import { usePortalTarget } from '../../../ui/usePortalTarget'
 import { readingOrder } from './readingOrder'
 import type { CanvasItem } from './types'
-import { AudioItem, ImageItem, PendingItem, TextItem, VideoItem } from './CanvasItems'
+import { AudioItem, ImageItem, InkItem, PendingItem, TextItem, VideoItem } from './CanvasItems'
+import { CanvasDrawBar, InkSelectionToolbar } from './InkControls'
+import { useCanvasInkSession } from './useCanvasInkSession'
+import { resolveInkColor } from './inkPalette'
+import { useCanvasTheme } from './itemHelpers'
+import { CanvasSeasonalBackdrop } from '../../../ui/shaders'
 import { GifItem } from './GifItem'
 import { isAnimatedImageItem } from './animatedImageItem'
 import { quantizeScale } from './cameraScale'
@@ -29,7 +34,9 @@ import { centeredRect, type Rect as CropRect } from './cropMath'
 import { CropOverlay } from './CropOverlay'
 import { CropToolbar } from './CropToolbar'
 import { ExportButton } from './ExportButton'
+import type { CloudExportContext } from './zipExport'
 import { importFilesAt } from './importMedia'
+import { registerCanvasFilePlacer } from '../../../projects/workspace/canvasPlaceBus'
 import { mediaFilesFromClipboard } from './clipboardMedia'
 import {
   canvasClipboardFromSystem,
@@ -46,6 +53,7 @@ import type { ProjectRef } from '../../../types'
 import { itemAabb, rectIntersects } from './geometry'
 import { isItemToolbarEligible, ItemToolbar } from './ItemToolbar'
 import { SelectionToolbar } from './SelectionToolbar'
+import { SequenceAssemblyModal } from '../sequence/SequenceAssemblyModal'
 import { SketchPalette, SWATCHES, type Brush } from './SketchPalette'
 import { TextEditOverlay } from './TextEditOverlay'
 import { useCanvasHotkeys } from './useCanvasHotkeys'
@@ -138,21 +146,27 @@ export function KonvaCanvas({
   store,
   projectId,
   projectRef = { source: 'local', id: projectId },
+  cloudExport,
   readOnly = false,
   sketching,
   sketchBusy,
   onSketchDone,
   onSketchCancel,
+  onCopyItemLink,
+  onOpenItemLink,
   visible = true,
 }: {
   store: CanvasStore
   projectId: string
   projectRef?: ProjectRef
+  cloudExport?: CloudExportContext
   readOnly?: boolean
   sketching: boolean
   sketchBusy: boolean
   onSketchDone: () => void
   onSketchCancel: () => void
+  onCopyItemLink?: (itemId: string) => void
+  onOpenItemLink?: (rawText: string) => boolean
   visible?: boolean
 }) {
   const t = useT()
@@ -185,12 +199,15 @@ export function KonvaCanvas({
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [editingTextId, setEditingTextId] = useState<string | null>(null)
   const importControllers = useRef(new Set<AbortController>())
+  const onOpenItemLinkRef = useRef(onOpenItemLink)
+  onOpenItemLinkRef.current = onOpenItemLink
 
   // кроп
   const [cropTarget, setCropTargetState] = useState<string | null>(getCropTarget())
   const [cropRect, setCropRect] = useState<CropRect | null>(null)
   const [cropRatio, setCropRatio] = useState<number | null>(null)
   const [cropBusy, setCropBusy] = useState(false)
+  const [assembleItems, setAssembleItems] = useState<CanvasItem[] | null>(null)
   const exportPortal = usePortalTarget('top-bar-export-portal')
   const navigationMode = useNavigationMode()
 
@@ -227,6 +244,22 @@ export function KonvaCanvas({
     for (const controller of importControllers.current) controller.abort()
     importControllers.current.clear()
   }, [])
+
+  useEffect(() => {
+    if (readOnly) return
+    return registerCanvasFilePlacer(async (file) => {
+      const existing = store.getItems()
+      const c = cameraRef.current
+      const world = existing.length > 0
+        ? {
+            x: Math.max(...existing.map((item) => itemAabb(item).x + itemAabb(item).w)) + 48,
+            y: Math.min(...existing.map((item) => itemAabb(item).y)),
+          }
+        : { x: (size.w / 2 - c.x) / c.scale, y: (size.h / 2 - c.y) / c.scale }
+      const ids = await importFilesAt(store, [file], world, {}, undefined, projectRef)
+      if (ids.length > 0) store.revealItems(ids)
+    })
+  }, [projectRef, readOnly, size.h, size.w, store])
 
   function startImportBatch(files: File[], world: { x: number; y: number }): void {
     if (files.length === 0) return
@@ -449,7 +482,22 @@ export function KonvaCanvas({
   // набор кандидатов: клик по объекту добавляет его в сравнение (см.
   // selectOnClick), поэтому обычное выделение рамкой на это время выключаем
   const comparePicking = compareSession?.phase === 'picking' ? compareSession : null
-  const interactive = !readOnly && !sketching && !cropping
+  const inkBlocked = readOnly || sketching || cropping || Boolean(comparePicking) || !visible
+  const inkSession = useCanvasInkSession({
+    store,
+    projectId,
+    blocked: inkBlocked,
+    cameraRef,
+    clientToWorld: (clientX, clientY) => {
+      const stage = stageRef.current
+      if (!stage) return { x: 0, y: 0 }
+      const rect = stage.container().getBoundingClientRect()
+      const c = cameraRef.current
+      return { x: (clientX - rect.left - c.x) / c.scale, y: (clientY - rect.top - c.y) / c.scale }
+    },
+  })
+  const drawActive = inkSession.drawMode !== 'select'
+  const interactive = !readOnly && !sketching && !cropping && !drawActive
   // Рамка, ручки и панель над объектом — это ВИД, и он не ждёт ответа сервера
   // об аренде (см. looksMutable). Право на правку по-прежнему у canMutateItems.
   function canDragItem(id: string): boolean {
@@ -459,7 +507,18 @@ export function KonvaCanvas({
     void id
     return interactive
   }
-  const spaceHeld = useCanvasHotkeys(store, interactive && !editingTextId && visible, size, pointerWorld)
+  const spaceHeld = useCanvasHotkeys(
+    store,
+    interactive && !editingTextId && visible,
+    size,
+    pointerWorld,
+    visible,
+    {
+      drawActive,
+      canDraw: !readOnly && !sketching && !cropping && !comparePicking && !editingTextId && visible,
+      onDrawTool: inkSession.setDrawMode,
+    },
+  )
   desiredContentListeningRef.current = interactive && !spaceHeld
   const { safeViewport, obstacles } = generationLayout
   const { cues, showSeries } = useGenerationSeriesReveal({
@@ -476,6 +535,7 @@ export function KonvaCanvas({
       onCropTarget((id) => {
         setCropTargetState(id)
         if (id) {
+          setMenu(null)
           const item = store.getItem(id)
           if (item) {
             const session = cropSessionForItem(item)
@@ -725,7 +785,7 @@ export function KonvaCanvas({
     // В режиме набора сравнения её нет: промах мимо картинки не должен
     // обнулять уже набранное (marqueeStart остаётся null → clearSelection
     // в handleWindowMouseUp не вызовется)
-    if (!cropping && !comparePicking && !spaceHeld && e.evt.button === 0 && e.target === stageRef.current) {
+    if (!cropping && !comparePicking && !drawActive && !spaceHeld && e.evt.button === 0 && e.target === stageRef.current) {
       marqueeStart.current = pointerWorld() ?? null
     }
   }
@@ -782,7 +842,10 @@ export function KonvaCanvas({
             // (жалоба 27.08.2026). Выбор поштучно клавишами/кликом порядок не
             // меняет — там его назначил сам человек.
             const hit = readingOrder(
-              store.getSelectableItems().filter((i) => rectIntersects(rect, itemAabb(i))),
+              store.getSelectableItems().filter((i) => {
+                if (!inkSession.inkVisible && 'kind' in i && i.kind === 'ink') return false
+                return rectIntersects(rect, itemAabb(i))
+              }),
             ).map((i) => i.id)
             if (e.shiftKey) {
               const merged = new Set([...store.getSelectedIds(), ...hit])
@@ -871,19 +934,27 @@ export function KonvaCanvas({
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (!visible || readOnly) return
+      if (!visible) return
       const target = e.target as HTMLElement | null
-
+      const focusInInput = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable),
+      )
       const mediaFiles = mediaFilesFromClipboard(e.clipboardData)
       const text = e.clipboardData?.getData('text') ?? ''
+      if (!focusInInput && mediaFiles.length === 0 && text.trim() && onOpenItemLinkRef.current?.(text)) {
+        canvasPasteArbiter.cancel()
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      if (readOnly) return
+
       const systemClipboard = canvasClipboardFromSystem(text)
       const systemCanvasItems = systemClipboard.items
       syncInternalClipboardFromSystem(text)
       const choice = decidePaste({
         hasMediaFiles: mediaFiles.length > 0,
-        focusInInput: Boolean(
-          target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable),
-        ),
+        focusInInput,
         clipboardText: text,
         hasInternalItems: systemCanvasItems.length > 0 || hasClipboard(),
         mirrorFailed: clipboardMirrorFailed(),
@@ -1015,12 +1086,18 @@ export function KonvaCanvas({
     setEditingTextId(null)
   }
 
+  const handleEditText = useCallback((id: string) => {
+    void store.withSelection([id], () => setEditingTextId(id))
+  }, [store])
+
+  const theme = useCanvasTheme()
   // одиночное выделение картинки/видео → плавающее меню; групповое (2+) →
   // компактный тулбар с массовым скачиванием, над общим bbox выделения
   const sel = store.getRenderableSelectedItems()
   const selectionEntries = store.getRenderableSelectedEntries()
-  const solo = selectionEntries.length === 1 && sel.length === 1 && isItemToolbarEligible(sel[0]) ? sel[0] : null
-  const selectionBox = selectionEntries.length > 1 ? selectionTopBounds(selectionEntries) : null
+  const inkOnlySelection = sel.length > 0 && sel.length === selectionEntries.length && sel.every((item) => item.kind === 'ink')
+  const solo = !inkOnlySelection && selectionEntries.length === 1 && sel.length === 1 && isItemToolbarEligible(sel[0]) ? sel[0] : null
+  const selectionBox = !inkOnlySelection && selectionEntries.length > 1 ? selectionTopBounds(selectionEntries) : null
   const transformAnchors = sel.length === 1 && sel[0].kind === 'text' ? TEXT_ANCHORS : CORNER_ANCHORS
   const cropItem = cropTarget ? store.getItem(cropTarget) : null
   const cropSession = cropItem ? cropSessionForItem(cropItem) : null
@@ -1030,6 +1107,15 @@ export function KonvaCanvas({
   // Сколько объектов держит трансформер: у одного — только кольцо, у группы —
   // ещё и общая рамка (редактируемый текст трансформер не цепляет).
   const transformedCount = [...selected].filter((id) => id !== editingTextId).length
+  const hasInkItems = items.some((item) => item.kind === 'ink')
+
+  useEffect(() => {
+    if (inkSession.inkVisible) return
+    const nonInk = [...store.getSelectedIds()].filter((id) => store.getItem(id)?.kind !== 'ink')
+    if (nonInk.length !== store.getSelectedIds().size) {
+      store.setSelection(nonInk)
+    }
+  }, [inkSession.inkVisible, store])
 
   // Культинг: запас зависит от масштаба. На fit-to-board не раздуваем мировую
   // область до четырёх viewport'ов, но при обычном масштабе сохраняем прежний
@@ -1039,13 +1125,17 @@ export function KonvaCanvas({
   const hasSize = size.w > 0 && size.h > 0
   const cullPadding = canvasCullPadding(cam.scale)
   const view = canvasViewForCamera(cam, size, cullPadding)
-  const visibleItems = hasSize
+  const visibleItemsRaw = hasSize
     ? visibleCanvasEntries(renderItems, view, selected, itemAabb)
     : renderItems
+  const visibleItems = inkSession.inkVisible
+    ? visibleItemsRaw
+    : visibleItemsRaw.filter((item) => item.kind !== 'ink')
   const visiblePending = hasSize
     ? visibleCanvasEntries(pending, view, selected)
     : pending
   const hasOverlayLayer = Boolean(sketchTarget) || strokes.length > 0
+    || Boolean(inkSession.liveStroke)
     || guides.length > 0
     || Boolean(marquee || (cropItem && cropRect) || comparePicking)
 
@@ -1069,7 +1159,7 @@ export function KonvaCanvas({
     }
   }
 
-  const cursor = spaceHeld ? 'grab' : sketching ? 'crosshair' : 'default'
+  const cursor = spaceHeld ? 'grab' : (sketching || drawActive) ? 'crosshair' : 'default'
   const stageCamera = canvasRenderCamera(
     cam,
     cameraRef.current,
@@ -1092,9 +1182,20 @@ export function KonvaCanvas({
         // Фокусируемся на холсте при клике по нему, чтобы хоткеи и вставка (Ctrl+V) шли на холст
         wrapRef.current?.focus({ preventScroll: true })
       }}
+      onPointerDown={(e) => {
+        const target = e.target as HTMLElement | null
+        if (target && target.closest('.canvas-draw-bar, .konva-item-toolbar, .canvas-corner, .add-menu, .text-edit-overlay')) return
+        if (inkSession.handlePointerDown(e, spaceHeld)) {
+          setMenu(null)
+        }
+      }}
+      onPointerMove={(e) => inkSession.handlePointerMove(e)}
+      onPointerUp={(e) => inkSession.finishPointer(e)}
+      onPointerCancel={() => inkSession.cancelActivePointer()}
       onDrop={onDrop}
       onDragOver={(e) => e.preventDefault()}
     >
+      <CanvasSeasonalBackdrop visible={visible} theme={theme} active={pending.some((p) => !p.error)} />
       <Stage
         ref={stageRef}
         width={size.w}
@@ -1149,6 +1250,7 @@ export function KonvaCanvas({
                   store={store}
                   draggable={canDragItem(item.id)}
                   selected={selected.has(item.id)}
+                  visible={visible}
                   persistNaturalSize={item.id !== cropTarget}
                   viewScale={previewScale}
                 />
@@ -1164,19 +1266,29 @@ export function KonvaCanvas({
                   viewScale={previewScale}
                 />
               )
-              if (item.kind === 'video') return <VideoItem key={item.id} item={item} store={store} draggable={canDragItem(item.id)} selected={selected.has(item.id)} viewScale={previewScale} />
-              if (item.kind === 'audio') return <AudioItem key={item.id} item={item} store={store} draggable={canDragItem(item.id)} selected={selected.has(item.id)} />
+              if (item.kind === 'video') return <VideoItem key={item.id} item={item} store={store} draggable={canDragItem(item.id)} selected={selected.has(item.id)} visible={visible} viewScale={previewScale} />
+              if (item.kind === 'audio') return <AudioItem key={item.id} item={item} store={store} draggable={canDragItem(item.id)} selected={selected.has(item.id)} visible={visible} />
               if (item.kind === 'link') return <LinkItem key={item.id} item={item} store={store} projectId={projectId} draggable={canDragItem(item.id)} selected={selected.has(item.id)} />
+              if (item.kind === 'ink') return (
+                <InkItem
+                  key={item.id}
+                  item={item}
+                  store={store}
+                  draggable={canDragItem(item.id)}
+                  selected={selected.has(item.id)}
+                  erasing={inkSession.erasingIds.has(item.id)}
+                  viewScale={previewScale}
+                />
+              )
               return (
                 <TextItem
                   key={item.id}
                   item={item}
                   store={store}
                   draggable={canDragItem(item.id)}
+                  selected={selected.has(item.id)}
                   isEditing={editingTextId === item.id}
-                  onEditText={(id) => {
-                    void store.withSelection([id], () => setEditingTextId(id))
-                  }}
+                  onEditText={handleEditText}
                 />
               )
             })}
@@ -1202,6 +1314,61 @@ export function KonvaCanvas({
               listening={false}
             />
           ))}
+          {inkSession.liveStroke && (() => {
+            const live = inkSession.liveStroke
+            const resolvedColor = resolveInkColor(live.color, theme)
+            return (
+              <Shape
+                perfectDrawEnabled={false}
+                listening={false}
+                sceneFunc={(ctx) => {
+                  if (live.tool === 'pen' && live.penOutline && live.penOutline.length >= 6) {
+                    ctx.save()
+                    ctx.globalAlpha = live.opacity
+                    ctx.fillStyle = resolvedColor
+                    ctx.beginPath()
+                    ctx.moveTo(live.penOutline[0]!, live.penOutline[1]!)
+                    for (let i = 2; i + 1 < live.penOutline.length; i += 2) {
+                      ctx.lineTo(live.penOutline[i]!, live.penOutline[i + 1]!)
+                    }
+                    ctx.closePath()
+                    ctx.fill()
+                    ctx.restore()
+                    return
+                  }
+                  const pts = live.samples
+                  if (pts.length === 0) return
+                  ctx.save()
+                  ctx.globalAlpha = live.opacity
+                  ctx.strokeStyle = resolvedColor
+                  ctx.lineWidth = live.size
+                  ctx.lineCap = 'round'
+                  ctx.lineJoin = 'round'
+                  ctx.beginPath()
+                  if (pts.length === 1) {
+                    ctx.arc(pts[0]!.x, pts[0]!.y, live.size * 0.5, 0, Math.PI * 2)
+                    ctx.fillStyle = resolvedColor
+                    ctx.fill()
+                  } else if (pts.length === 2) {
+                    ctx.moveTo(pts[0]!.x, pts[0]!.y)
+                    ctx.lineTo(pts[1]!.x, pts[1]!.y)
+                    ctx.stroke()
+                  } else {
+                    ctx.moveTo(pts[0]!.x, pts[0]!.y)
+                    for (let i = 1; i < pts.length - 1; i += 1) {
+                      const curr = pts[i]!
+                      const next = pts[i + 1]!
+                      ctx.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) * 0.5, (curr.y + next.y) * 0.5)
+                    }
+                    const last = pts[pts.length - 1]!
+                    ctx.lineTo(last.x, last.y)
+                    ctx.stroke()
+                  }
+                  ctx.restore()
+                }}
+              />
+            )
+          })()}
           {sketchTarget && (
             <Rect
               x={sketchTarget.x}
@@ -1282,7 +1449,10 @@ export function KonvaCanvas({
               // экрана, «не хочет увеличивать»). После правки ловится ±14 px,
               // вид ручки прежний — растить её на экране незачем.
               anchorStyleFunc={(anchor) => { anchor.hitStrokeWidth(ANCHOR_HIT_STROKE) }}
-              boundBoxFunc={(oldBox, newBox) => (newBox.width < 20 || newBox.height < 20 ? oldBox : newBox)}
+              boundBoxFunc={(oldBox, newBox) => {
+                const minDim = inkOnlySelection ? 8 : 20
+                return newBox.width < minDim || newBox.height < minDim ? oldBox : newBox
+              }}
             />
           </Layer>
         )}
@@ -1293,9 +1463,28 @@ export function KonvaCanvas({
         viewport={size}
         showNavigator={visible && !sketching && !cropping}
         dockBottomReserve={cornerDockReserve}
+        hideInk={!inkSession.inkVisible}
       />
 
+      {!readOnly && !sketching && !cropping && !comparePicking && visible && (
+        <CanvasDrawBar
+          mode={inkSession.drawMode}
+          color={inkSession.color}
+          sizeIndex={inkSession.sizeIndex}
+          inkVisible={inkSession.inkVisible}
+          hasInk={hasInkItems}
+          onMode={inkSession.setDrawMode}
+          onColor={inkSession.setColor}
+          onSizeIndex={inkSession.setSizeIndex}
+          onToggleVisible={inkSession.toggleInkVisible}
+        />
+      )}
+
       <GenerationSeriesCues cues={cues} onShow={showSeries} />
+
+      {inkOnlySelection && interactive && editableSelection && (
+        <InkSelectionToolbar items={sel} store={store} />
+      )}
 
       {solo && interactive && editableSelection && (
         <ItemToolbar
@@ -1306,7 +1495,7 @@ export function KonvaCanvas({
             if (item?.src) requestImageEdit({ shapeId: id, src: item.src, name: item.name || 'image' })
           }}
           onSketch={(id) => setSketchTarget(id)}
-          onCrop={(id) => setCropTarget(id)}
+          onCrop={(id) => { setMenu(null); setCropTarget(id) }}
         />
       )}
 
@@ -1316,6 +1505,7 @@ export function KonvaCanvas({
           entries={selectionEntries}
           store={store}
           box={{ x: selectionBox.x, y: selectionBox.y, right: selectionBox.right, bottom: selectionBox.bottom }}
+          onAssemble={() => setAssembleItems(sel)}
         />
       )}
 
@@ -1347,11 +1537,27 @@ export function KonvaCanvas({
       )}
 
       {menu && (
-        <ContextMenu store={store} menu={menu} viewport={size} onAdd={onMenuAdd} onClose={() => setMenu(null)} />
+        <ContextMenu
+          store={store}
+          menu={menu}
+          viewport={size}
+          onAdd={onMenuAdd}
+          onCopyItemLink={onCopyItemLink}
+          onClose={() => setMenu(null)}
+        />
       )}
 
       {editingText && (
         <TextEditOverlay store={store} item={editingText} onClose={() => closeTextEdit(editingText.id)} />
+      )}
+
+      {assembleItems && (
+        <SequenceAssemblyModal
+          items={assembleItems}
+          store={store}
+          projectRef={projectRef}
+          onClose={() => setAssembleItems(null)}
+        />
       )}
 
       {/* скрытые файловые диалоги для «Добавить картинку/видео» из контекстного меню */}
@@ -1361,7 +1567,7 @@ export function KonvaCanvas({
       {(() => {
         if (!visible) return null
         return exportPortal
-          ? createPortal(<ExportButton items={items} project={projectRef} />, exportPortal)
+           ? createPortal(<ExportButton items={items} project={projectRef} cloudExport={cloudExport} />, exportPortal)
           : null
       })()}
     </div>

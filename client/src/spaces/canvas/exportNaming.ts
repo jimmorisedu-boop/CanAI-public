@@ -20,6 +20,7 @@ const FOLDERS: Record<ItemKind, string> = {
   // ссылка в экспорт не попадает (у неё нет своего файла), но тип обязан быть
   // назван — иначе новый вид объекта молча уехал бы в чужую папку
   link: "Links",
+  ink: "Drawings",
 }
 
 export function exportFolderFor(kind: ItemKind): string {

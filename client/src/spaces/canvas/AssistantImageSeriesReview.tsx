@@ -1,18 +1,16 @@
-import React, {useMemo,useRef,useState} from 'react'
+import React, {useRef,useState} from 'react'
 import type {WorkspaceImageSeriesReview} from '../../../../packages/workspace-changes/image'
-import {createAgentHostClient} from './agents/agentHostClient'
+import {decideWorkspaceReview,type WorkspaceReviewLocation} from './assistantWorkspaceReview'
 import {useT} from '../../i18n/context'
 import {newId} from '../../ui/ids'
 
-export function AssistantImageSeriesReview({taskId,review}:{taskId:string;review:WorkspaceImageSeriesReview}){
-  const t=useT(),client=useMemo(()=>createAgentHostClient(),[]),requestId=useRef(newId()),[busy,setBusy]=useState(false),[error,setError]=useState('')
+export function AssistantImageSeriesReview({taskId,review,...location}:{taskId:string;review:WorkspaceImageSeriesReview}&WorkspaceReviewLocation){
+  const t=useT(),requestId=useRef(newId()),[busy,setBusy]=useState(false),[error,setError]=useState('')
   async function decide(decision:'approved'|'rejected'){
     if(busy)return
     setBusy(true);setError('')
     try{
-      const task=await client.getTask(taskId),current=task.reviews.find(row=>row.reviewId===review.reviewId&&row.revision===review.revision&&row.status==='pending'),specs=current?.generationSpecs
-      if(!specs||specs.length!==review.items.length||specs.some((spec,index)=>spec.prompt!==review.items[index]!.prompt||spec.estimateMicros!==review.items[index]!.estimateMicros)||specs.reduce((sum,spec)=>sum+Number(spec.estimateMicros),0)!==review.estimateMicros)throw Error(t('The image review changed. Refresh it before approving.'))
-      await client.decideReview(taskId,review.reviewId,{requestId:requestId.current,expectedRevision:task.revision,reviewId:review.reviewId,revision:review.revision,decision,comment:decision==='rejected'?t('Image preview declined in chat.'):'',answers:{},consent:decision==='approved'})
+      await decideWorkspaceReview(location,'imageSeriesReview',review,requestId.current,decision,decision==='rejected'?t('Image preview declined in chat.'):'')
     }catch(reason){setError(reason instanceof Error?reason.message:t('Could not approve the image preview'))}finally{setBusy(false)}
   }
   return <section aria-label={t(review.materialRevision?'Review material revision':'Review image series')}>

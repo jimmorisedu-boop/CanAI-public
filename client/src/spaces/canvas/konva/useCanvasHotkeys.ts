@@ -10,6 +10,7 @@ import { hits } from '../../../ui/hotkeys'
 import { archiveSelection, archiveTargets } from './archiveSelection'
 import { runWithBoardLease } from './boardLeaseActions'
 import { browserSelectedText, canvasOwnsCopy } from './canvasCopyOwnership'
+import type { DrawToolMode } from './InkControls'
 
 // Полями ввода считаем только настоящие поля. Кнопки в этот список входить не
 // должны: после клика по «Видео» или зуму фокус остаётся на кнопке, и Delete,
@@ -28,12 +29,15 @@ function ownsSpace(e: KeyboardEvent): boolean {
 }
 
 // Горячие клавиши холста (Figma-модель) + состояние «Space зажат» для
-// панорамирования рукой. active=false (скетч/кроп) отключает всё, кроме Space.
+// панорамирования рукой. active=false (скетч/кроп/рисование) отключает всё, кроме Space,
+// а при drawActive=true дополнительно оставляет Ctrl+Z/Y и переключение инструментов рисования.
 export function useCanvasHotkeys(
   store: CanvasStore,
   active: boolean,
   viewport: { w: number; h: number },
   getMouseWorld?: () => { x: number; y: number } | undefined,
+  visible = true,
+  drawOptions?: { drawActive?: boolean; canDraw?: boolean; onDrawTool?: (mode: DrawToolMode) => void },
 ): boolean {
   const [spaceHeld, setSpaceHeld] = useState(false)
 
@@ -52,6 +56,10 @@ export function useCanvasHotkeys(
   }
 
   useEffect(() => {
+    if (!visible) {
+      setSpaceHeld(false)
+      return
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping(e)) return
       if (document.querySelector('.settings-backdrop')) return
@@ -74,6 +82,47 @@ export function useCanvasHotkeys(
         // не даём странице скроллиться; повторные события игнорируем
         e.preventDefault()
         setSpaceHeld(true)
+        return
+      }
+      const drawActive = Boolean(drawOptions?.drawActive)
+      const canDraw = drawOptions?.canDraw !== false && Boolean(drawOptions?.onDrawTool)
+      if ((active || drawActive) && canDraw && drawOptions?.onDrawTool) {
+        if (hits('canvas.drawPen', e)) {
+          e.preventDefault()
+          drawOptions.onDrawTool('pen')
+          return
+        }
+        if (hits('canvas.drawHighlighter', e)) {
+          e.preventDefault()
+          drawOptions.onDrawTool('highlighter')
+          return
+        }
+        if (hits('canvas.drawEraser', e)) {
+          e.preventDefault()
+          drawOptions.onDrawTool('eraser')
+          return
+        }
+        if (drawActive && hits('canvas.selectTool', e)) {
+          e.preventDefault()
+          drawOptions.onDrawTool('select')
+          return
+        }
+      }
+      if (drawActive) {
+        if (hits('canvas.undo', e)) {
+          e.preventDefault()
+          store.undo()
+          return
+        }
+        if (hits('canvas.redo', e)) {
+          e.preventDefault()
+          store.redo()
+          return
+        }
+        if (hits('canvas.zoomToFit', e)) {
+          e.preventDefault()
+          zoomToFit(store, viewport)
+        }
         return
       }
       if (!active) return
@@ -203,7 +252,7 @@ export function useCanvasHotkeys(
         markTimer.current = null
       }
     }
-  }, [store, active, viewport.w, viewport.h])
+  }, [store, active, viewport.w, viewport.h, visible, drawOptions?.drawActive, drawOptions?.canDraw, drawOptions?.onDrawTool])
 
   return spaceHeld
 }

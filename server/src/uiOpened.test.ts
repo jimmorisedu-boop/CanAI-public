@@ -40,8 +40,8 @@ test('отметку ставит раздача интерфейса, а ста
 
 /** Лаунчер спрашивает об этом ровно одним способом — через /api/status. */
 test('состояние видно снаружи вместе с отпечатком сервера', () => {
-  const routes = fs.readFileSync(path.join(here, 'routes.ts'), 'utf8')
-  const status = routes.slice(routes.indexOf("apiRouter.get('/status'"), routes.indexOf("apiRouter.post('/lifecycle/shutdown'"))
+  const routes = fs.readFileSync(path.join(here, 'routesSystem.ts'), 'utf8')
+  const status = routes.slice(routes.indexOf("router.get('/status'"), routes.indexOf("router.post('/lifecycle/shutdown'"))
 
   assert.match(status, /uiOpened: uiOpened\(\)/u)
   assert.match(status, /serverFingerprint: config\.serverFingerprint/u)

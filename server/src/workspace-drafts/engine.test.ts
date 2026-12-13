@@ -24,6 +24,98 @@ test('draft writes and proposed canvas results leave the original project untouc
   assert.equal((await fs.stat(path.join(f.source, 'a.txt'))).mtimeMs, mtime)
 })
 
+for (const paths of [false, true]) test(`a file-only draft applies on an empty board and undoes exactly (path operations: ${paths})`, async t => {
+  const f = await draftFixture(t, { paths })
+  await f.write('a.txt', 'draft A\n')
+  // createProject() intentionally leaves project.json absent until the first
+  // canvas save; this is the state a newly opened empty board exposes.
+  await fs.writeFile(path.join(f.root, 'board.json'), JSON.stringify({ snapshot: null, revision: 0 }))
+  await f.finish()
+
+  const applied = await f.engine.actions.apply(await f.task(), 'empty-board-apply', 0)
+  assert.equal(applied.status, 'applied')
+  assert.equal(await f.sourceText('a.txt'), 'draft A\n')
+  assert.equal((await f.boards.load()).snapshot, null)
+
+  const service = new PromptChatTaskChanges({
+    repository: { findMessage: async () => ({ role: 'assistant', id: 'reply01', text: '', createdAt: 1, agentTaskId: f.taskId }) },
+    journal: f.journal,
+    files: f.files,
+    drafts: f.engine,
+    combined: new WorkspaceCombinedChanges(f.journal, f.boards),
+  })
+  const location = { projectId: f.projectId, conversationId: 'chat01', messageId: 'reply01' }
+  if (paths) {
+    const originalMutate = f.boards.mutate
+    ;(f.boards as unknown as { mutate: (...args: Parameters<typeof originalMutate>) => Promise<'saved' | 'skipped' | 'not-found'> }).mutate = async () => 'not-found'
+    await assert.rejects(service.revert(location, 'undo', 'empty-board-deleted-undo'), /board was removed/u)
+    assert.equal(await f.sourceText('a.txt'), 'draft A\n')
+    f.boards.mutate = originalMutate
+  }
+  const undone = await service.revert(location, 'undo', 'empty-board-undo')
+  assert.equal(undone.status, 'undone')
+  assert.equal(await f.sourceText('a.txt'), 'original A\n')
+  assert.equal((await f.boards.load()).snapshot, null)
+  const redone = await service.revert(location, 'redo', 'empty-board-redo')
+  assert.equal(redone.status, 'applied')
+  assert.equal(await f.sourceText('a.txt'), 'draft A\n')
+  assert.equal((await f.boards.load()).snapshot, null)
+  await service.revert(location, 'undo', 'empty-board-final-undo')
+  assert.equal(await f.sourceText('a.txt'), 'original A\n')
+})
+
+for (const paths of [false, true]) test(`deleted and malformed boards reject file drafts before writes (path operations: ${paths})`, async t => {
+  const deleted = await draftFixture(t, { paths })
+  await deleted.write('a.txt', 'draft A\n')
+  await fs.writeFile(path.join(deleted.root, 'board.json'), JSON.stringify({ snapshot: null, revision: 0 }))
+  await deleted.finish()
+  const originalMutate = deleted.boards.mutate
+  ;(deleted.boards as unknown as { mutate: (...args: Parameters<typeof originalMutate>) => Promise<'saved' | 'skipped' | 'not-found'> }).mutate = async () => 'not-found'
+  await assert.rejects(deleted.engine.actions.apply(await deleted.task(), 'deleted-board-apply', 0), /original board was removed/u)
+  assert.equal(await deleted.sourceText('a.txt'), 'original A\n')
+  deleted.boards.mutate = originalMutate
+
+  const malformed = await draftFixture(t, { paths })
+  await malformed.write('a.txt', 'draft A\n')
+  await fs.writeFile(path.join(malformed.root, 'board.json'), JSON.stringify({ snapshot: {}, revision: 0 }))
+  await malformed.finish()
+  await assert.rejects(malformed.engine.actions.apply(await malformed.task(), 'malformed-board-apply', 0), /original board is unavailable/u)
+  assert.equal(await malformed.sourceText('a.txt'), 'original A\n')
+})
+
+for (const paths of [false, true]) test(`canvas proposals never recreate a missing snapshot during apply (path operations: ${paths})`, async t => {
+  const f = await draftFixture(t, { paths })
+  await f.write('a.txt', 'draft A\n'); await f.stageCanvas(); await f.finish()
+  await fs.writeFile(path.join(f.root, 'board.json'), JSON.stringify({ snapshot: null, revision: 1 }))
+  await assert.rejects(f.engine.actions.apply(await f.task(), 'missing-canvas-apply', 1), /original board is unavailable/u)
+  assert.equal(await f.sourceText('a.txt'), 'original A\n')
+  assert.equal((await f.boards.load()).snapshot, null)
+})
+
+for (const paths of [false, true]) test(`canvas history never recreates a missing snapshot (path operations: ${paths})`, async t => {
+  const f = await draftFixture(t, { paths })
+  await f.write('a.txt', 'draft A\n'); await f.stageCanvas(); await f.finish()
+  await f.engine.actions.apply(await f.task(), 'canvas-history-apply', 1)
+  const service = new PromptChatTaskChanges({
+    repository: { findMessage: async () => ({ role: 'assistant', id: 'reply01', text: '', createdAt: 1, agentTaskId: f.taskId }) },
+    journal: f.journal, files: f.files, drafts: f.engine,
+    combined: new WorkspaceCombinedChanges(f.journal, f.boards),
+  })
+  const location = { projectId: f.projectId, conversationId: 'chat01', messageId: 'reply01' }
+  const boardPath = path.join(f.root, 'board.json')
+  const appliedBoard = await fs.readFile(boardPath, 'utf8')
+  await fs.writeFile(boardPath, JSON.stringify({ ...JSON.parse(appliedBoard), snapshot: null }))
+  await assert.rejects(service.revert(location, 'undo', 'missing-canvas-undo'), /saved board is unavailable|Canvas object changed/u)
+  assert.equal(await f.sourceText('a.txt'), 'draft A\n')
+  await fs.writeFile(boardPath, appliedBoard)
+  await service.revert(location, 'undo', 'canvas-history-undo')
+  const undoneBoard = JSON.parse(await fs.readFile(boardPath, 'utf8'))
+  await fs.writeFile(boardPath, JSON.stringify({ ...undoneBoard, snapshot: null }))
+  await assert.rejects(service.revert(location, 'redo', 'missing-canvas-redo'), /saved board is unavailable/u)
+  assert.equal(await f.sourceText('a.txt'), 'original A\n')
+  assert.equal((await f.boards.load()).snapshot, null)
+})
+
 test('a manual original-file edit blocks all apply writes and canvas changes; keep preserves it', async t => {
   const f = await draftFixture(t)
   await f.write('a.txt', 'draft A\n'); await f.write('b.txt', 'draft B\n'); await f.stageCanvas(); await f.finish()

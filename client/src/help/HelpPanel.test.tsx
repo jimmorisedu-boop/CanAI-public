@@ -32,3 +32,10 @@ test('board actions are hidden when Help is opened from a gallery or tablet', ()
   assert.doesNotMatch(gallery, /Show the prompt|Open on the board/)
   if (topic.target) assert.match(board, /Show the prompt|Open on the board/)
 })
+
+test('help panel localizes and formats shortcut key labels', () => {
+  const topic = HELP_TOPICS.find((entry) => (entry.shortcuts?.length ?? 0) > 0)
+  assert.ok(topic, 'expected a help topic with shortcuts')
+  const html = renderToStaticMarkup(<HelpPanel initialTopicId={topic.id} showBoardActions={false} />)
+  assert.match(html, /<kbd>[^<]+<\/kbd>/)
+})

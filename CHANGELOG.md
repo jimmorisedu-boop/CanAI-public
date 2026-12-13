@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.5
+
+- Added a local MCP server (`Settings → MCP`) with a stdio bridge, live SSE
+  board synchronization without locking open views, an opt-in generation gate,
+  and a built-in agent playbook.
+- Added multi-clip video sequence assembly via FFmpeg with Adobe Premiere XML
+  and EDL export.
+- Added a freehand drawing and handwritten notes tool directly on the Canvas.
+- Expanded the fal.ai model catalog and updated parameter/pricing handling for
+  ByteDance Seedance 2.5 (text, first/last frame, and up to 50 multimodal
+  references), Happy Wan & Happy Wan Reference, FLUX 3 Max, H3 Max Reference
+  to Video, Nano Banana 2.1, Nano Banana 3, Seedream 5.5, Krea V3 Edit, GPT
+  Image 2.6, Claude Opus 5.5, and GPT-5.6 Sol.
+- Upgraded the built-in Assistant with streaming responses and live step
+  progress, automatic board memory, bundled PromptBase knowledge for local
+  users, compact reference thumbnail cards, and clearer error reporting (while
+  removing the heavy project-folder file agent and Agents panel in favor of
+  MCP).
+- Refreshed the UI with a studio light theme with red accents, unified
+  desktop/tablet icons, and a temporary seasonal New Year WebGPU theme
+  (fairy-light garland and fine snowfall) with a top-bar On/Off toggle.
+- Added seamless same-browser board tab handoff ("Work here"), fullscreen video
+  timeline and comparison refinements, refreshed Help topics, Windows
+  launcher retry hardening on file locks, and security/stability audit fixes.
+- Verified local-edition source export, packaging checks, and test suites on
+  Node.js 22.23.1.
+
 ## 0.1.4
 
 - Redesigned the desktop video timeline around a clean preview, centered

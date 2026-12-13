@@ -95,7 +95,7 @@
 .agent-panel-close:hover { background: var(--surface-3); color: var(--text); }
 .agent-panel-tabs { display: flex; gap: 2px; padding: 3px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 65%, transparent); }
 .agent-panel-tabs button { flex: 1; min-height: var(--control-h-compact); border: 0; border-radius: var(--radius-compact); background: transparent; color: var(--text-2); font: 650 var(--text-micro)/1 var(--font-sans); cursor: pointer; }
-.agent-panel-tabs button:hover { color: var(--text); background: var(--surface-3); }
+.agent-panel-tabs button:hover:not(:disabled):not([aria-disabled='true']) { color: var(--text); background: var(--surface-3); }
 .agent-panel-tabs button.active { background: var(--surface-solid); color: var(--accent-text); box-shadow: var(--shadow-sm); }
 .agent-panel-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .agent-panel-scroll > .inline-notice { margin: var(--space-3) var(--space-3) 0; }

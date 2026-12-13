@@ -25,11 +25,23 @@ export interface PromptChatEnvelope {
   referenceNotes?: unknown
 }
 
+const PARTIAL_ENVELOPE_KEYS = new Set(['actions', 'prompts', 'memoryUpdates', 'referenceNotes'])
+
 function asEnvelope(value: unknown): PromptChatEnvelope | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const raw = value as { reply?: unknown }
   if (typeof raw.reply !== 'string') return null
   return value as PromptChatEnvelope
+}
+
+function asPartialEnvelope(value: unknown): Omit<PromptChatEnvelope, 'reply'> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.reply === 'string') return null
+  const keys = Object.keys(raw)
+  if (!keys.length || !keys.every((key) => PARTIAL_ENVELOPE_KEYS.has(key))) return null
+  if (!Array.isArray(raw.actions) && !Array.isArray(raw.prompts) && !Array.isArray(raw.memoryUpdates)) return null
+  return raw as Omit<PromptChatEnvelope, 'reply'>
 }
 
 function tryParse(text: string): PromptChatEnvelope | null {
@@ -40,15 +52,19 @@ function tryParse(text: string): PromptChatEnvelope | null {
   }
 }
 
-/** Куски ```…``` в любом месте ответа, в порядке появления. */
-function fencedBlocks(raw: string): string[] {
-  const blocks: string[] = []
+function fencedBlockSpans(raw: string): Array<{ start: number; end: number; body: string }> {
+  const blocks: Array<{ start: number; end: number; body: string }> = []
   const re = /```(?:json)?\s*([\s\S]*?)```/gi
   let match: RegExpExecArray | null
   while ((match = re.exec(raw)) !== null && blocks.length < MAX_CANDIDATES) {
-    blocks.push(match[1].trim())
+    blocks.push({ start: match.index, end: match.index + match[0].length, body: match[1].trim() })
   }
   return blocks
+}
+
+/** Куски ```…``` в любом месте ответа, в порядке появления. */
+function fencedBlocks(raw: string): string[] {
+  return fencedBlockSpans(raw).map((block) => block.body)
 }
 
 /**
@@ -56,8 +72,8 @@ function fencedBlocks(raw: string): string[] {
  * сплошь и рядом попадаются фигурные скобки и кавычки, и жадный разбор
  * отхватил бы кусок соседнего текста.
  */
-function balancedObjects(raw: string): string[] {
-  const found: string[] = []
+function balancedObjectSpans(raw: string): Array<{ start: number; end: number; text: string }> {
+  const found: Array<{ start: number; end: number; text: string }> = []
   for (let i = 0; i < raw.length && found.length < MAX_CANDIDATES; i += 1) {
     if (raw[i] !== '{') continue
     let depth = 0
@@ -76,7 +92,7 @@ function balancedObjects(raw: string): string[] {
       else if (ch === '}') {
         depth -= 1
         if (depth === 0) {
-          found.push(raw.slice(i, j + 1))
+          found.push({ start: i, end: j + 1, text: raw.slice(i, j + 1) })
           i = j
           break
         }
@@ -84,6 +100,35 @@ function balancedObjects(raw: string): string[] {
     }
   }
   return found
+}
+
+function balancedObjects(raw: string): string[] {
+  return balancedObjectSpans(raw).map((span) => span.text)
+}
+
+function findTrailingEnvelope(raw: string): PromptChatEnvelope | null {
+  const spans = fencedBlockSpans(raw)
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    const { start, end, body } = spans[i]!
+    let parsedJson: unknown
+    try { parsedJson = JSON.parse(body) } catch { continue }
+    const partial = asPartialEnvelope(parsedJson)
+    if (!partial) continue
+    const before = raw.slice(0, start).trimEnd()
+    const after = raw.slice(end).trimStart()
+    const reply = (before && after ? `${before}\n\n${after}` : (before || after)).trim()
+    if (reply) return { ...partial, reply }
+  }
+  const objectSpans = balancedObjectSpans(raw)
+  const tail = objectSpans[objectSpans.length - 1]
+  if (tail && tail.end === raw.length && tail.start > 0) {
+    try {
+      const partial = asPartialEnvelope(JSON.parse(tail.text))
+      const reply = raw.slice(0, tail.start).trim()
+      if (partial && reply) return { ...partial, reply }
+    } catch { /* ignore invalid trailing JSON */ }
+  }
+  return null
 }
 
 export function findEnvelope(rawResponse: string): PromptChatEnvelope | null {
@@ -99,7 +144,7 @@ export function findEnvelope(rawResponse: string): PromptChatEnvelope | null {
     const parsed = tryParse(candidate)
     if (parsed) return parsed
   }
-  return null
+  return findTrailingEnvelope(raw)
 }
 
 /**

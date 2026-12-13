@@ -59,11 +59,11 @@ const isExecutableFile = async (file: string): Promise<boolean> => {
 /** Ищем исполняемый файл внутри бандла. Info.plist — основной путь; если его
  *  нет или он врёт, берём единственный исполняемый файл в Contents/MacOS. */
 async function resolveBundle(bundle: string, deps: EditorTargetDeps): Promise<string> {
-  const macOsDir = path.join(bundle, 'Contents', 'MacOS')
+  const macOsDir = path.resolve(bundle, 'Contents', 'MacOS')
   const named = await (deps.bundleExecutable ?? readBundleExecutable)(bundle)
   if (named) {
-    const candidate = path.join(macOsDir, named)
-    if (await isExecutableFile(candidate)) return candidate
+    const candidate = path.resolve(macOsDir, named)
+    if (candidate.startsWith(macOsDir + path.sep) && await isExecutableFile(candidate)) return candidate
   }
 
   const entries = await fs.readdir(macOsDir).catch(() => null)

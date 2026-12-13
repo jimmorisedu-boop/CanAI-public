@@ -6,18 +6,58 @@ import type { CanvasMediaUploader } from './cropApply'
 import { CANVAS_SANS_FONT } from './fonts'
 import { startLocalWork } from './localWorkPlaceholder'
 
-function loadVideoFrame(src: string): Promise<HTMLVideoElement> {
+function loadVideoFrame(src: string, timeoutMs = 10_000): Promise<HTMLVideoElement | null> {
   return new Promise((resolve) => {
     const video = document.createElement('video')
     video.crossOrigin = 'anonymous'
     video.muted = true
     video.playsInline = true
-    video.currentTime = 0.1 // Seek slightly to get a frame
-    video.onseeked = () => resolve(video)
-    video.onerror = () => resolve(video) // Fallback if video fails to load
+    video.preload = 'auto'
+    let settled = false
+    const cleanup = () => {
+      clearTimeout(timer)
+      video.removeEventListener('loadeddata', onLoadedData)
+      video.removeEventListener('seeked', onSeeked)
+      video.removeEventListener('error', onError)
+    }
+    const finish = (result: HTMLVideoElement | null) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(result)
+    }
+    const onSeeked = () => finish(video)
+    const onError = () => finish(video.readyState >= 2 ? video : null)
+    const onLoadedData = () => {
+      const target = Number.isFinite(video.duration) && video.duration > 0
+        ? Math.min(0.1, Math.max(0, video.duration - 0.05))
+        : 0
+      if (target > 0.01 && Math.abs(video.currentTime - target) > 0.01) {
+        try {
+          video.currentTime = target
+          return
+        } catch {
+          // Fall through and draw the ready initial frame.
+        }
+      }
+      finish(video)
+    }
+    const timer = setTimeout(() => finish(video.readyState >= 2 ? video : null), timeoutMs)
+    ;(timer as { unref?: () => void }).unref?.()
+    video.addEventListener('loadeddata', onLoadedData)
+    video.addEventListener('seeked', onSeeked)
+    video.addEventListener('error', onError)
     video.src = src
     video.load()
   })
+}
+
+function releaseDrawable(drawable: HTMLImageElement | HTMLVideoElement | null | undefined): void {
+  if (!drawable || typeof (drawable as HTMLVideoElement).pause !== 'function') return
+  const video = drawable as HTMLVideoElement
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
 }
 
 async function loadDrawable(item: { kind: string; src?: string }): Promise<HTMLImageElement | HTMLVideoElement | null> {
@@ -90,37 +130,44 @@ async function composeSketch(
 
   // 3. Загружаем все изображения/видео для перекрывающихся элементов
   const drawablesMap = new Map<string, HTMLImageElement | HTMLVideoElement | null>()
-  await Promise.all(
-    overlapping.map(async (other) => {
-      if (other.id === item.id) {
-        drawablesMap.set(other.id, targetDrawable)
-      } else if (other.src) {
-        const drawable = await loadDrawable(other)
-        drawablesMap.set(other.id, drawable)
-      }
-    })
-  )
+  try {
+    await Promise.all(
+      overlapping.map(async (other) => {
+        if (other.id === item.id) {
+          drawablesMap.set(other.id, targetDrawable)
+        } else if (other.src) {
+          const drawable = await loadDrawable(other)
+          drawablesMap.set(other.id, drawable)
+        }
+      })
+    )
 
-  // 4. Отрисовываем все перекрывающиеся элементы в порядке слоев холста
-  for (const other of overlapping) {
-    const relX = other.x - item.x
-    const relY = other.y - item.y
-    const px = relX * kx
-    const py = relY * ky
-    const pw = other.w * kx
-    const ph = other.h * ky
+    // 4. Отрисовываем все перекрывающиеся элементы в порядке слоев холста
+    for (const other of overlapping) {
+      const relX = other.x - item.x
+      const relY = other.y - item.y
+      const px = relX * kx
+      const py = relY * ky
+      const pw = other.w * kx
+      const ph = other.h * ky
 
-    if (other.kind === 'image' || other.kind === 'video') {
-      const drawable = drawablesMap.get(other.id)
-      if (drawable) {
-        ctx.drawImage(drawable, px, py, pw, ph)
+      if (other.kind === 'image' || other.kind === 'video') {
+        const drawable = drawablesMap.get(other.id)
+        if (drawable) {
+          ctx.drawImage(drawable, px, py, pw, ph)
+        }
+      } else if (other.kind === 'text' && other.text) {
+        ctx.fillStyle = '#ffffff'
+        const fontSize = Math.round((other.fontSize ?? 15) * ky)
+        ctx.font = `${fontSize}px ${CANVAS_SANS_FONT}`
+        ctx.textBaseline = 'top'
+        ctx.fillText(other.text, px, py)
       }
-    } else if (other.kind === 'text' && other.text) {
-      ctx.fillStyle = '#ffffff'
-      const fontSize = Math.round((other.fontSize ?? 15) * ky)
-      ctx.font = `${fontSize}px ${CANVAS_SANS_FONT}`
-      ctx.textBaseline = 'top'
-      ctx.fillText(other.text, px, py)
+    }
+  } finally {
+    releaseDrawable(targetDrawable)
+    for (const drawable of drawablesMap.values()) {
+      if (drawable !== targetDrawable) releaseDrawable(drawable)
     }
   }
 

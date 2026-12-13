@@ -74,4 +74,27 @@ export function attachWorkspaceDocumentRoutes(router: Router, options: {
       await pipeline(Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]), res)
     } finally { unsubscribe(); res.off('close', close) }
   }))
+  router.get(`${base}/:documentId/pages/:page`, route(async (req, res) => {
+    if (!/^\d+$/u.test(req.params.page)) throw new DocumentError('Page preview not found', 404)
+    const page = Number.parseInt(req.params.page, 10)
+    const remote = options.remote?.projectId(req.params.projectId)
+    res.set({ 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
+    if (!remote) {
+      const preview = await documents.pagePreview(req.params.projectId, req.params.documentId, page)
+      res.type(preview.mime).set('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(preview.name)}`)
+      await new Promise<void>((resolve, reject) => res.sendFile(preview.file, error => error ? reject(error) : resolve()))
+      return
+    }
+    const controller = new AbortController()
+    const unsubscribe = options.remote!.subscribeLogout?.(() => { controller.abort(); if (res.headersSent) res.destroy() }) ?? (() => {})
+    const close = () => controller.abort()
+    res.once('close', close)
+    try {
+      const upstream = await options.remote!.request(remote, `/documents/${encodeURIComponent(req.params.documentId)}/pages/${page}`, { responseType: 'stream', signal: controller.signal })
+      if (!(upstream instanceof globalThis.Response) || !upstream.body) throw new DocumentError('Could not load page preview', 502)
+      res.type(upstream.headers.get('content-type') ?? 'image/png')
+      res.set('content-disposition', upstream.headers.get('content-disposition') ?? 'inline')
+      await pipeline(Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]), res)
+    } finally { unsubscribe(); res.off('close', close) }
+  }))
 }

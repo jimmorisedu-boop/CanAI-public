@@ -13,8 +13,13 @@ export const DRAFT_DEBOUNCE_MS = 700
 
 let timer: number | null = null
 let pending: { projectId: string; draft: SessionDraft; source: ProjectSource } | null = null
-let lastSaved = ''
+const lastSavedByProject = new Map<string, string>()
+let memoryGeneration = 0
 let inFlight: Promise<unknown> = Promise.resolve()
+
+function scopeKey(source: ProjectSource, projectId: string): string {
+  return `${source}:${projectId}`
+}
 
 function key(source: ProjectSource, projectId: string, draft: SessionDraft): string {
   return `${source}:${projectId}:${JSON.stringify(draft)}`
@@ -22,12 +27,14 @@ function key(source: ProjectSource, projectId: string, draft: SessionDraft): str
 
 async function flushOne(next: { projectId: string; draft: SessionDraft; source: ProjectSource } | null): Promise<void> {
   if (!next) return
+  const gen = memoryGeneration
+  const scope = scopeKey(next.source, next.projectId)
   const signature = key(next.source, next.projectId, next.draft)
-  if (signature === lastSaved) return
+  if (lastSavedByProject.get(scope) === signature) return
   try {
     const save = api.saveSessionDraft
     await save(next.projectId, next.draft, deviceName())
-    lastSaved = signature
+    if (gen === memoryGeneration) lastSavedByProject.set(scope, signature)
   } catch {
     // Черновик не сохранился — не беда и не повод шуметь: следующая правка
     // попробует снова. Сообщать о такой мелочи значит приучать не читать
@@ -46,8 +53,19 @@ export function scheduleSessionDraftSave(
   projectId: string,
   draft: SessionDraft,
   source: ProjectSource = 'local',
+  previous?: SessionDraft | null,
 ): void {
   pending = { projectId, draft, source }
+  // Switching mode/model/settings (including Use prompt) can be the last action
+  // before reloading or closing the board. Save the draft immediately.
+  if (previous && (
+    previous.kind !== draft.kind
+    || previous.modelId !== draft.modelId
+    || JSON.stringify(previous.params ?? {}) !== JSON.stringify(draft.params ?? {})
+  )) {
+    void flushSessionDraft()
+    return
+  }
   if (timer !== null) window.clearTimeout(timer)
   timer = window.setTimeout(() => {
     timer = null
@@ -76,7 +94,8 @@ export function flushSessionDraft(): Promise<void> {
  * черновик другой доски посчитался бы уже записанным и не сохранился.
  */
 export function resetSessionDraftMemory(): void {
-  lastSaved = ''
+  memoryGeneration += 1
+  lastSavedByProject.clear()
   pending = null
   if (timer !== null) {
     window.clearTimeout(timer)
@@ -93,7 +112,7 @@ export async function loadSessionDraft(
     if (!answer.draft) return null
     // Считаем загруженное уже сохранённым: иначе первое же касание поля
     // записало бы обратно ровно то, что только что прочитали.
-    lastSaved = key(source, projectId, answer.draft)
+    lastSavedByProject.set(scopeKey(source, projectId), key(source, projectId, answer.draft))
     return {
       draft: answer.draft,
       device: answer.device ?? 'another device',

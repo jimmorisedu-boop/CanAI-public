@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react'
 import { IconArchive, IconCrop, IconDownload, IconOpenExternal, IconSketch, IconTimeline } from '../../../ui/icons'
+import { useDismissOnOutsidePointer } from '../../../ui/dismissOnOutside'
 import type { CanvasItem } from './types'
 import type { CanvasStore } from './canvasStore'
 import { archiveSelection } from './archiveSelection'
@@ -7,6 +9,7 @@ import { canvasItemFileName } from './mediaFileName'
 import { useCanvasAnchor } from './useCanvasAnchor'
 import { itemAabb } from './geometry'
 import { useT } from '../../../i18n/context.js'
+import { AssistantSelectionMenu } from './AssistantSelectionMenu'
 
 
 // HTML-меню над выделенным объектом (Konva-оверлей). Набор кнопок зависит от
@@ -34,6 +37,10 @@ export function ItemToolbar({
   onCrop: (id: string) => void
 }) {
   const t = useT()
+  const [assistantMenuOpen, setAssistantMenuOpen] = useState(false)
+  useEffect(() => {
+    setAssistantMenuOpen(false)
+  }, [item.id])
   function download(): void {
     if (!item.src) return
     const a = document.createElement('a')
@@ -50,10 +57,22 @@ export function ItemToolbar({
     store,
     [item.id],
     { x: item.x + item.w / 2, y: item.y, screenOffsetY: -44, bounds: [itemAabb(item)] },
+    assistantMenuOpen,
   )
+  useDismissOnOutsidePointer(assistantMenuOpen, ref, () => setAssistantMenuOpen(false))
 
   return (
-    <div ref={ref} className="konva-item-toolbar konva-anchored">
+    <div
+      ref={ref}
+      className="konva-item-toolbar konva-anchored"
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && assistantMenuOpen) {
+          setAssistantMenuOpen(false)
+          event.stopPropagation()
+        }
+      }}
+    >
       {/* Внешний редактор — только для картинок: сервер открывает в нём
           исключительно изображения, и на видео кнопка выдавала бы отказ. */}
       {item.kind === 'image' && (
@@ -93,9 +112,14 @@ export function ItemToolbar({
       >
         <IconArchive />
       </button>
-      <button className="konva-tool-btn" title={itemDownloadLabel(item)} onClick={download}>
+      <button className="konva-tool-btn" title={t(itemDownloadLabel(item))} onClick={download}>
         <IconDownload />
       </button>
+      <AssistantSelectionMenu
+        items={[item]}
+        open={assistantMenuOpen}
+        onOpenChange={setAssistantMenuOpen}
+      />
     </div>
   )
 }

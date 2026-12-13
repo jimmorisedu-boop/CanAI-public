@@ -34,5 +34,11 @@ export function documentTransport(base: string, projectId: string, fetcher: type
       if (blob.size > 32 * 1024 * 1024) throw new Error('The original document is too large to download.')
       return blob
     },
+    pageImageUrl: (id, page) => `${base}/documents/${encodeURIComponent(id)}/pages/${page}`,
+    pageImage: async (id, page) => {
+      const blob = await request(`/${encodeURIComponent(id)}/pages/${page}`, undefined, response => response.blob())
+      if (blob.size > 32 * 1024 * 1024) throw new Error('The page image is too large to load.')
+      return blob
+    },
   }
 }

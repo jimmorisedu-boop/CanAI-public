@@ -1,3 +1,14 @@
+/** One structured studio step shown inside an Assistant turn timeline. */
+export interface WorkspaceTaskActivityItem {
+  id: string
+  kind: 'commentary' | 'explore' | 'read' | 'edit' | 'canvas' | 'media' | 'package' | 'plan' | 'context' | 'review' | 'system'
+  label: string
+  detail?: string
+  status: 'running' | 'done' | 'error'
+  startedAt?: number
+  finishedAt?: number
+}
+
 /** Metadata only: file contents and private checkpoint state never enter chat views. */
 export interface WorkspaceChatTaskView {
   cycleStatus?:'running'|'paused'|'blocked'|'ready'|'stopped'
@@ -5,6 +16,8 @@ export interface WorkspaceChatTaskView {
   contentPackageReview?: import('../workspace-changes/contentPackage.js').ContentPackageReview
   materialRevision?: boolean
   taskId: string
+  /** Host revision used to approve the exact reviewed proposal. */
+  revision?: number
   state: string
   canPause: boolean
   canResume: boolean
@@ -16,6 +29,12 @@ export interface WorkspaceChatTaskView {
   lastRecoveryAt?: number
   progressText?: string
   error?: string
+  assistantMode?: 'act' | 'plan'
+  effort?: 'low' | 'medium' | 'high'
+  startedAt?: number
+  finishedAt?: number
+  commentary?: string
+  activities?: WorkspaceTaskActivityItem[]
   /** Host-validated structured plan metadata; checkpoint contents never enter this view. */
   plan?: {
     steps: Array<{
@@ -62,6 +81,7 @@ export function isWorkspaceChatTaskView(value: unknown): value is WorkspaceChatT
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const row = value as Record<string, unknown>
   return typeof row.taskId === 'string' && /^[A-Za-z0-9_-]{1,100}$/u.test(row.taskId)
+    && (row.revision === undefined || typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision >= 0)
     && typeof row.state === 'string' && row.state.length <= 100
     && ['canPause', 'canResume', 'canCancel'].every(key => typeof row[key] === 'boolean')
     && ['completedOperations', 'modelCallsUsed', 'modelCallsLimit', 'recoveryCount'].every(key =>
@@ -78,6 +98,26 @@ export function isWorkspaceChatTaskView(value: unknown): value is WorkspaceChatT
     && (row.imageSeriesReview === undefined || isImageSeriesReview(row.imageSeriesReview))
     && (row.contentPackage === undefined || isContentPackageSummary(row.contentPackage))
     && (row.contentPackageReview === undefined || isContentPackageReview(row.contentPackageReview))
+    && (row.assistantMode === undefined || row.assistantMode === 'act' || row.assistantMode === 'plan')
+    && (row.effort === undefined || row.effort === 'low' || row.effort === 'medium' || row.effort === 'high')
+    && (row.startedAt === undefined || (typeof row.startedAt === 'number' && Number.isSafeInteger(row.startedAt) && row.startedAt >= 0))
+    && (row.finishedAt === undefined || (typeof row.finishedAt === 'number' && Number.isSafeInteger(row.finishedAt) && row.finishedAt >= 0))
+    && (row.commentary === undefined || (typeof row.commentary === 'string' && row.commentary.length <= 400))
+    && (row.activities === undefined || (Array.isArray(row.activities) && row.activities.length <= 80 && row.activities.every(isWorkspaceActivityItem)))
+}
+
+const ACTIVITY_KINDS = new Set(['commentary', 'explore', 'read', 'edit', 'canvas', 'media', 'package', 'plan', 'context', 'review', 'system'])
+
+function isWorkspaceActivityItem(value: unknown): value is WorkspaceTaskActivityItem {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const row = value as Record<string, unknown>
+  return typeof row.id === 'string' && row.id.length >= 1 && row.id.length <= 200
+    && typeof row.kind === 'string' && ACTIVITY_KINDS.has(row.kind)
+    && typeof row.label === 'string' && row.label.length >= 1 && row.label.length <= 300
+    && (row.detail === undefined || (typeof row.detail === 'string' && row.detail.length <= 500))
+    && (row.status === 'running' || row.status === 'done' || row.status === 'error')
+    && (row.startedAt === undefined || (typeof row.startedAt === 'number' && Number.isSafeInteger(row.startedAt) && row.startedAt >= 0))
+    && (row.finishedAt === undefined || (typeof row.finishedAt === 'number' && Number.isSafeInteger(row.finishedAt) && row.finishedAt >= 0))
 }
 
 function packagePath(value: unknown): value is string {

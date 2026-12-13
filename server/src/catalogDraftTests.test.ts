@@ -13,7 +13,7 @@ async function harness(t: { after(fn: () => Promise<void> | void): void }, draft
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-draft-test-'))
   t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }))
   const file = path.join(dir, 'catalog.json')
-  const library = new CatalogLibrary(file, CATALOG)
+  const library = new CatalogLibrary(file, CATALOG.filter(item => item.endpoint !== draft.endpoint))
   await library.load()
   await library.saveDraft(draft, 0)
   await library.updateDraftTariff(draft.id, {
@@ -52,6 +52,37 @@ test('Krea megapixel setup persists a tariff and allows a confirmed test with ch
   const job = await h.service.start({
     draftId: draft.id, prompt: 'Edit flowers', params: { reasoning_level: 'high' }, refs: [...refs, ...refs],
     idempotencyKey: 'krea-confirmed-test', confirmedAmountUsd: high.amountUsd,
+  })
+  assert.equal(job.status, 'queued')
+  assert.equal(h.enqueueCount(), 1)
+})
+
+test('Seedream 5.5 Edit unit setup persists a tariff and quotes size and reference changes accurately', async t => {
+  const draft: CatalogModel = {
+    id: 'user-bytedance-seedream-v5-5-edit', name: 'Seedream 5.5 Edit', endpoint: 'bytedance/seedream/v5.5/edit', kind: 'image',
+    refs: true, imageInputField: 'image_urls', minImageRefs: 1, maxImageRefs: 16,
+    params: [{ name: 'image_size', label: 'Image Size', widget: 'select', default: 'auto_2K', options: ['square_hd', 'auto_1K', 'auto_1.5K', 'auto_2K'].map(value => ({ value, label: value })) }],
+  }
+  const refs = [{ kind: 'image' as const, src: '/media/flower.jpg' }]
+  const setup = await prepareFalModelSetup(draft, {
+    falKey: 'test-key',
+    buildSamples: async () => ({ input: { prompt: 'Edit flowers', params: { image_size: 'auto_2K' }, refs }, samples: [] }),
+    fetcher: async () => new Response(JSON.stringify({ prices: [{ endpoint_id: draft.endpoint, unit_price: 0.03, unit: 'units', currency: 'USD' }] })),
+  })
+  assert.equal(setup.pricing?.amountUsd, 0.0525)
+  const h = await harness(t, { ...draft, pricing: setup.persist?.pricing })
+  const oneRef2K = await h.service.quote(draft.id, { image_size: 'auto_2K' }, refs)
+  assert.equal(oneRef2K.amountUsd, setup.pricing?.amountUsd)
+  const twoRefs15K = await h.service.quote(draft.id, { image_size: 'auto_1.5K' }, [...refs, ...refs])
+  assert.equal(twoRefs15K.amountUsd, 0.054)
+  const twoRefs2K = await h.service.quote(draft.id, { image_size: 'auto_2K' }, [...refs, ...refs])
+  assert.equal(twoRefs2K.amountUsd, 0.0645)
+  const namedPreset = await h.service.quote(draft.id, { image_size: 'square_hd' }, refs)
+  assert.equal(namedPreset.amountUsd, 0.0525)
+  assert.equal(h.enqueueCount(), 0)
+  const job = await h.service.start({
+    draftId: draft.id, prompt: 'Edit flowers', params: { image_size: 'auto_2K' }, refs: [...refs, ...refs],
+    idempotencyKey: 'seedream-55-confirmed-test', confirmedAmountUsd: twoRefs2K.amountUsd,
   })
   assert.equal(job.status, 'queued')
   assert.equal(h.enqueueCount(), 1)
@@ -289,7 +320,7 @@ test('optional image/video/PDF inputs survive draft quote and the tested model i
   const imageRef = { kind: 'image' as const, src: '/media/reference.png' }
   const videoRef = { kind: 'video' as const, src: '/media/context.mp4' }
   assert.equal(library.view().drafts.find(item => item.id === draft.id)?.conditionalReferenceRequirement, 'image-or-video-or-pdf')
-  const restored = new CatalogLibrary(file, CATALOG)
+  const restored = new CatalogLibrary(file, CATALOG.filter(item => item.endpoint !== draft.endpoint))
   await restored.load()
   assert.equal(restored.view().drafts.find(item => item.id === draft.id)?.conditionalReferenceRequirement, 'image-or-video-or-pdf')
 

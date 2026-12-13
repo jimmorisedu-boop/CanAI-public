@@ -1,4 +1,4 @@
-import { api } from '../../api'
+import { ApiError, api } from '../../api'
 import type { GenRef, ProjectSource } from '../../types'
 import { trackGeneration } from './generationRegistry'
 import type { CanvasStore } from './konva/canvasStore'
@@ -158,17 +158,35 @@ export async function watchMacroRun(
   _source: ProjectSource = 'local',
 ): Promise<MacroRunState | null> {
   const sleep = handlers.sleep ?? ((ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms)))
+  let consecutiveErrors = 0
+  let consecutiveMissing = 0
+  let seen = false
   for (;;) {
     if (handlers.isStopped?.()) return null
     await sleep(MACRO_POLL_MS)
+    if (handlers.isStopped?.()) return null
     let run: MacroRunState | undefined
     try {
       const runs = (await api.listMacroRuns(projectId)).runs
+      consecutiveErrors = 0
       run = runs.find((entry) => entry.id === runId)
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+        throw err
+      }
+      consecutiveErrors++
+      if (consecutiveErrors >= 15) throw err
       continue
     }
-    if (!run) continue
+    if (!run) {
+      consecutiveMissing++
+      if ((seen && consecutiveMissing >= 3) || consecutiveMissing >= 15) {
+        throw new Error('Macro run is no longer available on the server')
+      }
+      continue
+    }
+    seen = true
+    consecutiveMissing = 0
     handlers.onState(run)
     if (isMacroRunFinished(run)) return run
   }

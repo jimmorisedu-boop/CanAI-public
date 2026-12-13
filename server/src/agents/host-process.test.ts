@@ -35,3 +35,29 @@ test('process manager uses the reverified pinned launch instead of reconstructin
   await exit
   assert.equal(line, 'pinned-launch')
 })
+
+test('process manager close respects bounded grace period even on stubborn child', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-process-stubborn-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }))
+  const manager = new AgentProcessManager({
+    onLine: () => undefined,
+    onExit: async () => undefined,
+    onProtocolOverflow: async () => undefined,
+  })
+  manager.spawnProcess({
+    taskId: 'stubborn-child',
+    package: { entrypoint: path.join(root, 'stubborn.mjs') } as AgentPackage,
+    executionId: 'exec-stubborn',
+    cwd: root,
+    env: { NODE_ENV: 'test' },
+    launch: {
+      kind: 'node',
+      executable: process.execPath,
+      args: ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)'],
+    },
+  })
+  const startedAt = Date.now()
+  await manager.close(120)
+  const elapsed = Date.now() - startedAt
+  assert.ok(elapsed < 2_500, `close took too long: ${elapsed}ms`)
+})

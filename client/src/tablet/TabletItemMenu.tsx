@@ -26,12 +26,14 @@ export function TabletItemMenu({
   store,
   itemId,
   at,
+  canCopyLink = false,
   onAction,
   onClose,
 }: {
   store: CanvasStore
   itemId: string
   at: Point
+  canCopyLink?: boolean
   onAction(action: InspectorAction, items: CanvasItem[]): void
   onClose(): void
 }) {
@@ -93,7 +95,11 @@ export function TabletItemMenu({
   if (items.length === 0) return null
   const many = items.length > 1
   const model = contextActionsFor(items)
-  const actions = [...model.primary.filter((action) => action !== 'grid'), ...model.overflow] as InspectorAction[]
+  const actions: InspectorAction[] = [
+    ...(model.primary.filter((action) => action !== 'grid') as InspectorAction[]),
+    ...model.overflow,
+    ...(items.length === 1 && canCopyLink ? (['copy-link'] as InspectorAction[]) : []),
+  ]
 
   return createPortal(
     <div

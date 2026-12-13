@@ -159,3 +159,28 @@ test('«В строку» назначает порядок референсов
   )
 })
 
+test('свёрнутый док полностью скрывает ленту помощника, а верстак адаптируется под ширину контейнера', () => {
+  const promptBar = readFileSync(new URL('./PromptBar.tsx', import.meta.url), 'utf8')
+  const promptBarCss = readFileSync(new URL('../../styles/prompt-bar.css', import.meta.url), 'utf8')
+  const codexCss = readFileSync(new URL('../../styles/assistant-codex.css', import.meta.url), 'utf8')
+  const chatCss = readFileSync(new URL('../../styles/assistant-chat.css', import.meta.url), 'utf8')
+  const allStyles = readAllStyles()
+
+  assert.doesNotMatch(promptBar, /has-collapsed-helper/u)
+  assert.doesNotMatch(allStyles, /has-collapsed-helper/u)
+  assert.match(promptBarCss, /\.prompt-dock\.is-collapsed\s*>\s*:not\(\.prompt-dock-restore\)\s*\{\s*display:\s*none;\s*\}/u)
+
+  assert.match(
+    codexCss,
+    /\.assistant-shelf\.is-workbench\s*\{[^}]*container:\s*assistant-workbench\s*\/\s*inline-size;/su,
+  )
+  const baseShellIndex = codexCss.indexOf('.codex-workbench-shell {')
+  const mediumOverrideIndex = codexCss.indexOf('210px minmax(0, 1fr)')
+  assert.ok(baseShellIndex >= 0 && mediumOverrideIndex > baseShellIndex)
+  assert.match(
+    codexCss,
+    /@container\s+assistant-workbench\s+\(max-width:\s*620px\)\s*\{[\s\S]*?\.codex-workbench-shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*\}[\s\S]*?\.codex-thread-sidebar\s*\{[^}]*display:\s*none;[^}]*\}/u,
+  )
+  assert.match(chatCss, /\.prompt-chat-latest\s*\{[^}]*max-width:\s*100%;/u)
+})
+

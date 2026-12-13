@@ -20,13 +20,23 @@ export function contextActionsFor(items: CanvasItem[]): ContextActionSet {
   if (!first) return { primary: [], overflow: [] }
 
   if (items.length > 1) {
+    if (items.every((item) => item.kind === 'ink')) {
+      return {
+        primary: ['duplicate', 'delete'],
+        overflow: ['front', 'back'],
+      }
+    }
     const comparable = items.every((item) => item.kind === 'image' || item.kind === 'video')
+    const hasNonInk = items.some((item) => item.kind !== 'ink')
     return {
       primary: comparable ? ['grid', 'compare', 'duplicate'] : ['grid', 'duplicate'],
-      overflow: ['front', 'back', 'download', 'archive'],
+      overflow: hasNonInk ? ['front', 'back', 'download', 'archive'] : ['front', 'back'],
     }
   }
 
+  if (first.kind === 'ink') {
+    return { primary: ['duplicate', 'delete'], overflow: ['front', 'back'] }
+  }
   if (first.kind === 'image') {
     return { primary: ['view', 'resize', 'crop'], overflow: ['sketch', ...COMMON_MORE] }
   }

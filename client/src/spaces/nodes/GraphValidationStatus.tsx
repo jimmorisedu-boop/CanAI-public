@@ -1,6 +1,8 @@
 import React from 'react'
 import type { GraphDiagnosticSummary } from './graphDiagnostics'
-import { useT } from '../../i18n/context.js'
+import { useLocale, useT } from '../../i18n/context.js'
+import type { Locale } from '../../i18n/language.js'
+import { PLURAL_UNITS, formatCount } from '../../i18n/plural.js'
 
 interface Props {
   summary: GraphDiagnosticSummary
@@ -8,12 +10,16 @@ interface Props {
   onToggle: () => void
 }
 
-function statusText(summary: GraphDiagnosticSummary, t: (key: string, params?: Record<number, unknown>) => string): string {
+function statusText(
+  summary: GraphDiagnosticSummary,
+  t: (key: string, params?: Record<number, unknown>) => string,
+  locale: Locale,
+): string {
   const base = summary.errors > 0
-    ? t(summary.errors === 1 ? '{0} error' : '{0} errors', { 0: summary.errors })
+    ? formatCount(locale, summary.errors, PLURAL_UNITS.error)
     : t('Valid')
   return summary.warnings > 0
-    ? `${base} · ${t(summary.warnings === 1 ? '{0} warning' : '{0} warnings', { 0: summary.warnings })}`
+    ? `${base} · ${formatCount(locale, summary.warnings, PLURAL_UNITS.warning)}`
     : base
 }
 
@@ -23,6 +29,7 @@ export function GraphValidationStatus({
   onToggle,
 }: Props) {
   const t = useT()
+  const locale = useLocale()
   const className = `nodes-validation-status ${
     summary.errors > 0
       ? 'error'
@@ -30,7 +37,7 @@ export function GraphValidationStatus({
         ? 'warning'
         : 'success'
   }`
-  const label = statusText(summary, t)
+  const label = statusText(summary, t, locale)
 
   if (summary.errors === 0 && summary.warnings === 0) {
     return (

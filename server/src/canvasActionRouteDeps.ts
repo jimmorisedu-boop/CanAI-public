@@ -11,6 +11,7 @@ import {
   type JobStore,
 } from './jobs.js'
 import { loadSettings } from './settings.js'
+import { takeLocalGenerationFromTablet } from './tabletDailyLimit.js'
 
 export interface JobStoreLike {
   all(): Job[]
@@ -30,6 +31,7 @@ export interface CanvasActionRouteDeps {
   mockMode?: () => boolean
   isShuttingDown?: () => boolean
   chooseRoute?: typeof selectGenerationRoute
+  takeTabletDaily?: (limit: number) => Promise<boolean>
 }
 
 export type ResolvedCanvasActionRouteDeps = Omit<Required<CanvasActionRouteDeps>, 'quoteCloud'> & {
@@ -46,6 +48,7 @@ function defaultDeps(): ResolvedCanvasActionRouteDeps {
     mockMode: () => config.mockMode,
     isShuttingDown: () => generationGate.shuttingDown,
     chooseRoute: selectGenerationRoute,
+    takeTabletDaily: (limit) => takeLocalGenerationFromTablet(limit),
   }
 }
 

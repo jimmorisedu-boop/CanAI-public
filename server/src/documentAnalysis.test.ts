@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import sharp from 'sharp'
 import { analyzeInProcess } from '../../packages/document-analysis/process.js'
+import { WorkspaceDocuments, documentText } from '../../packages/document-analysis/documents.js'
+import { DOCUMENT_PARSER_VERSION } from '../../packages/document-analysis/types.js'
 
 function pdf(objects: Buffer[]): Buffer {
   const parts: Buffer[] = [Buffer.from('%PDF-1.4\n')]
@@ -26,9 +28,9 @@ test('bounded document subprocess reads text PDFs, scanned PDFs and Russian/Engl
   await fs.mkdir(owner, { recursive: true })
   const directory = await fs.mkdtemp(path.join(owner, 'document-analysis-'))
   t.after(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
-  const analyze = (name: string, mime: string, timeoutMs?: number) => analyzeInProcess({
+  const analyze = (name: string, mime: string, timeoutMs?: number, pagesDir?: string) => analyzeInProcess({
     file: path.join(directory, name), mime, packageJson: fileURLToPath(new URL('../package.json', import.meta.url)),
-    runtime: path.join(directory, 'runtime'), timeoutMs,
+    runtime: path.join(directory, 'runtime'), pagesDir, timeoutMs,
   })
   const text = Buffer.from('BT /F1 24 Tf 40 200 Td (Project Alpha approved brief 2026) Tj ET')
   await fs.writeFile(path.join(directory, 'text.pdf'), pdf([
@@ -54,10 +56,41 @@ test('bounded document subprocess reads text PDFs, scanned PDFs and Russian/Engl
     stream(jpeg, '/Type /XObject /Subtype /Image /Width 1600 /Height 600 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode'),
     stream(Buffer.from('q 800 0 0 300 0 0 cm /Im1 Do Q')),
   ]))
-  const scanned = await analyze('scan.pdf', 'application/pdf')
+  const scanPagesDir = path.join(directory, 'scan-pages')
+  const scanned = await analyze('scan.pdf', 'application/pdf', undefined, scanPagesDir)
   assert.match(scanned.pages[0].text, /PROJECT ALPHA 2026/)
   assert.match(scanned.pages[0].text, /материалы проекта/iu)
   assert.equal(scanned.pages[0].method, 'ocr')
+  assert.equal(scanned.pages[0].hasImage, true)
+  const renderedPng = await fs.readFile(path.join(scanPagesDir, 'page-1.png'))
+  assert.ok(renderedPng.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'visual PDF page is saved as PNG')
+  const formattedText = documentText({
+    id: `doc_${'a'.repeat(48)}`, projectId: 'local:test', name: 'scan.pdf', mime: 'application/pdf',
+    checksum: 'b'.repeat(64), bytes: 100, state: 'ready', createdBy: 'local', createdAt: 1, updatedAt: 1,
+  }, { parserVersion: DOCUMENT_PARSER_VERSION, pages: [{ page: 1, method: 'text', text: 'Clean body text' }] })
+  assert.ok(!formattedText.includes('Original document:'), 'technical metadata stays out of note header')
+  assert.ok(formattedText.includes('b'.repeat(64)), 'checksum stays preserved in footer')
+  const docService = new WorkspaceDocuments({
+    root: path.join(directory, 'docs-service'),
+    packageJson: fileURLToPath(new URL('../package.json', import.meta.url)),
+    publish: async () => 'mat_test_1',
+  })
+  try {
+    const added = await docService.add('local-doc', 'local', 'scan.pdf', await fs.readFile(path.join(directory, 'scan.pdf')))
+    let current = added
+    for (let attempt = 0; attempt < 400 && current.state !== 'ready'; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      current = await docService.get('local-doc', added.id)
+    }
+    assert.equal(current.state, 'ready')
+    assert.deepEqual(current.pagePreviews, [1])
+    const preview = await docService.pagePreview('local-doc', added.id, 1)
+    assert.equal(preview.mime, 'image/png')
+    assert.equal(preview.name, 'scan-page-1.png')
+    assert.ok((await fs.readFile(preview.file)).subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
+  } finally {
+    docService.dispose()
+  }
   await fs.writeFile(path.join(directory, 'broken.pdf'), 'not a PDF')
   await assert.rejects(analyze('broken.pdf', 'application/pdf'), /not a PDF/)
   await assert.rejects(analyze('image.jpg', 'image/svg+xml'), /Choose PDF/)

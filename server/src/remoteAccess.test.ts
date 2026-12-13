@@ -97,4 +97,23 @@ test('remote logout revokes one device, disabling access revokes all, and TTL st
   const ttl = await remoteLogin('4821', 'ttl-device', 'ttl-client', now)
   assert.ok(await remoteSession(ttl.session.token, now))
   assert.equal(await remoteSession(ttl.session.token, now + 30 * 24 * 60 * 60 * 1000 + 1), null)
+
+  // Битый Cookie-заголовок не роняет и не подвешивает Express 4 async-роуты.
+  const badCookie = await fetch(`${base}/api/remote/session`, { headers: { cookie: 'canai_remote=%E0%A4%A' } })
+  assert.equal(badCookie.status, 200)
+  assert.equal((await badCookie.json() as { authorized: boolean }).authorized, false)
+
+  const sessionInfo = await login(base, 'tablet-cloud-check')
+
+  // Загрузка SVG с заглавным регистром MIME блокируется и с планшета.
+  const svgUpload = await fetch(`${base}/api/assets/upload`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'image/SVG+xml',
+      cookie: sessionInfo.cookie,
+      'x-canai-remote-csrf': sessionInfo.csrf,
+    },
+    body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+  })
+  assert.equal(svgUpload.status, 400)
 })

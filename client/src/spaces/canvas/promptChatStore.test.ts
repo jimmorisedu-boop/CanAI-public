@@ -58,6 +58,31 @@ function page(value: PromptChatMetaV2, messages: ConversationPage['messages'] = 
   return { meta: structuredClone(value), messages: structuredClone(messages), before: null, contextHealth: 'ready' }
 }
 
+type Deferred<T> = {
+  promise: Promise<T>
+  resolve(value: T): void
+  reject(error: unknown): void
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((next, fail) => {
+    resolve = next
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+async function waitFor<T>(read: () => T | undefined): Promise<T> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const value = read()
+    if (value !== undefined) return value
+    await Promise.resolve()
+  }
+  throw new Error('Timed out waiting for deferred dependency')
+}
+
 function fakeDeps() {
   const projectId = 'p1'
   let idCounter = 0
@@ -334,6 +359,65 @@ test('file tasks quote a bounded run without preparing the full folder and freez
   assert.equal(confirmations, 1)
 })
 
+test('retry quotes and resends a failed Plan turn with its original effort', async () => {
+  const fake = fakeDeps()
+  fake.conversations.get('c1')!.messages.push(
+    { id: 'u', role: 'user', text: 'Generate an image from this scenario', createdAt: 1, workspaceAgent: true, assistantMode: 'plan', effort: 'high' },
+    { id: 'a', role: 'assistant', text: '', status: 'error', requestMessageId: 'u', createdAt: 2 },
+  )
+  fake.deps.estimatePromptChatMessage = async (...args) => {
+    assert.deepEqual(args.slice(-2), ['plan', 'high'])
+    return { modelId: 'gemini', inputTokens: 10, outputTokens: 20, costUsd: .02, requiresConfirmation: true, contextHealth: 'ready',
+      workspaceAgent: { supported: true, maxCalls: 4, estimatedCostUsd: .02, quoteId: 'retry-plan' } }
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.retry('p1', 'a')
+  const input = fake.calls.find(call => call.name === 'send')?.args[1] as BeginTurnInput
+  assert.equal(input.assistantMode, 'plan')
+  assert.equal(input.effort, 'high')
+  assert.equal(input.generationTarget, undefined)
+})
+
+test('normal media Plan keeps its target metadata for later explicit execution', async () => {
+  const fake = fakeDeps()
+  const target = { kind: 'video' as const, modelId: 'video-model', params: { duration: 5, sound: false } }
+  const attachments = [{ shapeId: 'first', kind: 'image' as const, label: 'first', src: '/media/first.png' }]
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.send('p1', 'Plan a video from these frames', attachments, undefined, target, false, undefined, 'plan', 'high')
+  const input = fake.calls.find(call => call.name === 'send')?.args[1] as BeginTurnInput
+  assert.equal(input.assistantMode, 'plan')
+  assert.deepEqual(input.generationTarget, target)
+  assert.deepEqual(input.attachments, attachments)
+})
+
+test('same-task follow-up spends the approved residue without asking again and keeps the scenario target', async () => {
+  const fake = fakeDeps()
+  let estimates = 0, confirmations = 0
+  const target = { kind: 'video' as const, modelId: 'scenario-video', params: { duration: 5 } }
+  fake.deps.estimatePromptChatMessage = async (_p, _c, text, _refs, _memory, _context, _projectMemory, generationTarget) => {
+    estimates++
+    if (text === 'генери по сценарию') assert.deepEqual(generationTarget, target)
+    return { modelId: 'gemini', inputTokens: 100, outputTokens: 200, costUsd: .08, requiresConfirmation: estimates !== 2, contextHealth: 'ready',
+      workspaceAgent: { supported: true, maxCalls: estimates === 2 ? 2 : 4, estimatedCostUsd: .08, quoteId: `quote-${estimates}`,
+        ...(estimates === 2 ? { continuation: { approved: true, taskId: 'same-task', lineageId: 'same-task', remainingCalls: 2, remainingCostMicros: 80000 } } : {}),
+      } }
+  }
+  fake.deps.confirmCost = async () => { confirmations++; return true }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.send('p1', 'Read the scenario', [], undefined, undefined, true)
+  await store.send('p1', 'генери по сценарию', [], undefined, target, true)
+  assert.equal(confirmations, 1, 'the approved continuation must not open another budget dialog')
+  const sends = fake.calls.filter(call => call.name === 'send').map(call => call.args[1] as BeginTurnInput)
+  assert.equal(sends[1].confirmedCostUsd, undefined)
+  assert.equal(sends[1].workspaceAgentQuoteId, 'quote-2')
+  assert.deepEqual(sends[1].generationTarget, target)
+  await store.send('p1', 'Continue after budget exhaustion', [], undefined, undefined, true)
+  assert.equal(confirmations, 2, 'a fresh allowance still requires confirmation')
+})
+
 test('declining a file task estimate does not send or lose the draft', async () => {
   const fake = fakeDeps()
   fake.deps.estimatePromptChatMessage = async () => ({
@@ -575,6 +659,328 @@ test('переключает диалоги и сохраняет независ
   assert.equal(store.getSnapshot('p1').active?.meta.selectedModelId, 'qwen')
 })
 
+test('последний выбор чата побеждает, а activate-запросы идут по порядку', async () => {
+  const fake = fakeDeps()
+  const originalActivate = fake.deps.activatePromptChat
+  const pending = new Map<string, Deferred<{ meta: PromptChatMetaV2 }>>()
+  let activationCalls = 0
+  fake.deps.activatePromptChat = async (projectId, conversationId, requestId) => {
+    // The initial project load activates c1. Subsequent user selections are
+    // held to prove that B waits for the older A mutation on the server.
+    if (activationCalls++ === 0) return originalActivate(projectId, conversationId, requestId)
+    const wait = deferred<{ meta: PromptChatMetaV2 }>()
+    pending.set(conversationId, wait)
+    return wait.promise
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const first = store.selectConversation('p1', 'c1')
+  const firstActivation = await waitFor(() => pending.get('c1'))
+  const second = store.selectConversation('p1', 'c2')
+  await Promise.resolve()
+  assert.equal(pending.has('c2'), false, 'the second server mutation waits for the first')
+
+  firstActivation.resolve({ meta: structuredClone(fake.conversations.get('c1')!.meta) })
+  const secondActivation = await waitFor(() => pending.get('c2'))
+  secondActivation.resolve({ meta: structuredClone(fake.conversations.get('c2')!.meta) })
+  await Promise.all([first, second])
+
+  assert.equal(store.getSnapshot('p1').activeId, 'c2')
+  assert.equal(store.getSnapshot('p1').active?.meta.id, 'c2')
+})
+
+test('после последовательной активации перезагрузка видит последний выбранный чат на сервере', async () => {
+  const fake = fakeDeps()
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const originalActivate = fake.deps.activatePromptChat
+  const gate = deferred<void>()
+  let holdFirst = true
+  const activationIds: string[] = []
+  fake.deps.activatePromptChat = async (projectId, conversationId, requestId) => {
+    activationIds.push(conversationId)
+    if (conversationId === 'c1' && holdFirst) {
+      holdFirst = false
+      await gate.promise
+    }
+    return originalActivate(projectId, conversationId, requestId)
+  }
+
+  const first = store.selectConversation('p1', 'c1')
+  await waitFor(() => activationIds.includes('c1') ? true : undefined)
+  const second = store.selectConversation('p1', 'c2')
+  await Promise.resolve()
+  assert.equal(activationIds.includes('c2'), false, 'new activation waits for the older server mutation')
+
+  gate.resolve()
+  await waitFor(() => activationIds.includes('c2') ? true : undefined)
+  await Promise.all([first, second])
+
+  const reloaded = createPromptChatStore(fake.deps)
+  await reloaded.loadProject('p1')
+  assert.equal(reloaded.getSnapshot('p1').activeId, 'c2')
+})
+
+test('устаревшая ошибка выбора не затирает новый чат и не выставляет ошибку', async () => {
+  const fake = fakeDeps()
+  const originalActivate = fake.deps.activatePromptChat
+  const pending = new Map<string, Deferred<{ meta: PromptChatMetaV2 }>>()
+  let activationCalls = 0
+  fake.deps.activatePromptChat = async (projectId, conversationId, requestId) => {
+    if (activationCalls++ === 0) return originalActivate(projectId, conversationId, requestId)
+    const wait = deferred<{ meta: PromptChatMetaV2 }>()
+    pending.set(conversationId, wait)
+    return wait.promise
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const stale = store.selectConversation('p1', 'c1')
+  const staleActivation = await waitFor(() => pending.get('c1'))
+  const current = store.selectConversation('p1', 'c2')
+  staleActivation.reject(new Error('old selection failed'))
+  const currentActivation = await waitFor(() => pending.get('c2'))
+  currentActivation.resolve({ meta: structuredClone(fake.conversations.get('c2')!.meta) })
+  await Promise.all([stale, current])
+
+  const snapshot = store.getSnapshot('p1')
+  assert.equal(snapshot.activeId, 'c2')
+  assert.equal(snapshot.localError, undefined)
+})
+
+test('устаревшие ответы загрузки страниц не перетирают последний выбор', async () => {
+  const fake = fakeDeps()
+  // Keep c1/c2 in the list but make the initial active chat a third page, so
+  // both user selections have to await their own deferred page response.
+  fake.conversations.set('c3', page(meta('p1', 'c3')))
+  const originalList = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async projectId => ({
+    ...await originalList(projectId),
+    index: { ...fake.listIndex(), activeConversationId: 'c3' },
+  })
+  const pageLoads = new Map<string, Deferred<ConversationPage>>()
+  const originalLoad = fake.deps.loadPromptChatPage
+  fake.deps.loadPromptChatPage = async (projectId, conversationId, before) => {
+    if (conversationId === 'c1' || conversationId === 'c2') {
+      const wait = deferred<ConversationPage>()
+      pageLoads.set(conversationId, wait)
+      return wait.promise
+    }
+    return originalLoad(projectId, conversationId, before)
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const stale = store.selectConversation('p1', 'c1')
+  const current = store.selectConversation('p1', 'c2')
+  const currentPage = await waitFor(() => pageLoads.get('c2'))
+  const stalePage = await waitFor(() => pageLoads.get('c1'))
+  currentPage.resolve(structuredClone(fake.conversations.get('c2')!))
+  await current
+  stalePage.resolve(structuredClone(fake.conversations.get('c1')!))
+  await stale
+
+  assert.equal(store.getSnapshot('p1').activeId, 'c2')
+  assert.equal(store.getSnapshot('p1').active?.meta.id, 'c2')
+})
+
+test('выбор, сделанный во время первой загрузки, ждёт список и становится активным', async () => {
+  const fake = fakeDeps()
+  const originalList = fake.deps.listPromptChats
+  const listResponse = deferred<Awaited<ReturnType<PromptChatStoreDeps['listPromptChats']>>>()
+  fake.deps.listPromptChats = async () => listResponse.promise
+  const store = createPromptChatStore(fake.deps)
+  const loading = store.loadProject('p1')
+  const selected = store.selectConversation('p1', 'c2')
+  await Promise.resolve()
+  listResponse.resolve(await originalList('p1'))
+  await Promise.all([loading, selected])
+
+  assert.equal(store.getSnapshot('p1').activeId, 'c2')
+})
+
+test('позднее создание чата не возвращает активность поверх более нового выбора', async () => {
+  const fake = fakeDeps()
+  const pending = deferred<Awaited<ReturnType<PromptChatStoreDeps['createPromptChat']>>>()
+  fake.deps.createPromptChat = async () => pending.promise
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const creating = store.createConversation('p1')
+  await Promise.resolve()
+  const selected = store.selectConversation('p1', 'c2')
+
+  const created = meta('p1', 'c3')
+  fake.conversations.set('c3', page(created))
+  // Resolve the delayed create only after the newer selection was requested.
+  pending.resolve({ conversation: structuredClone(created) })
+  await Promise.all([creating, selected])
+
+  assert.equal(store.getSnapshot('p1').activeId, 'c2')
+  assert.equal(store.getSnapshot('p1').active?.meta.id, 'c2')
+  assert.ok(fake.conversations.has('c3'))
+})
+
+test('принудительная загрузка не отменяет создание нового чата', async () => {
+  const fake = fakeDeps()
+  const originalCreate = fake.deps.createPromptChat
+  const createStarted = deferred<void>()
+  const createResponse = deferred<void>()
+  fake.deps.createPromptChat = async (projectId, requestId) => {
+    createStarted.resolve()
+    await createResponse.promise
+    return originalCreate(projectId, requestId)
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  fake.conversations.get('c1')!.messages.push({ id: 'seed', role: 'user', text: 'seed', createdAt: 2 })
+  fake.conversations.get('c2')!.messages.push({ id: 'seed-2', role: 'user', text: 'seed', createdAt: 2 })
+
+  const creating = store.createConversation('p1')
+  await createStarted.promise
+  const reloading = store.loadProject('p1', true)
+  await waitFor(() => fake.calls.filter(call => call.name === 'page').length >= 2 ? true : undefined)
+
+  createResponse.resolve()
+  await Promise.all([creating, reloading])
+
+  assert.equal(store.getSnapshot('p1').activeId, 'c3')
+  assert.ok(store.getSnapshot('p1').list.some(item => item.id === 'c3'))
+  assert.equal(fake.listIndex().activeConversationId, 'c3')
+})
+
+test('устаревшая загрузка не возвращает queued после локальной доставки done', async () => {
+  const fake = fakeDeps()
+  const jobId = 'job-reload'
+  const messageId = 'assistant-reload'
+  const serverPage = fake.conversations.get('c1')!
+  serverPage.meta.activeJobIds = [jobId]
+  serverPage.messages = [{
+    id: messageId,
+    role: 'assistant',
+    text: '',
+    createdAt: 2,
+    status: 'queued',
+    jobId,
+  }]
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const stalePage = structuredClone(fake.conversations.get('c1')!)
+  const staleResponse = deferred<ConversationPage>()
+  const originalLoad = fake.deps.loadPromptChatPage
+  const reloadStarted = deferred<void>()
+  let holdReload = true
+  fake.deps.loadPromptChatPage = async (projectId, conversationId, before) => {
+    if (holdReload && conversationId === 'c1' && before === undefined) {
+      holdReload = false
+      reloadStarted.resolve()
+      return staleResponse.promise
+    }
+    return originalLoad(projectId, conversationId, before)
+  }
+
+  const reloading = store.loadProject('p1', true)
+  await reloadStarted.promise
+
+  const current = fake.conversations.get('c1')!
+  current.meta.activeJobIds = []
+  current.messages = [{ ...current.messages[0], status: 'done', reply: 'Готово' }]
+  const target = fake.tracked.find(item => item.jobId === jobId)?.target
+  assert.ok(target)
+  await fake.deliver({ id: jobId, kind: 'text', prompt: '', status: 'done' }, target)
+  assert.equal(store.getSnapshot('p1').active?.messages[0]?.status, 'done')
+  assert.deepEqual(store.getSnapshot('p1').active?.meta.activeJobIds, [])
+
+  staleResponse.resolve(stalePage)
+  await reloading
+  assert.equal(store.getSnapshot('p1').active?.messages[0]?.status, 'done')
+  assert.equal(store.getSnapshot('p1').active?.messages[0]?.reply, 'Готово')
+  assert.deepEqual(store.getSnapshot('p1').active?.meta.activeJobIds, [])
+})
+
+test('свежие серверные изменения применяются, если локальной правки не было', async () => {
+  const fake = fakeDeps()
+  const serverPage = fake.conversations.get('c1')!
+  const jobId = 'job-fresh'
+  serverPage.meta.activeJobIds = [jobId]
+  serverPage.messages = [{
+    id: 'assistant-fresh',
+    role: 'assistant',
+    text: '',
+    createdAt: 2,
+    status: 'queued',
+    jobId,
+  }]
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const freshResponse = deferred<ConversationPage>()
+  const originalLoad = fake.deps.loadPromptChatPage
+  const refreshStarted = deferred<void>()
+  let holdRefresh = true
+  fake.deps.loadPromptChatPage = async (projectId, conversationId, before) => {
+    if (holdRefresh && conversationId === 'c1' && before === undefined) {
+      holdRefresh = false
+      refreshStarted.resolve()
+      return freshResponse.promise
+    }
+    return originalLoad(projectId, conversationId, before)
+  }
+  const refreshing = store.refreshConversation('p1', 'c1')
+  await refreshStarted.promise
+
+  const current = fake.conversations.get('c1')!
+  current.meta.activeJobIds = []
+  current.messages = [{ ...current.messages[0], status: 'done', reply: 'Свежий ответ' }]
+  freshResponse.resolve(structuredClone(current))
+  await refreshing
+
+  assert.equal(store.getSnapshot('p1').active?.messages[0]?.status, 'done')
+  assert.equal(store.getSnapshot('p1').active?.messages[0]?.reply, 'Свежий ответ')
+  assert.deepEqual(store.getSnapshot('p1').active?.meta.activeJobIds, [])
+})
+
+test('загрузка не затирает оптимистичную модель, пока PATCH ещё выполняется', async () => {
+  const fake = fakeDeps()
+  const originalPatch = fake.deps.patchPromptChat
+  const patchStarted = deferred<void>()
+  const patchResponse = deferred<void>()
+  fake.deps.patchPromptChat = async (projectId, conversationId, requestId, patch) => {
+    patchStarted.resolve()
+    await patchResponse.promise
+    return originalPatch(projectId, conversationId, requestId, patch)
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const updating = store.setModel('p1', 'qwen')
+  await patchStarted.promise
+  const stalePage = structuredClone(fake.conversations.get('c1')!)
+  const staleResponse = deferred<ConversationPage>()
+  const originalLoad = fake.deps.loadPromptChatPage
+  const refreshStarted = deferred<void>()
+  let holdRefresh = true
+  fake.deps.loadPromptChatPage = async (projectId, conversationId, before) => {
+    if (holdRefresh && conversationId === 'c1' && before === undefined) {
+      holdRefresh = false
+      refreshStarted.resolve()
+      return staleResponse.promise
+    }
+    return originalLoad(projectId, conversationId, before)
+  }
+  const refreshing = store.refreshConversation('p1', 'c1')
+  await refreshStarted.promise
+  staleResponse.resolve(stalePage)
+  await refreshing
+  assert.equal(store.getSnapshot('p1').active?.meta.selectedModelId, 'qwen')
+
+  patchResponse.resolve()
+  await updating
+})
+
 test('не создаёт дубликат пустого диалога', async () => {
   const fake = fakeDeps()
   const store = createPromptChatStore(fake.deps)
@@ -719,6 +1125,67 @@ test('loadOlder добавляет ранние сообщения без дуб
   assert.deepEqual(store.getSnapshot('p1').active?.messages.map((item) => item.id), ['m1', 'm2'])
 })
 
+test('loadOlder не затирает сообщение, добавленное пока ранняя страница грузится', async () => {
+  const fake = fakeDeps()
+  const active = fake.conversations.get('c1')!
+  active.messages = [{ id: 'm2', role: 'user', text: 'Позднее', createdAt: 2 }]
+  active.before = '000001.json:1'
+  const stalePage = structuredClone(active)
+  const olderStarted = deferred<void>()
+  const olderResponse = deferred<ConversationPage>()
+  fake.deps.loadPromptChatPage = async (_projectId, _conversationId, before) => {
+    if (!before) return structuredClone(active)
+    olderStarted.resolve()
+    return olderResponse.promise
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const loadingOlder = store.loadOlder('p1')
+  await olderStarted.promise
+  const sent = await store.send('p1', 'Новее', [])
+  olderResponse.resolve({
+    ...stalePage,
+    messages: [
+      { id: 'm1', role: 'user', text: 'Ранее', createdAt: 1 },
+      { id: 'm2', role: 'user', text: 'Позднее', createdAt: 2 },
+    ],
+    before: null,
+  })
+  await loadingOlder
+
+  const current = store.getSnapshot('p1').active
+  assert.ok(current?.messages.some((message) => message.text === 'Новее'))
+  assert.ok(current?.messages.some((message) => message.id === sent.assistantMessage.id))
+  assert.deepEqual(current?.meta.activeJobIds, [sent.jobId])
+})
+
+test('загрузка проекта не вытесняет состояние другой доски, пока она ещё в полёте', async () => {
+  const fake = fakeDeps()
+  const originalList = fake.deps.listPromptChats
+  const firstListStarted = deferred<void>()
+  const firstListResponse = deferred<Awaited<ReturnType<PromptChatStoreDeps['listPromptChats']>>>()
+  fake.deps.listPromptChats = async (projectId) => {
+    if (projectId === 'p1') {
+      firstListStarted.resolve()
+      return firstListResponse.promise
+    }
+    return originalList(projectId)
+  }
+  const store = createPromptChatStore(fake.deps)
+  const first = store.loadProject('p1')
+  await firstListStarted.promise
+  await Promise.all([...Array.from({ length: 8 }, (_, index) => store.loadProject(`p${index + 2}`))])
+
+  firstListResponse.resolve(await originalList('p1'))
+  await first
+
+  const snapshot = store.getSnapshot('p1')
+  assert.equal(snapshot.loadState, 'ready')
+  assert.equal(snapshot.activeId, 'c1')
+  assert.equal(snapshot.active?.meta.id, 'c1', 'active page must survive the state-cache pressure')
+})
+
 test('готовая фоновая задача обновляет исходный диалог и помечает его непрочитанным', async () => {
   const fake = fakeDeps()
   const store = createPromptChatStore(fake.deps)
@@ -824,6 +1291,76 @@ test('удаляет в корзину и восстанавливает без 
   await store.restore('p1', 'c1')
   assert.equal(store.getSnapshot('p1').list.some((item) => item.id === 'c1'), true)
   assert.equal(store.getSnapshot('p1').trash.some((item) => item.id === 'c1'), false)
+})
+
+test('позднее восстановление не затирает более новый выбор чата', async () => {
+  const fake = fakeDeps()
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.trash('p1', 'c2')
+
+  const originalRestore = fake.deps.restorePromptChat
+  const started = deferred<void>()
+  const response = deferred<Awaited<ReturnType<PromptChatStoreDeps['restorePromptChat']>>>()
+  fake.deps.restorePromptChat = async (...args) => {
+    started.resolve()
+    return response.promise
+  }
+
+  const restoring = store.restore('p1', 'c2')
+  await started.promise
+  const selecting = store.selectConversation('p1', 'c1')
+  // Let the newer selection start before the stale restore response arrives.
+  await Promise.resolve()
+  response.resolve(await originalRestore('p1', 'c2', 'restore-race'))
+  await Promise.all([restoring, selecting])
+
+  assert.equal(store.getSnapshot('p1').activeId, 'c1')
+})
+
+test('восстановление не затирает отправленное сообщение свежим чтением страницы', async () => {
+  const fake = fakeDeps()
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.trash('p1', 'c2')
+
+  const originalRestore = fake.deps.restorePromptChat
+  const originalLoad = fake.deps.loadPromptChatPage
+  const restorePageStarted = deferred<void>()
+  const restorePageResponse = deferred<ConversationPage>()
+  let restored = false
+  let restoreReadPending = true
+  let stalePage!: ConversationPage
+  fake.deps.restorePromptChat = async (...args) => {
+    const result = await originalRestore(...args)
+    restored = true
+    return result
+  }
+  fake.deps.loadPromptChatPage = async (projectId, conversationId, before) => {
+    if (restored && conversationId === 'c2' && !before && restoreReadPending) {
+      restoreReadPending = false
+      stalePage = structuredClone(fake.conversations.get('c2')!)
+      restorePageStarted.resolve()
+      return restorePageResponse.promise
+    }
+    return originalLoad(projectId, conversationId, before)
+  }
+
+  const restoring = store.restore('p1', 'c2')
+  await restorePageStarted.promise
+  // A separate consumer observes the restored chat while its page request is
+  // still pending, then sends a new message to that same conversation.
+  await store.refreshList('p1')
+  await store.selectConversation('p1', 'c2')
+  const sent = await store.send('p1', 'message while restore page pending', [])
+  restorePageResponse.resolve(stalePage)
+  await restoring
+
+  const active = store.getSnapshot('p1').active
+  assert.equal(active?.meta.id, 'c2')
+  assert.ok(active?.messages.some((message) => message.id === sent.userMessage.id))
+  assert.ok(active?.messages.some((message) => message.id === sent.assistantMessage.id))
+  assert.deepEqual(active?.meta.activeJobIds, [sent.jobId])
 })
 
 test('debounce черновика объединяет частые изменения в одну запись', async () => {
@@ -1232,4 +1769,431 @@ test('an earlier preparation finishing cannot clear a newer request progress', a
   await fake.flushTimers()
   await newer
   assert.equal(store.getSnapshot('p1').preparations?.c1, undefined)
+})
+
+test('transient server finalization lag on done job retries quietly without surfacing a delivery error', async () => {
+  const fake = fakeDeps()
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.send('p1', 'Привет', [])
+  const current = fake.conversations.get('c1')!
+  const assistant = current.messages.find(message => message.role === 'assistant')!
+  const target: GenerationTarget = {
+    kind: 'prompt-chat',
+    projectId: 'p1',
+    conversationId: 'c1',
+    requestMessageId: assistant.requestMessageId!,
+    responseMessageId: assistant.id,
+  }
+  const doneJob: Job = {
+    id: assistant.jobId!,
+    kind: 'text',
+    prompt: 'Привет',
+    refs: [],
+    model: 'gemini',
+    params: {},
+    status: 'done',
+    createdAt: 1,
+    target,
+  }
+  let loads = 0
+  const originalLoad = fake.deps.loadPromptChatPage
+  fake.deps.loadPromptChatPage = async (projectId, conversationId) => {
+    loads++
+    if (loads >= 2) {
+      const stored = fake.conversations.get(conversationId)!
+      const msg = stored.messages.find(item => item.id === assistant.id)!
+      msg.status = 'done'
+      msg.reply = 'Готово'
+    }
+    return originalLoad(projectId, conversationId)
+  }
+  const delivered = fake.sink!(doneJob, target)
+  for (let i = 0; i < 6; i++) {
+    await Promise.resolve()
+    await fake.flushTimers()
+  }
+  await delivered
+  assert.equal(store.getSnapshot('p1').localError, undefined)
+  assert.equal(store.getSnapshot('p1').active?.messages.find(item => item.id === assistant.id)?.status, 'done')
+  assert.equal(store.getSnapshot('p1').active?.messages.find(item => item.id === assistant.id)?.reply, 'Готово')
+})
+
+test('estimate and send forward folderContextEnabled=false and omit it when enabled', async () => {
+  const fake = fakeDeps()
+  const originalList = fake.deps.listPromptChats
+  const seenEstimates: Array<boolean | undefined> = []
+  fake.deps.listPromptChats = async id => ({ ...await originalList(id), projectContextSupported: true })
+  fake.deps.estimatePromptChatMessage = async (_projectId, conversationId, _text, _attachments, boardMemoryEnabled, _projectContextEnabled, _projectMemoryEnabled, _generationTarget, _workspaceAgent, _packageRefinement, _assistantMode, _effort, folderContextEnabled) => {
+    seenEstimates.push(folderContextEnabled)
+    return {
+      modelId: fake.conversations.get(conversationId)!.meta.selectedModelId,
+      inputTokens: 100,
+      outputTokens: 200,
+      costUsd: 0.02,
+      requiresConfirmation: false,
+      contextHealth: 'ready',
+      contextHash: 'ctx-hash-1',
+      boardMemoryEnabled,
+    }
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  await store.estimate('p1', 'Изучи всё в папке', [], true, false, undefined, undefined, undefined, false)
+  await store.estimate('p1', 'Изучи всё в папке', [], true, false, undefined, undefined, undefined, true)
+  await store.send('p1', 'Изучи всё в папке', [], true, undefined, false, undefined, undefined, undefined, false)
+  await store.send('p1', 'Обычный вопрос', [], true, undefined, false, undefined, undefined, undefined, true)
+
+  assert.deepEqual(seenEstimates, [false, undefined, false, undefined])
+  const sentInputs = fake.calls.filter(c => c.name === 'send').map(c => c.args[1] as BeginTurnInput)
+  assert.equal(sentInputs.length, 2)
+  assert.equal(sentInputs[0].folderContextEnabled, false)
+  assert.equal(sentInputs[1].folderContextEnabled, undefined)
+})
+
+test('retry preserves folderContextEnabled=false and LRU eviction releases idle project sinks', async () => {
+  const unregistered: string[] = []
+  let sinkCounter = 0
+  const fake = fakeDeps()
+  const originalList = fake.deps.listPromptChats
+  const seenEstimates: Array<boolean | undefined> = []
+  fake.deps.listPromptChats = async id => ({ ...await originalList(id), projectContextSupported: true })
+  fake.deps.estimatePromptChatMessage = async (_projectId, conversationId, _text, _attachments, boardMemoryEnabled, _projectContextEnabled, _projectMemoryEnabled, _generationTarget, _workspaceAgent, _packageRefinement, _assistantMode, _effort, folderContextEnabled) => {
+    seenEstimates.push(folderContextEnabled)
+    return {
+      modelId: 'gemini',
+      inputTokens: 10,
+      outputTokens: 10,
+      costUsd: 0.01,
+      requiresConfirmation: false,
+      contextHealth: 'ready',
+      contextHash: 'ctx-retry',
+      boardMemoryEnabled,
+    }
+  }
+  fake.deps.registerSink = (projectId) => {
+    sinkCounter++
+    return () => { unregistered.push(projectId) }
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  const sent = await store.send('p1', 'Без папки', [], true, undefined, false, undefined, undefined, undefined, false)
+  await store.retry('p1', sent.assistantMessage.id)
+  const sentInputs = fake.calls.filter(c => c.name === 'send').map(c => c.args[1] as BeginTurnInput)
+  assert.equal(sentInputs.length, 2)
+  assert.equal(sentInputs[0].folderContextEnabled, false)
+  assert.equal(sentInputs[1].folderContextEnabled, false)
+  assert.deepEqual(seenEstimates, [false, false])
+
+  // Open and subscribe/unsubscribe 9 distinct idle projects (> MAX_PROJECT_STATES=8).
+  const lruUnregistered: string[] = []
+  let lruSinkCounter = 0
+  const lruFake = fakeDeps()
+  lruFake.deps.registerSink = (projectId) => {
+    lruSinkCounter++
+    return () => { lruUnregistered.push(projectId) }
+  }
+  const lruStore = createPromptChatStore(lruFake.deps)
+  for (let i = 1; i <= 9; i++) {
+    const pid = `evict-${i}`
+    const unsub = lruStore.subscribe(pid, () => {})
+    await lruStore.loadProject(pid)
+    unsub()
+  }
+  assert.ok(lruSinkCounter >= 9)
+  assert.ok(lruUnregistered.includes('evict-1'), 'oldest idle project sink must unregister on LRU eviction')
+})
+
+test('superseded preparedEstimate aborts cleanly without keeping a 45-minute loop alive', async () => {
+  const fake = fakeDeps()
+  const originalList = fake.deps.listPromptChats
+  let estimateCalls = 0
+  fake.deps.listPromptChats = async id => ({ ...await originalList(id), projectContextSupported: true })
+  fake.deps.estimatePromptChatMessage = async () => {
+    estimateCalls++
+    if (estimateCalls === 1) {
+      const preparing = new ApiError('preparing', 'PROMPT_CHAT_SOURCES_PREPARING', 425)
+      throw preparing
+    }
+    return {
+      modelId: 'gemini',
+      inputTokens: 10,
+      outputTokens: 10,
+      costUsd: 0.01,
+      requiresConfirmation: false,
+      contextHealth: 'ready',
+      contextHash: 'ctx-2',
+    }
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  const first = store.send('p1', 'Первый', [], true)
+  await waitFor(() => estimateCalls >= 1 ? true : undefined)
+  const second = await store.send('p1', 'Второй', [], true)
+  assert.ok(second.jobId)
+  await assert.rejects(first, /cancelled/)
+  assert.equal(store.getSnapshot('p1').preparations?.['c1'], undefined)
+})
+
+test('streams live assistant progress and partial reply without reloading until done, while preserving local Stopping…', async () => {
+  const fake = fakeDeps()
+  let pageLoadsDuringTest = 0
+  const originalLoadPage = fake.deps.loadPromptChatPage
+  fake.deps.loadPromptChatPage = async (projectId, conversationId) => {
+    pageLoadsDuringTest += 1
+    return originalLoadPage(projectId, conversationId)
+  }
+
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  await store.send('p1', 'Draft a concise shot note')
+
+  const active = store.getSnapshot('p1').active
+  assert.ok(active)
+  const assistant = active.messages.find(item => item.role === 'assistant')
+  assert.ok(assistant?.jobId)
+  const target: GenerationTarget = {
+    kind: 'prompt-chat',
+    projectId: 'p1',
+    conversationId: active.meta.id,
+    messageId: assistant.id,
+  }
+  const loadsBeforeStream = pageLoadsDuringTest
+
+  await fake.deliver({
+    id: assistant.jobId,
+    kind: 'text',
+    prompt: 'Draft a concise shot note',
+    status: 'running',
+    progressText: 'Writing response…',
+    progressSteps: [
+      { label: 'Preparing board context…', status: 'done', startedAt: 10 },
+      { label: 'Writing response…', status: 'active', startedAt: 20 },
+    ],
+    partialReply: 'Opening wide shot',
+  }, target)
+
+  assert.equal(pageLoadsDuringTest, loadsBeforeStream)
+  const streamingMsg = store.getSnapshot('p1').active?.messages.find(item => item.id === assistant.id)
+  assert.equal(streamingMsg?.status, 'running')
+  assert.equal(streamingMsg?.progressText, 'Writing response…')
+  assert.equal(streamingMsg?.streamingReply, 'Opening wide shot')
+  assert.deepEqual(streamingMsg?.progressSteps, [
+    { label: 'Preparing board context…', status: 'done', startedAt: 10 },
+    { label: 'Writing response…', status: 'active', startedAt: 20 },
+  ])
+
+  const stored = fake.conversations.get(active.meta.id)!
+  stored.messages = stored.messages.map(item => (
+    item.id === assistant.id
+      ? { ...item, status: 'done', reply: 'Opening wide shot in golden hour.', completedAt: 500 }
+      : item
+  ))
+  stored.meta.activeJobIds = []
+
+  await fake.deliver({
+    id: assistant.jobId,
+    kind: 'text',
+    prompt: 'Draft a concise shot note',
+    status: 'done',
+    result: { text: 'Opening wide shot in golden hour.' },
+  }, target)
+
+  assert.equal(pageLoadsDuringTest, loadsBeforeStream + 1)
+  const doneMsg = store.getSnapshot('p1').active?.messages.find(item => item.id === assistant.id)
+  assert.equal(doneMsg?.status, 'done')
+  assert.equal(doneMsg?.reply, 'Opening wide shot in golden hour.')
+  assert.equal(doneMsg?.streamingReply, undefined)
+  assert.equal(doneMsg?.progressSteps, undefined)
+})
+
+test('preserves local Stopping… over late running updates unless server confirms cancelling…', async () => {
+  const fake = fakeDeps()
+  const conv = fake.conversations.get('c1')!
+  conv.messages.push(
+    { id: 'u-agent', role: 'user', text: 'Analyze folder', createdAt: 1 },
+    {
+      id: 'a-agent',
+      role: 'assistant',
+      text: '',
+      status: 'running',
+      jobId: 'job-agent',
+      requestMessageId: 'u-agent',
+      agentTaskId: 'task-agent',
+      createdAt: 2,
+    },
+  )
+  conv.meta.activeJobIds = ['job-agent']
+
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  store.cancel('p1', 'a-agent')
+  assert.equal(store.getSnapshot('p1').active?.messages.find(m => m.id === 'a-agent')?.progressText, 'Stopping…')
+
+  const target: GenerationTarget = {
+    kind: 'prompt-chat',
+    projectId: 'p1',
+    conversationId: 'c1',
+    messageId: 'a-agent',
+  }
+
+  await fake.deliver({
+    id: 'job-agent',
+    kind: 'text',
+    prompt: 'Analyze folder',
+    status: 'running',
+    progressText: 'Writing response…',
+    partialReply: 'Late buffered token',
+  }, target)
+
+  const stillStopping = store.getSnapshot('p1').active?.messages.find(m => m.id === 'a-agent')
+  assert.equal(stillStopping?.progressText, 'Stopping…')
+
+  await fake.deliver({
+    id: 'job-agent',
+    kind: 'text',
+    prompt: 'Analyze folder',
+    status: 'running',
+    progressText: 'cancelling…',
+  }, target)
+
+  const confirmedCancelling = store.getSnapshot('p1').active?.messages.find(m => m.id === 'a-agent')
+  assert.equal(confirmedCancelling?.progressText, 'cancelling…')
+})
+
+test('does not regress a terminal server reply back to running when live progress arrives during page reload', async () => {
+  const fake = fakeDeps()
+  const conv = fake.conversations.get('c1')!
+  conv.messages.push(
+    { id: 'u-race', role: 'user', text: 'Race check', createdAt: 1 },
+    {
+      id: 'a-race',
+      role: 'assistant',
+      text: '',
+      status: 'queued',
+      jobId: 'job-race',
+      requestMessageId: 'u-race',
+      createdAt: 2,
+    },
+  )
+  conv.meta.activeJobIds = ['job-race']
+
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+
+  const originalLoadPage = fake.deps.loadPromptChatPage
+  const releaseReload = deferred<void>()
+  fake.deps.loadPromptChatPage = async () => {
+    await releaseReload.promise
+    return {
+      meta: structuredClone(conv.meta),
+      messages: [
+        { id: 'u-race', role: 'user', text: 'Race check', createdAt: 1 },
+        {
+          id: 'a-race',
+          role: 'assistant',
+          text: '',
+          status: 'done',
+          reply: 'Completed server reply',
+          jobId: 'job-race',
+          requestMessageId: 'u-race',
+          createdAt: 2,
+          completedAt: 100,
+        },
+      ],
+      before: null,
+      contextHealth: 'ready',
+    }
+  }
+
+  const reloading = store.refreshConversation('p1', 'c1')
+  await Promise.resolve()
+
+  await fake.deliver({
+    id: 'job-race',
+    kind: 'text',
+    prompt: 'Race check',
+    status: 'running',
+    progressText: 'Writing response…',
+    progressSteps: [
+      { label: 'Preparing board context…', status: 'done', startedAt: 10 },
+      { label: 'Writing response…', status: 'active', startedAt: 20 },
+    ],
+    partialReply: 'Stale streaming fragment',
+  }, {
+    kind: 'prompt-chat',
+    projectId: 'p1',
+    conversationId: 'c1',
+    messageId: 'a-race',
+  })
+
+  releaseReload.resolve()
+  await reloading
+  fake.deps.loadPromptChatPage = originalLoadPage
+
+  const merged = store.getSnapshot('p1').active?.messages.find(item => item.id === 'a-race')
+  assert.equal(merged?.status, 'done')
+  assert.equal(merged?.reply, 'Completed server reply')
+  assert.equal(merged?.streamingReply, undefined)
+  assert.equal(merged?.progressSteps, undefined)
+})
+
+test('setModel rolls back optimistic selectedModelId when patchPromptChat fails', async () => {
+  const fake = fakeDeps()
+  fake.deps.patchPromptChat = async () => {
+    throw new Error('Forbidden on tablet')
+  }
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  assert.equal(store.getSnapshot('p1').active?.meta.selectedModelId, 'gemini')
+
+  await assert.rejects(() => store.setModel('p1', 'claude'), /Forbidden on tablet/u)
+  assert.equal(store.getSnapshot('p1').active?.meta.selectedModelId, 'gemini')
+})
+
+test('retry coerces historical workspaceAgent and folderContextEnabled to false when workspaceAgentSupported is false', async () => {
+  const fake = fakeDeps()
+  const conv = fake.conversations.get('c1')!
+  conv.messages.push(
+    {
+      id: 'u-hist',
+      role: 'user',
+      text: 'Retry historical workspace prompt',
+      workspaceAgent: true,
+      folderContextEnabled: true,
+      createdAt: 1,
+    },
+    {
+      id: 'a-hist',
+      role: 'assistant',
+      text: '',
+      status: 'error',
+      error: 'Previous failure',
+      workspaceAgent: true,
+      folderContextEnabled: true,
+      requestMessageId: 'u-hist',
+      createdAt: 2,
+    },
+  )
+  const sentBodies: Array<Record<string, unknown>> = []
+  const origSend = fake.deps.sendPromptChatMessage
+  fake.deps.sendPromptChatMessage = async (projectId, conversationId, body) => {
+    sentBodies.push(body as unknown as Record<string, unknown>)
+    return origSend(projectId, conversationId, body)
+  }
+  const origList = fake.deps.listPromptChats
+  fake.deps.listPromptChats = async (projectId) => ({
+    ...(await origList(projectId)),
+    workspaceAgentSupported: false,
+  })
+
+  const store = createPromptChatStore(fake.deps)
+  await store.loadProject('p1')
+  assert.equal(store.getSnapshot('p1').workspaceAgentSupported, false)
+
+  await store.retry('p1', 'a-hist')
+  assert.equal(sentBodies.length, 1)
+  assert.equal(sentBodies[0]?.workspaceAgent, undefined)
+  assert.equal(sentBodies[0]?.folderContextEnabled, false)
 })

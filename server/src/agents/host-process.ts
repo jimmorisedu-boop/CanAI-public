@@ -105,7 +105,7 @@ export class AgentProcessManager {
     managed.child.kill()
   }
 
-  async close(): Promise<void> {
+  async close(graceMs = 3_000): Promise<void> {
     const waits: Promise<void>[] = [...this.exits.values()]
     for (const managed of this.processes.values()) {
       managed.closing = true
@@ -113,7 +113,30 @@ export class AgentProcessManager {
       managed.child.kill()
       if (!waits.includes(managed.exited)) waits.push(managed.exited)
     }
-    await Promise.all(waits)
+    if (waits.length === 0) return
+    let graceTimer: ReturnType<typeof setTimeout> | undefined
+    const allExited = Promise.all(waits)
+    const timedOut = await Promise.race([
+      allExited.then(() => false),
+      new Promise<boolean>((resolve) => {
+        graceTimer = setTimeout(() => resolve(true), graceMs)
+        graceTimer.unref?.()
+      }),
+    ])
+    if (graceTimer) clearTimeout(graceTimer)
+    if (!timedOut) return
+    for (const managed of this.processes.values()) {
+      managed.child.kill('SIGKILL')
+    }
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      allExited.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        killTimer = setTimeout(resolve, 1_000)
+        killTimer.unref?.()
+      }),
+    ])
+    if (killTimer) clearTimeout(killTimer)
   }
 
   private readStdout(taskId: string, managed: ManagedProcess, chunk: string): void {

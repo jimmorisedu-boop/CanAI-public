@@ -1,4 +1,4 @@
-import { IconPause, IconRun } from '../../../ui/icons'
+import { IconMute, IconPause, IconRun, IconSound } from '../../../ui/icons'
 import { useT } from '../../../i18n/context.js'
 
 
@@ -21,6 +21,8 @@ export function ComparePlayer({
   rate,
   alternate,
   canAlternate,
+  muted = false,
+  onToggleMute,
   showOptions = true,
   onToggle,
   onSeek,
@@ -34,6 +36,8 @@ export function ComparePlayer({
   rate: number
   alternate: boolean
   canAlternate: boolean
+  muted?: boolean
+  onToggleMute?: () => void
   showOptions?: boolean
   onToggle: () => void
   onSeek: (value: number) => void
@@ -56,6 +60,21 @@ export function ComparePlayer({
       >
         {playing ? <IconPause size={16} /> : <IconRun size={16} />}
       </button>
+      {onToggleMute && (
+        <button
+          type="button"
+          className="compare-mute"
+          aria-label={muted ? t('Unmute') : t('Mute')}
+          aria-pressed={muted}
+          title={muted ? t('Unmute') : t('Mute')}
+          onClick={(event) => {
+            event.currentTarget.blur()
+            onToggleMute()
+          }}
+        >
+          {muted ? <IconMute size={16} /> : <IconSound size={16} />}
+        </button>
+      )}
       <span className="compare-time">{formatTime(time)}</span>
       <input
         className="compare-scrub"
@@ -83,7 +102,7 @@ export function ComparePlayer({
         {canAlternate && (
           <label className="compare-alternate" title={t('Space switches between the videos, each from the beginning')}>
             <input type="checkbox" checked={alternate} onChange={(event) => onAlternate(event.target.checked)} />
-            in sequence
+            {t('in sequence')}
           </label>
         )}
       </div>

@@ -15,6 +15,7 @@ interface WorkspaceRouterOptions {
   documents?: WorkspaceDocuments
   repository?: ProjectWorkspaceRepository
   folderService?: WorkspaceFolderService
+  folderEnabled?: boolean
   projectExists?: (projectId: string) => Promise<boolean>
 }
 
@@ -30,9 +31,52 @@ function jsonBody(req: Request): Record<string, unknown> {
   return req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {}
 }
 
+const MAX_WORKSPACE_STREAMS_PER_BOARD = 32
+const MAX_TOTAL_WORKSPACE_STREAMS = 128
+
+const sseBoardClosers = new Map<string, Set<() => void>>()
+let totalSseStreams = 0
+
+function acquireSseSlot(projectId: string, close: () => void): (() => void) | null {
+  if (totalSseStreams >= MAX_TOTAL_WORKSPACE_STREAMS) return null
+  let boardSet = sseBoardClosers.get(projectId)
+  if (boardSet && boardSet.size >= MAX_WORKSPACE_STREAMS_PER_BOARD) return null
+  if (!boardSet) {
+    boardSet = new Set()
+    sseBoardClosers.set(projectId, boardSet)
+  }
+  boardSet.add(close)
+  totalSseStreams += 1
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (boardSet!.delete(close)) {
+      totalSseStreams = Math.max(0, totalSseStreams - 1)
+    }
+    if (boardSet!.size === 0) sseBoardClosers.delete(projectId)
+  }
+}
+
+export function closeWorkspaceEventStreams(projectId?: string): void {
+  const targets = projectId === undefined
+    ? [...sseBoardClosers.values()]
+    : [sseBoardClosers.get(projectId)].filter((set): set is Set<() => void> => Boolean(set))
+  for (const boardSet of targets) {
+    for (const close of [...boardSet]) {
+      try {
+        close()
+      } catch {
+        // Ignore stream cleanup failures during shutdown.
+      }
+    }
+  }
+}
+
 export function createProjectWorkspaceRouter(options: WorkspaceRouterOptions = {}): Router {
   const repository = options.repository ?? projectWorkspace
   const folderService = options.folderService ?? workspaceFolderService
+  const folderEnabled = options.folderEnabled ?? Boolean(options.folderService)
   const projectExists = options.projectExists ?? (async (id: string) => (await loadProjectSnapshot(id)) !== null)
   const router = Router()
   router.use('/projects/:projectId/workspace', (req, res, next) => {
@@ -47,19 +91,62 @@ export function createProjectWorkspaceRouter(options: WorkspaceRouterOptions = {
     void repository.get(req.params.projectId).then((value) => res.json(value)).catch((error) => writeError(res, error))
   })
   router.get('/projects/:projectId/workspace/events', (req, res) => {
-    void repository.get(req.params.projectId).then((manifest) => {
-      res.status(200).set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
+    const projectId = req.params.projectId
+    void repository.get(projectId).then((manifest) => {
+      if (req.destroyed || res.writableEnded || res.destroyed) return
+      let closed = false
+      let unsubscribe = () => {}
+      let ping: NodeJS.Timeout | undefined
+      let releaseSlot = () => {}
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        if (ping) clearInterval(ping)
+        unsubscribe()
+        releaseSlot()
+      }
+      const closeStream = () => {
+        cleanup()
+        if (!res.writableEnded && !res.destroyed) {
+          try { res.end() } catch { /* Ignore closed socket during shutdown */ }
+        }
+      }
+      const acquired = acquireSseSlot(projectId, closeStream)
+      if (!acquired) {
+        res.status(429).json({ error: 'Too many active workspace event streams', code: 'WORKSPACE_STREAM_LIMIT' })
+        return
+      }
+      releaseSlot = acquired
+      res.status(200).set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      })
       res.flushHeaders?.()
-      res.write(`event: workspace.ready\nid: ${manifest.headSeq}\ndata:${JSON.stringify({ projectId: manifest.projectId, headSeq: manifest.headSeq })}\n\n`)
-      const unsubscribe = repository.subscribe(req.params.projectId, (event) => {
-        res.write(`event: workspace.changed\nid: ${event.headSeq}\ndata:${JSON.stringify(event)}\n\n`)
+      const safeWrite = (chunk: string) => {
+        if (closed || res.writableEnded || res.destroyed) return
+        res.write(chunk)
+      }
+      safeWrite(`event: workspace.ready\nid: ${manifest.headSeq}\ndata:${JSON.stringify({ projectId: manifest.projectId, headSeq: manifest.headSeq })}\n\n`)
+      unsubscribe = repository.subscribe(projectId, (event) => {
+        safeWrite(`event: workspace.changed\nid: ${event.headSeq}\ndata:${JSON.stringify(event)}\n\n`)
       })
       const after = Number(req.get('Last-Event-ID'))
       if (Number.isInteger(after) && after >= 0) {
-        for (const event of repository.replay(req.params.projectId, after)) res.write(`event: workspace.changed\nid: ${event.headSeq}\ndata:${JSON.stringify(event)}\n\n`)
+        for (const event of repository.replay(projectId, after)) safeWrite(`event: workspace.changed\nid: ${event.headSeq}\ndata:${JSON.stringify(event)}\n\n`)
       }
-      req.on('close', unsubscribe)
-    }).catch((error) => writeError(res, error))
+      ping = setInterval(() => {
+        safeWrite(': ping\n\n')
+      }, 25_000)
+      ping.unref()
+      req.on('close', cleanup)
+      res.on('close', cleanup)
+      if (req.destroyed || res.writableEnded || res.destroyed) {
+        cleanup()
+      }
+    }).catch((error) => {
+      if (!res.headersSent && !res.writableEnded) writeError(res, error)
+    })
   })
   router.post('/projects/:projectId/workspace/materials', (req, res) => {
     const body = jsonBody(req)
@@ -78,6 +165,16 @@ export function createProjectWorkspaceRouter(options: WorkspaceRouterOptions = {
     void repository.search(req.params.projectId, typeof req.query.q === 'string' ? req.query.q : '').then((items) => res.json({ items })).catch((error) => writeError(res, error))
   })
   const desktopFolder = (req: Request, res: Response): boolean => {
+    if (!folderEnabled) {
+      res.status(503).json({
+        supported: false,
+        connected: false,
+        status: 'error',
+        notice: 'Project folder binding is disabled. Use an external AI client via Settings -> MCP to work with local folders.',
+        code: 'WORKSPACE_FOLDER_UNAVAILABLE',
+      })
+      return false
+    }
     if (res.locals.remoteTablet === true) {
       res.status(403).json({ error: 'Device folders are available only on the computer', code: 'WORKSPACE_DESKTOP_ONLY' })
       return false
@@ -91,7 +188,7 @@ export function createProjectWorkspaceRouter(options: WorkspaceRouterOptions = {
     return true
   }
   router.get('/projects/:projectId/workspace/folder', (req, res) => {
-    if (res.locals.remoteTablet === true || req.params.projectId.startsWith('cloud:')) {
+    if (!folderEnabled || res.locals.remoteTablet === true || req.params.projectId.startsWith('cloud:')) {
       res.json({ supported: false, connected: false, status: 'unselected' })
       return
     }
@@ -108,6 +205,10 @@ export function createProjectWorkspaceRouter(options: WorkspaceRouterOptions = {
     if (!desktopFolder(req, res)) return
     const body = jsonBody(req)
     void folderService.bind(req.params.projectId, body.selectionId, { background: true }).then((value) => res.json(value)).catch((error) => writeError(res, error))
+  })
+  router.post('/projects/:projectId/workspace/folder/reconnect', (req, res) => {
+    if (!desktopFolder(req, res)) return
+    void folderService.reconnect(req.params.projectId, { background: true }).then((value) => res.json(value)).catch((error) => writeError(res, error))
   })
   router.post('/projects/:projectId/workspace/folder/sync', (req, res) => {
     if (!desktopFolder(req, res)) return
@@ -136,4 +237,4 @@ export function createProjectWorkspaceRouter(options: WorkspaceRouterOptions = {
   return router
 }
 
-export const projectWorkspaceRouter = createProjectWorkspaceRouter()
+export const projectWorkspaceRouter = createProjectWorkspaceRouter({ folderEnabled: false })

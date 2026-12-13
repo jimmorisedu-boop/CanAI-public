@@ -14,9 +14,9 @@ Click a named profile to run it. With an empty message, it runs its saved instru
 
 ### 2. Edit or add
 
-Right-click a profile or press F2 to edit its instructions and model. Use Manage assistants (⋯) to add, copy, select without sending or remove profiles.
+Right-click a profile or press F2 to edit. Manage assistants (⋯) adds, copies or removes profiles. In the local editor, uploaded and removed knowledge files stay in the draft until Save. Cancel discards unsaved edits.
 
-![Manage Assistant profiles: Edit or add](../../client/public/help/assistant-profiles-2.svg)
+![Knowledge files stay in the local profile draft until Save; Cancel leaves the saved profile unchanged](../../client/public/help/assistant-profile-draft.svg)
 
 ### 3. Import or save a file
 

@@ -75,6 +75,10 @@ function isPrivateAddress(address: string): boolean {
       || lower.startsWith('fd')
       || /^fe[89ab]/.test(lower)
       || lower.startsWith('ff')
+      || lower.startsWith('64:ff9b:') // NAT64 (64:ff9b::/96 & 64:ff9b:1::/48)
+      || lower.startsWith('2001:0:') || lower.startsWith('2001:0000:') || lower.startsWith('2001::') // Teredo
+      || lower.startsWith('2001:db8:') || lower.startsWith('2001:0db8:') // documentation
+      || lower.startsWith('2001:2:') || lower.startsWith('2001:0002:') // benchmarking
       || lower.startsWith('2002:') // 6to4 может нести приватный IPv4 внутри адреса
       || lower.startsWith('100::') // discard-only
   }
@@ -120,7 +124,7 @@ function checkedLookup(
 const remoteAgent = new Agent({
   connectTimeout: 60_000,
   headersTimeout: 120_000,
-  bodyTimeout: 300_000,
+  bodyTimeout: 45_000,
   connect: { lookup: checkedLookup as never },
 })
 
@@ -162,7 +166,7 @@ function remoteDispatcher(url: URL): Dispatcher {
   if (!proxy) return remoteAgent
   let agent = proxyAgents.get(proxy)
   if (!agent) {
-    agent = new ProxyAgent({ uri: proxy, headersTimeout: 120_000, bodyTimeout: 300_000 })
+    agent = new ProxyAgent({ uri: proxy, headersTimeout: 120_000, bodyTimeout: 45_000 })
     proxyAgents.set(proxy, agent)
   }
   return agent
@@ -218,6 +222,26 @@ export function setOwnCloudOrigin(serverUrl: string | null): void {
 
 function isOwnCloudOrigin(url: URL): boolean {
   return ownCloudOrigin !== null && ownCloudOrigin === url.origin
+}
+
+export function assertPublicLinkUrlSyntax(url: URL): void {
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
+    throw new Error('Only http/https URLs without embedded credentials are allowed')
+  }
+  const rawHost = url.hostname.toLowerCase().replace(/\.+$/u, '')
+  const bareHost = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost
+  if (
+    !bareHost
+    || bareHost === 'localhost'
+    || bareHost.endsWith('.localhost')
+    || bareHost.endsWith('.local')
+    || bareHost.endsWith('.internal')
+  ) {
+    throw new Error('unsafe external URL')
+  }
+  if (isIP(bareHost) !== 0 && isPrivateAddress(bareHost)) {
+    throw new Error('External URL points to an internal network')
+  }
 }
 
 async function assertSafeRemoteUrl(url: URL, deps: SafeRemoteDeps): Promise<void> {

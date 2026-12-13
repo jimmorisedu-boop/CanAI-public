@@ -29,7 +29,8 @@ import {
  *  движение камеры — единицы, так что десятка отделяет одно от другого. */
 const DEFAULT_THRESHOLD = 10
 import { getTimelineTarget, onTimelineTarget, setTimelineTarget } from './timelineBus'
-import { useT } from '../../../i18n/context.js'
+import { useLocale, useT } from '../../../i18n/context.js'
+import { PLURAL_UNITS, formatCount } from '../../../i18n/plural.js'
 import { registerTimelineLeaveGuard, requestTimelineLeave } from './timelineLeaveGuard'
 
 // Состояние сеанса правки: что за клип, где вход/выход, где резы. Отдельно от
@@ -95,6 +96,7 @@ export interface TimelineSession {
 
 export function useTimelineSession(store: CanvasStore): TimelineSession | null {
   const t = useT()
+  const locale = useLocale()
   const [targetId, setTargetId] = useState<string | null>(getTimelineTarget)
   useEffect(() => onTimelineTarget(setTargetId), [])
 
@@ -271,7 +273,7 @@ export function useTimelineSession(store: CanvasStore): TimelineSession | null {
           replaceKey: 'timeline-shots',
           message: visible > 0
             ? `Found ${visible} ${pluralCuts(visible)} — move the slider if there are extras`
-            : 'No cuts found; the clip is one frame long',
+            : 'No scene cuts found — the clip plays as one continuous shot',
         })
       })
       .catch((cause: unknown) => notifyInTimeline({
@@ -451,7 +453,7 @@ export function useTimelineSession(store: CanvasStore): TimelineSession | null {
       ? t('Reading video…')
       : pieces === 0
         ? t('The selected segment is too short')
-        : `${t(pieces === 1 ? '{0} clip · {1} s' : '{0} clips · {1} s', { 0: pieces, 1: length.toFixed(1) })}${gone > 0 ? ` · ${t('removed {0}', { 0: gone })}` : ''}`
+        : `${formatCount(locale, pieces, PLURAL_UNITS.clip)} · ${t('{0} s', { 0: length.toFixed(1) })}${gone > 0 ? ` · ${t('removed {0}', { 0: gone })}` : ''}`
 
   return {
     item,

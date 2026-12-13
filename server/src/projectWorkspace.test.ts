@@ -256,3 +256,78 @@ test('HTTP material commits reach both live SSE clients and unknown boards creat
   assert.equal((await fetch(`${base}/missing-board/workspace`)).status, 404)
   assert.equal(await fs.stat(repository.folder('missing-board')).then(() => true, () => false), false)
 })
+
+test('projectWorkspaceRouter disables device folder binding when folderEnabled is false', async (t) => {
+  const dataRoot = await tempRoot('canai-workspace-folder-disabled-')
+  const repository = new ProjectWorkspaceRepository({ dataRoot })
+  const app = express()
+  app.use(express.json())
+  app.use('/api', createProjectWorkspaceRouter({ repository, folderEnabled: false, projectExists: async () => true }))
+  const server = http.createServer(app)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 })
+  })
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}/api/projects/local-board/workspace/folder`
+
+  const statusRes = await fetch(base)
+  assert.equal(statusRes.status, 200)
+  assert.deepEqual(await statusRes.json(), { supported: false, connected: false, status: 'unselected' })
+
+  const browseRes = await fetch(`${base}/browse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+  assert.equal(browseRes.status, 503)
+  assert.equal((await browseRes.json()).code, 'WORKSPACE_FOLDER_UNAVAILABLE')
+})
+
+test('workspace SSE enforces per-board stream limit 32 and closeWorkspaceEventStreams drains prompt server close', { timeout: 10_000 }, async (t) => {
+  const { closeWorkspaceEventStreams } = await import('./projectWorkspaceRoutes.js')
+  const dataRoot = await tempRoot('canai-workspace-sse-cap-')
+  const repository = new ProjectWorkspaceRepository({ dataRoot })
+  const app = express()
+  app.use('/api', createProjectWorkspaceRouter({ repository, projectExists: async () => true }))
+  const server = http.createServer(app)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const url = `http://127.0.0.1:${address.port}/api/projects/cap-board/workspace/events`
+
+  const controllers: AbortController[] = []
+  let closedCleanly = false
+  t.after(async () => {
+    for (const c of controllers) c.abort()
+    if (!closedCleanly) {
+      closeWorkspaceEventStreams()
+      server.closeAllConnections?.()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    await fs.rm(dataRoot, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 })
+  })
+
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = []
+  for (let i = 0; i < 32; i++) {
+    const ac = new AbortController()
+    controllers.push(ac)
+    const res = await fetch(url, { signal: ac.signal })
+    assert.equal(res.status, 200)
+    const reader = res.body!.getReader()
+    const first = await reader.read()
+    assert.equal(first.done, false)
+    readers.push(reader)
+  }
+
+  const overCap = await fetch(url)
+  assert.equal(overCap.status, 429)
+  assert.equal((await overCap.json()).code, 'WORKSPACE_STREAM_LIMIT')
+
+  closeWorkspaceEventStreams('cap-board')
+  await Promise.race([
+    new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+    new Promise<never>((_, rej) => setTimeout(() => rej(new Error('server.close deadlocked on workspace SSE streams')), 2000)),
+  ])
+  closedCleanly = true
+  for (const r of readers) void r.cancel().catch(() => undefined)
+})

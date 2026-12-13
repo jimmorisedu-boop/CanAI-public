@@ -347,3 +347,53 @@ test('имя файла может быть не латиницей, но вый
   assert.equal(isValidMediaSrc('/media/a\\b.png'), false)
   assert.equal(isValidMediaSrc('/media/'), false)
 })
+
+test('isCanvasSnapshot accepts pending placeholder with kind text', () => {
+  assert.equal(
+    isCanvasSnapshot({
+      version: 1,
+      camera: baseCamera,
+      items: [],
+      pending: [{
+        id: 'pending-text-1',
+        jobId: 'job-text-1',
+        x: 20,
+        y: 30,
+        w: 280,
+        h: 120,
+        kind: 'text',
+        label: 'GPT',
+        status: 'loading',
+        startedAt: 100,
+      }],
+    }),
+    true,
+  )
+})
+
+test('isCanvasSnapshot validates ink items and rejects malformed ink or archived ink', () => {
+  const validInk = {
+    id: 'ink-1',
+    kind: 'ink',
+    x: 10,
+    y: 20,
+    w: 120,
+    h: 60,
+    ink: {
+      tool: 'pen',
+      color: 'auto',
+      size: 4.5,
+      opacity: 1,
+      points: [0.1, 0.2, 0.5, 0.9, 0.8, 0.7],
+    },
+  }
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [validInk] }), true)
+
+  // Reject missing ink, bad coords, wrong triple length, oversized brush, extra media fields, or archived ink
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...validInk, ink: undefined }] }), false)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...validInk, ink: { ...validInk.ink, points: [0.1, 0.2] } }] }), false)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...validInk, ink: { ...validInk.ink, points: [1.5, 0.2, 0.5] } }] }), false)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...validInk, ink: { ...validInk.ink, size: 501 } }] }), false)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...validInk, src: '/media/x.png' }] }), false)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [], archive: [validInk] }), false)
+})

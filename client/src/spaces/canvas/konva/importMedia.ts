@@ -15,20 +15,39 @@ import type { ProjectRef } from '../../../types'
  * тут, на доске будет ПУСТОЙ КАРТОЧКОЙ — и молча класть его туда нельзя
  * (см. importFilesAt).
  */
-export function measure(file: Blob, isImage: boolean): Promise<{ w: number; h: number; readable: boolean }> {
+export function measure(file: Blob, isImage: boolean, timeoutMs = 15_000): Promise<{ w: number; h: number; readable: boolean }> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file)
+    let settled = false
+    let cleanup = () => {}
     const done = (w: number, h: number, readable = true) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      cleanup()
       URL.revokeObjectURL(url)
       resolve({ w: w || 1024, h: h || 768, readable })
     }
+    const timer = setTimeout(() => done(0, 0, false), timeoutMs)
+    ;(timer as { unref?: () => void }).unref?.()
     if (isImage) {
       const img = new Image()
+      cleanup = () => {
+        img.onload = null
+        img.onerror = null
+      }
       img.onload = () => done(img.naturalWidth, img.naturalHeight)
       img.onerror = () => done(0, 0, false)
       img.src = url
     } else {
       const video = document.createElement('video')
+      cleanup = () => {
+        video.onloadedmetadata = null
+        video.onerror = null
+        video.pause?.()
+        video.removeAttribute?.('src')
+        video.load?.()
+      }
       video.onloadedmetadata = () => done(video.videoWidth, video.videoHeight)
       video.onerror = () => done(0, 0, false)
       video.src = url
@@ -38,14 +57,25 @@ export function measure(file: Blob, isImage: boolean): Promise<{ w: number; h: n
 
 // У звука нет ширины и высоты — плашка всегда одного размера. Измерять у него
 // имеет смысл только длительность: она попадёт в подпись под именем.
-export function measureAudio(file: Blob): Promise<number | undefined> {
+export function measureAudio(file: Blob, timeoutMs = 15_000): Promise<number | undefined> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file)
     const audio = document.createElement('audio')
+    let settled = false
     const done = (value: number | undefined) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      audio.onloadedmetadata = null
+      audio.onerror = null
+      audio.pause?.()
+      audio.removeAttribute?.('src')
+      audio.load?.()
       URL.revokeObjectURL(url)
       resolve(value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined)
     }
+    const timer = setTimeout(() => done(undefined), timeoutMs)
+    ;(timer as { unref?: () => void }).unref?.()
     audio.onloadedmetadata = () => done(audio.duration)
     audio.onerror = () => done(undefined)
     audio.src = url

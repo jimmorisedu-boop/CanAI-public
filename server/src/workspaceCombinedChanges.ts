@@ -66,11 +66,14 @@ export class WorkspaceCombinedChanges {
     if (prior?.status === 'done') return this.review(task, await runFiles())
     let files: FileView | undefined
     const outcome = await this.boards.mutate(task.projectRef.id, async (raw, revision) => {
-      const items = itemsOf(raw)
+      // The project exists under this lock; a file-only task may still have
+      // no saved canvas document, just like a newly opened empty board.
+      const snapshot = raw === null && rows.length === 0 ? { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } } : raw
+      const items = itemsOf(snapshot)
       // A retry after a partial commit uses object CAS, rather than a stale
       // browser revision. A first attempt must include all flushed manual edits.
       if (!prior?.filesDone && expectedRevision !== undefined && expectedRevision !== revision) throw conflict('The board changed in another window. Refresh the review before retrying.')
-      const archive = document(raw).archive
+      const archive = document(snapshot).archive
       for (const row of rows) {
         const matches = items.filter(item => item.id === row.itemId)
         const source = row.applied ? row.after : row.before ?? null
@@ -101,7 +104,7 @@ export class WorkspaceCombinedChanges {
         request.canvasOrder = order
       }, { type: 'workspace.task_changes.files_committed', payload: { requestId, action, fileCount: files.files.length, canvasCount: rows.length } })
       // A recovery that finds the desired board does not write it again.
-      return canvasVersion(items) === canvasVersion(next) ? null : { ...document(raw), items: next }
+      return canvasVersion(items) === canvasVersion(next) ? null : { ...document(snapshot), items: next }
     })
     if (outcome === 'not-found') throw conflict('The board was removed')
     const updated = await this.journal.mutate(task.taskId, entry => {

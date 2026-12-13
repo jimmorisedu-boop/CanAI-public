@@ -179,6 +179,16 @@ export function TimelineTrack({
         </div>
 
         <div className="tl-track-zoom">
+          <button
+            type="button"
+            className="tl-zoom-step"
+            onClick={timeZoom.zoomOut}
+            disabled={!timeZoom.zoomed}
+            aria-label={t('Zoom out timeline')}
+            title={t('Zoom out timeline')}
+          >
+            −
+          </button>
           {timeZoom.zoomed ? (
             <button
               type="button"
@@ -191,6 +201,16 @@ export function TimelineTrack({
           ) : (
             <span className="tl-zoom-pill">{`1.0× · ${t('Alt+scroll')}`}</span>
           )}
+          <button
+            type="button"
+            className="tl-zoom-step"
+            onClick={timeZoom.zoomIn}
+            disabled={duration <= 0.25}
+            aria-label={t('Zoom in timeline')}
+            title={t('Zoom in timeline')}
+          >
+            +
+          </button>
         </div>
       </div>
 
@@ -202,15 +222,19 @@ export function TimelineTrack({
           onPointerMove={(e) => { if (e.buttons === 0) setHoverTime(rawTimeAt(e.clientX)) }}
           onPointerLeave={() => setHoverTime(null)}
         >
-          {ticks.map((tick) => (
-            <span
-              key={`t-${tick.time}`}
-              className={`tl-tick${tick.major ? ' major' : ''}`}
-              style={{ left: `${pct(tick.time)}%` }}
-            >
-              {tick.label && <span className="tl-tick-label">{tick.label}</span>}
-            </span>
-          ))}
+          {ticks.map((tick) => {
+            const leftPct = pct(tick.time)
+            return (
+              <span
+                key={`t-${tick.time}`}
+                className={`tl-tick${tick.major ? ' major' : ''}`}
+                data-edge={leftPct > 92 ? 'end' : leftPct < 4 ? 'start' : undefined}
+                style={{ left: `${leftPct}%` }}
+              >
+                {tick.label && <span className="tl-tick-label">{tick.label}</span>}
+              </span>
+            )
+          })}
 
           {hoverTime !== null && hoverTime >= win.start && hoverTime <= win.end && (
             <div className="tl-hover-ghost" style={{ left: `${pct(hoverTime)}%` }} aria-hidden="true">

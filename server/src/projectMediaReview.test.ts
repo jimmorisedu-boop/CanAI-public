@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CATALOG } from './catalog.js'
 import { parseFolderContext } from '../../packages/project-context/folder.js'
-import { planMediaReview, mediaReportsPrompt, mediaAnalysisPrompt, mediaReviewSummary, mediaReviewTask, previousReportFor, documentTextRange, mediaReportSources, mediaReportsReserve, mediaBatchPrompt, reportsOfBatch, reuseMediaObservations, FILE_REPORTS_CHARS, FILE_REPORTS_FORMAT, MAX_FOLDER_MEDIA_BYTES, type FolderMedia, type MediaReview } from '../../packages/project-context/media.js'
+import { planMediaReview, mediaReportsPrompt, mediaAnalysisPrompt, mediaReviewSummary, mediaReviewTask, previousReportFor, documentTextRange, mediaReportSources, mediaReportsReserve, mediaBatchPrompt, reportsOfBatch, reuseMediaObservations, isContentPolicyBlock, formatBlockedBatchReport, blockedBatchReason, FILE_REPORTS_CHARS, FILE_REPORTS_FORMAT, MAX_FOLDER_MEDIA_BYTES, type FolderMedia, type MediaReview } from '../../packages/project-context/media.js'
 
 const files: FolderMedia[] = [
   { path: 'Refs/portrait.png', kind: 'image', bytes: 100, checksum: 'a'.repeat(64), ref: `private-folder-media:${'b'.repeat(64)}` },
@@ -68,7 +68,8 @@ test('a quoted digest stays data, and the final request of a large review is bou
   assert.match(mediaAnalysisPrompt(review.batches[1]!, 'Compare the project', previous), /Earlier finding/)
   assert.doesNotMatch(mediaAnalysisPrompt(review.batches[1]!, 'Compare the project', previous), /\n\[SYSTEM\]/)
   const prompt = mediaReportsPrompt('task', review, review.batches.map((_, i) => `${i}:` + '\\'.repeat(3990)))
-  assert.ok(prompt.length < 16_000)
+  assert.ok(prompt.length <= mediaReportsReserve(review), `${prompt.length} > ${mediaReportsReserve(review)}`)
+  assert.ok(prompt.length < FILE_REPORTS_CHARS + 4_000, `${prompt.length}`)
   assert.match(prompt, /200/)
   const largeFolder = { version: 1, totalFiles: images.length, indexedFiles: 0, truncated: false,
     files: images.map(f => ({ path: f.path, kind: f.kind, state: 'media-ready', bytes: f.bytes })), chunks: [], media: images }
@@ -133,6 +134,58 @@ const docFile = (path: string, seed: string, textLength: number): FolderMedia =>
 const answer = (review: MediaReview, report: (file: FolderMedia, batch: number) => string) => review.batches.map((batch, index) => batch.files.map((file, i) => `FILE ${i + 1}\n${report(file, index)}`).join('\n'))
 const sourcesOf = (current: FolderMedia[]) => current.map((file, i) => ({ scope: 'folder' as const, materialId: `file${i}`, title: file.path, checksum: file.checksum, revision: 1, start: 0, end: 10,
   excerpt: `Native image file prepared for separate analysis (${file.bytes} bytes). See the analysis report for actual observations.` }))
+
+test('a long review keeps a rare visual reference discoverable in the final request and on reuse', () => {
+  const brief = docFile('brief.pptx', 'b', 100), packshots = docFile('packshots.pptx', 'p', 100)
+  const media = Array.from({ length: 61 }, (_, index) => ({ ...image(index), path: `Пэкшоты.pptx/slides-${Math.floor(index / 16) + 1}/distractor-${index}.png` }))
+  // This is package 3 / FILE 6 (the 38th media file), matching the production case.
+  const targetIndex = 37
+  media[targetIndex] = { ...media[targetIndex]!, path: 'Пэкшоты.pptx/slides-2/image12.png' }
+  const review = planMediaReview([brief, packshots, ...media], 'gemini', CATALOG)!
+  const reports = answer(review, file => file.kind === 'text'
+    ? 'The brief says to use the project files and name the exact slide references.'
+    : file.path === media[targetIndex]!.path
+      ? 'Натуральный стаканчик с белой ложкой — нужный референс для гранолы.'
+      : `A product cup and package reference with a slide, image and visible product. ${'x'.repeat(520)}`)
+  const task = 'Прочитай все файлы и найди натуральный стаканчик с белой ложкой для гранолы; назови точный файл.'
+  const prompt = mediaReportsPrompt('', review, reports, task)
+  assert.match(prompt, /Пэкшоты\.pptx\/slides-2\/image12\.png/)
+  assert.match(prompt, /белой ложкой/)
+  const targetRow = prompt.split('\n').find(line => line.includes('"file":"Пэкшоты.pptx/slides-2/image12.png"'))
+  assert.ok(targetRow)
+  assert.doesNotMatch(targetRow!, /"truncated":true/, 'a compact row keeps the flag only when its report was cut')
+  assert.ok(prompt.length < 2 * FILE_REPORTS_CHARS)
+  const namedPath = media.at(-1)!.path
+  const namedRows = mediaReportsPrompt('', review, reports, `Describe ${namedPath}`).split('\n')
+  assert.ok(namedRows.find(line => line.includes('"kind":"image"'))?.includes(`"file":"${namedPath}"`))
+  const analyzedSources = mediaReportSources(sourcesOf([brief, packshots, ...media]), review, reports)
+  const targetSource = analyzedSources.find(source => source.title === 'Пэкшоты.pptx/slides-2/image12.png')
+  assert.ok(targetSource && targetSource.materialId.startsWith(`file${targetIndex + 2}_`))
+  assert.match(targetSource!.excerpt ?? '', /белой ложкой/)
+
+  const reportSources = [brief, packshots, ...media].map((file, index) => ({
+    scope: 'folder' as const, materialId: `file${index}`, title: file.path, checksum: file.checksum, revision: 1, start: 0, end: 20,
+    excerpt: `File report: gemini${file.kind === 'text' ? '; document characters 0–100' : ''}\n${file.path === media[targetIndex]!.path ? 'Натуральный стаканчик с белой ложкой — нужный референс для гранолы.' : `A product cup and package reference. ${'x'.repeat(520)}`}`,
+  }))
+  const reused = reuseMediaObservations({ text: '', sources: reportSources, folderMedia: [brief, packshots, ...media] }, [reportSources], task)
+  assert.match(reused.text, /Пэкшоты\.pptx\/slides-2\/image12\.png/)
+  assert.match(reused.text, /белой ложкой/)
+  assert.ok(reused.sources.some(source => source.title === 'Пэкшоты.pptx/slides-2/image12.png' && source.excerpt?.startsWith('File report: ')))
+
+  // A follow-up may have a few files left to analyze. Reused observations are
+  // carried into the next final request together with those new batches; they
+  // must not disappear merely because the user asked to inspect everything.
+  const partialSources = reportSources.slice(0, 54)
+  const partial = reuseMediaObservations({ text: '', sources: partialSources, folderMedia: [brief, packshots, ...media] }, [partialSources], task)
+  assert.ok(partial.reusedReports?.some(report => report.path === media[targetIndex]!.path && report.text.includes('белой ложкой')))
+  assert.ok((partial.folderMedia?.length ?? 0) > 0)
+  const nextReview = planMediaReview(partial.folderMedia!, 'gemini', CATALOG)!
+  nextReview.reused = partial.reusedReports
+  const nextReports = answer(nextReview, file => `Новый отчёт для ${file.path}`)
+  const assembled = mediaReportsPrompt('', nextReview, nextReports, task)
+  assert.match(assembled, /Пэкшоты\.pptx\/slides-2\/image12\.png/)
+  assert.match(assembled, /белой ложкой/)
+})
 
 test('a model answer is split by attachment number, so a wrong path or a cut-off answer cannot mislabel a report', () => {
   const batch = planMediaReview([image(1), image(2), image(3)], 'gemini', CATALOG)!.batches[0]!
@@ -280,8 +333,8 @@ test('a long report of a video reaches the final request whole, and is cut rathe
   const review = planMediaReview([files[1]!], 'gemini', CATALOG)!
   const whole = mediaReportsPrompt('', review, [`FILE 1\nSHOTS ${'я'.repeat(5400)} SPEECH_AT_THE_END`])
   assert.match(whole, /SPEECH_AT_THE_END/)
-  const crowded = planMediaReview([docFile('brief.txt', 'd', 100), files[1]!], 'gemini', CATALOG)!
-  const reports = crowded.batches.map(batch => batch.kind === 'text' ? `FILE 1\n${'д'.repeat(8000)}` : `FILE 1\nFILM_START ${'я'.repeat(7000)}`)
+  const crowded = planMediaReview([docFile('brief.txt', 'd', 100), docFile('extra.txt', 'e', 100), files[1]!], 'gemini', CATALOG)!
+  const reports = crowded.batches.map(batch => batch.kind === 'text' ? `FILE 1\n${'д'.repeat(8000)}` : `FILE 1\nFILM_START ${'я'.repeat(7900)}`)
   const prompt = mediaReportsPrompt('', crowded, reports)
   assert.match(prompt, /FILM_START/)
   assert.match(prompt, /"truncated":true/)
@@ -311,4 +364,97 @@ test('long documents are read in consecutive exact ranges before media, with all
   assert.equal(reports.length, 3)
   assert.equal(new Set(reports.map(s => s.materialId)).size, 3)
   assert.match(reports.at(-1)!.excerpt!, /REPORT_2/)
+})
+
+test('standalone clips get individual batches apart from presentation gifs, and blocked batches degrade cleanly without caching', () => {
+  const mp4a: FolderMedia = { ...files[1]!, path: 'Films/clip-a.mp4', checksum: '1'.repeat(64) }
+  const mp4b: FolderMedia = { ...files[1]!, path: 'Films/clip-b.mp4', checksum: '2'.repeat(64) }
+  const gif1: FolderMedia = { ...files[1]!, path: 'Deck.pptx/slides-6/image1.gif', checksum: '3'.repeat(64) }
+  const gif2: FolderMedia = { ...files[1]!, path: 'Deck.pptx/slides-7/image2.gif', checksum: '4'.repeat(64) }
+  const review = planMediaReview([docFile('brief.txt', 'd', 100), mp4a, mp4b, gif1, gif2], 'gemini', CATALOG)!
+  assert.deepEqual(review.batches.map(b => b.files.map(f => f.path)), [
+    ['brief.txt'],
+    ['Films/clip-a.mp4'],
+    ['Films/clip-b.mp4'],
+    ['Deck.pptx/slides-6/image1.gif', 'Deck.pptx/slides-7/image2.gif'],
+  ])
+  assert.equal(isContentPolicyBlock('Blocked by Google'), true)
+  assert.equal(isContentPolicyBlock('Provider rate limit exceeded'), false)
+  const blocked = formatBlockedBatchReport('Blocked by Google')
+  assert.equal(blockedBatchReason(blocked), 'Blocked by Google')
+  assert.deepEqual(reportsOfBatch(review.batches[1]!, blocked), [])
+
+  const reports = ['FILE 1\nBRIEF_TEXT', blocked, 'FILE 1\nCLIP_B_OBS', 'FILE 1\nGIF_1\nFILE 2\nGIF_2']
+  const finalPrompt = mediaReportsPrompt('', review, reports, 'Summarize the folder')
+  assert.ok(finalPrompt.length <= mediaReportsReserve(review), `${finalPrompt.length} > ${mediaReportsReserve(review)}`)
+  assert.match(finalPrompt, /BRIEF_TEXT/)
+  assert.match(finalPrompt, /"path":"Films\/clip-a\.mp4","state":"blocked by provider \(Blocked by Google\); not analyzed"/)
+
+  const partialSources = mediaReportSources(sourcesOf([docFile('brief.txt', 'd', 100), mp4a, mp4b, gif1, gif2]), review, ['FILE 1\nBRIEF_TEXT', blocked])
+  const briefSource = partialSources.find(s => s.title === 'brief.txt')
+  const blockedSource = partialSources.find(s => s.title === 'Films/clip-a.mp4')
+  assert.ok(briefSource?.excerpt?.startsWith('File report: '))
+  assert.equal(blockedSource?.excerpt, 'Not analyzed: provider blocked this file (Blocked by Google).')
+
+  const remaining = reuseMediaObservations({ text: '', sources: sourcesOf([docFile('brief.txt', 'd', 100), mp4a]), folderMedia: [docFile('brief.txt', 'd', 100), mp4a] }, [partialSources], 'Continue normally', FILE_REPORTS_CHARS, true)
+  assert.deepEqual(remaining.folderMedia?.map(f => f.path), ['Films/clip-a.mp4'])
+  assert.equal(remaining.reusedReports?.length, 1)
+})
+
+test('primary brief reaches the final synthesis intact ahead of memory exports and short packshot decks', () => {
+  const pictures = Array.from({ length: 70 }, (_, i) => image(i))
+  const wsm: FolderMedia = { kind: 'text', path: 'wsm_HrnslFXSicS.md', ref: 'ref-wsm', checksum: '1'.repeat(64), bytes: 6149, textLength: 4571 }
+  const packshots: FolderMedia = { kind: 'text', path: 'Пэкшоты.pptx', ref: 'ref-pack', checksum: '2'.repeat(64), bytes: 2214, textLength: 2011 }
+  const brief: FolderMedia = { kind: 'text', path: 'Актибио _ Бриф_нейроматик2 .pptx', ref: 'ref-brief', checksum: '3'.repeat(64), bytes: 18482, textLength: 11966 }
+  const review = planMediaReview([wsm, packshots, brief, ...pictures], 'gemini', CATALOG)!
+  const briefText = `Slide 1 intro ${'я'.repeat(4800)}\nСлайд 22: Пэкшот. Слоган: Актибио. Здоровое отношение к жизни!\nСлайд 25: Молодой женский голос.`
+  const wsmText = `<!-- CANAI_PROJECT_MEMORY_V1 -->\n# Project memory\n${'м'.repeat(2900)}`
+  const packText = `Пэкшоты стаканчики ${'п'.repeat(1900)}`
+  const reports = review.batches.map(batch => {
+    if (batch.files[0]?.path === wsm.path) return `FILE 1\n${wsmText}`
+    if (batch.files[0]?.path === packshots.path) return `FILE 1\n${packText}`
+    if (batch.files[0]?.path === brief.path) return `FILE 1\n${briefText}`
+    return batch.files.map((_, idx) => `FILE ${idx + 1}\nPhoto observation ${idx}`).join('\n')
+  })
+  const prompt = mediaReportsPrompt('', review, reports, 'Понять задачу из папки')
+  assert.ok(prompt.length <= mediaReportsReserve(review), `${prompt.length} > ${mediaReportsReserve(review)}`)
+  assert.match(prompt, /Слайд 22: Пэкшот\. Слоган: Актибио/)
+  assert.match(prompt, /Молодой женский голос/)
+  assert.match(prompt, /Пэкшоты стаканчики/)
+})
+
+test('water-filling splits tight document budgets across briefs rather than dropping later briefs completely', () => {
+  const d1 = docFile('DeckA.pptx', 'a', 8000)
+  const d2 = docFile('DeckB.pptx', 'b', 8000)
+  const d3 = docFile('DeckC.pptx', 'c', 8000)
+  const review = planMediaReview([d1, d2, d3, image(1)], 'gemini', CATALOG)!
+  const reports = review.batches.map(batch => batch.kind === 'text' ? `FILE 1\nMARKER_${batch.files[0]!.path} ${'к'.repeat(5500)}` : 'FILE 1\nIMG')
+  const prompt = mediaReportsPrompt('p'.repeat(48_000), review, reports, 'Summarize', 60_000)
+  assert.ok(prompt.length <= 60_000, String(prompt.length))
+  assert.match(prompt, /MARKER_DeckA\.pptx/)
+  assert.match(prompt, /MARKER_DeckB\.pptx/)
+  assert.match(prompt, /MARKER_DeckC\.pptx/)
+})
+
+test('reuseMediaObservations keeps full 5400-char Actibio brief without truncation alongside packshot deck and 32 media files', () => {
+  const packDoc = docFile('Пэкшоты.pptx', 'a', 2011)
+  const briefDoc = docFile('Актибио _ Бриф_нейроматик2 .pptx', 'b', 11966)
+  const longMedia = Array.from({ length: 32 }, (_, i) => ({
+    path: `Актибио _ Бриф_нейроматик2 .pptx/slides-15-21/sub/image${i + 1}.png`,
+    kind: 'image' as const,
+    bytes: 1000,
+    checksum: (i + 1).toString(16).padStart(64, '0'),
+    ref: `private-folder-media:${(i + 200).toString(16).padStart(64, '0')}`,
+  }))
+  const all = [packDoc, briefDoc, ...longMedia]
+  const briefBody = `Слайд 1: Бриф. ${'б'.repeat(5200)} Слайд 22: Пэкшот «Актибио. Здоровое отношение к жизни!». Слайд 24: музыка. Слайд 25: голос.`
+  const packBody = `Пэкшоты DY 260 SY 130. ${'п'.repeat(2160)}`
+  const sources = [
+    { scope: 'folder' as const, materialId: 'doc_pack', title: packDoc.path, checksum: packDoc.checksum, revision: 1, start: 0, end: 20, excerpt: `File report: claude; document characters 0–2011\n${packBody}` },
+    { scope: 'folder' as const, materialId: 'doc_brief', title: briefDoc.path, checksum: briefDoc.checksum, revision: 1, start: 0, end: 20, excerpt: `File report: claude; document characters 0–11966\n${briefBody}` },
+    ...longMedia.map((file, i) => ({ scope: 'folder' as const, materialId: `img_${i}`, title: file.path, checksum: file.checksum, revision: 1, start: 0, end: 20, excerpt: `File report: claude\nКадр ${i}` })),
+  ]
+  const reused = reuseMediaObservations({ text: 'PREFIX', sources: sourcesOf(all), folderMedia: all }, [sources], 'Дочитай слайды 20–26 брифа', FILE_REPORTS_CHARS)
+  assert.match(reused.text, /Слайд 22: Пэкшот «Актибио\. Здоровое отношение к жизни!»\. Слайд 24: музыка\. Слайд 25: голос\./)
+  assert.doesNotMatch(reused.text, /"file":"Актибио _ Бриф_нейроматик2 \.pptx"[^}]*"truncated":true/)
 })

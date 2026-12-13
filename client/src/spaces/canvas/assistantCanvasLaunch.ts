@@ -1,19 +1,80 @@
 import { planDockLaunch, type DockLaunchPlan, type DockLaunchState } from './actionDockLaunch'
 import { resolveModelForAssistantGeneration } from './boardMemory'
-import { isAutoModelId, selectSmartModel, smartRefsFor } from './smartModelSelection'
+import { baseModelOf, isAutoModelId, selectableModelId, selectSmartModel, smartRefsFor } from './smartModelSelection'
 import type { CanvasItem } from './konva/types'
-import { generationTarget } from '../../../../packages/assistant-generation/contract.js'
+import { generationTarget, type GenerationTarget } from '../../../../packages/assistant-generation/contract.js'
 import { materializeModelParams } from './modelParamContract'
+import type { CatalogModel } from '../../types'
+import { applyOutputDimensions, type ActionModelRefusal } from './assistantActionModel'
+import { requestedVideoSettings } from './requestedVideoSettings'
+import type { AssistantPlanExecutionContext } from './assistantAsk'
+import type { Translate } from '../../i18n'
+import type { AssistantCanvasPrompt } from './promptChatTypes'
+import type { SelectionRef } from './konva/selection'
+
+export function planRevisionDraft(context: AssistantPlanExecutionContext, models: readonly CatalogModel[]) {
+  const target = context.generationTarget
+  const pickerId = selectableModelId(models, target?.modelId)
+  return {
+    text: context.originalText,
+    refs: context.refs.map(ref => ({ ...ref })),
+    model: target && pickerId ? { kind: target.kind, pickerId, params: { ...target.params } } : undefined,
+  }
+}
+
+type PlanVideoSettings =
+  | { target: GenerationTarget | undefined; pickerModelId: null }
+  | { target: GenerationTarget; pickerModelId: string }
+  | { refusal: ActionModelRefusal }
+
+export function planSettingsError(refusal: ActionModelRefusal, t: Translate): string {
+  return t('Cannot run this plan with the saved model ({0}). Revise the plan or prepare a new one with another model.', { 0: t(refusal.text, refusal.values) })
+}
+
+/** Apply only the output settings explicitly supplied by the author of the plan. */
+export function resolvePlanVideoSettings(
+  target: GenerationTarget | undefined, models: readonly CatalogModel[], text: string,
+): PlanVideoSettings {
+  if (target?.kind !== 'video') return { target, pickerModelId: null }
+  const settings = requestedVideoSettings(text)
+  if (!Object.keys(settings).length) return { target, pickerModelId: null }
+  const model = models.find(candidate => candidate.id === target.modelId && candidate.kind === 'video')
+  if (!model) return { refusal: { text: 'The prepared model is unavailable. Ask Assistant to review the prompt for another model.' } }
+  const overrides: GenerationTarget['params'] = {}
+  const refusal = applyOutputDimensions({ ...settings, mediaKind: 'video' }, model, overrides)
+  if (refusal) return { refusal }
+  if (settings.audio !== undefined) {
+    const audio = model.params.find(spec => spec.name === 'generate_audio' && spec.widget === 'boolean')
+    if (!audio) return { refusal: { text: 'This model has no audio switch' } }
+    overrides[audio.name] = settings.audio
+  }
+  const params = { ...target.params, ...overrides }
+  for (const spec of model.params) {
+    if (spec.name in overrides && spec.activeWhen && !spec.activeWhen.values.includes(String(params[spec.activeWhen.name]))) {
+      return { refusal: { text: 'Settings do not fit' } }
+    }
+  }
+  return { target: { ...target, params }, pickerModelId: baseModelOf(models, model).id }
+}
 
 /** Resolve exactly as the later Assistant launch, including Auto and board-memory preferences. */
-export function targetForAssistant(state: Parameters<typeof planAssistantCanvasLaunch>[0]) {
+export function targetForAssistant(state: Parameters<typeof planAssistantCanvasLaunch>[0], requiredKind?: 'video') {
   const manual = state.models.find(model => model.id === state.modelId)
-  if (manual && (manual.kind === 'image' || manual.kind === 'video')) state = { ...state, kind: manual.kind }
+  if (requiredKind && (manual ? manual.kind !== requiredKind : state.kind !== requiredKind)) {
+    // The image dock's picker and parameters apply to images. Resolve a model
+    // for the expressly requested video without changing that dock preference.
+    state = { ...state, kind: requiredKind, modelId: null, params: {} }
+  } else if (manual && (manual.kind === 'image' || manual.kind === 'video')) state = { ...state, kind: manual.kind }
   const launch = planAssistantCanvasLaunch(state)
   const model = launch.batch.requests[0]?.plan.model ?? launch.selection.panelModel
   if (!model) throw Error(launch.selection.error || 'Choose a generation model before preparing a media prompt.')
   const params = launch.batch.requests[0]?.plan.params ?? materializeModelParams(model, state.params, { hasMediaRefs: state.refs.some(ref => ref.kind !== 'text') })
-  return generationTarget({ kind: state.kind, modelId: model.id, params })
+  const target = generationTarget({ kind: state.kind, modelId: model.id, params })
+  if (!requiredKind) return target
+  const resolved = resolvePlanVideoSettings(target, state.models, state.prompt)
+  // Planning can still explore a brief whose duration exceeds one clip.
+  // Run this plan validates the saved request before preparing a generation.
+  return 'target' in resolved ? resolved.target : target
 }
 
 /**
@@ -28,6 +89,16 @@ export function assistantAggregateEstimatedCost(
   if (!costs.every((cost) => typeof cost === 'number' && Number.isFinite(cost) && cost >= 0)) return null
   const total = (costs as number[]).reduce((sum, cost) => sum + cost, 0)
   return Math.round(total * 1_000_000) / 1_000_000
+}
+
+/** Freeze the references for one assistant card without flattening cards into
+ * a shared list.  `undefined` preserves legacy message-level refs; an empty
+ * array is an intentional no-reference card. */
+export function refsForAssistantPrompt(
+  prompt: Pick<AssistantCanvasPrompt, 'refs'>,
+  fallback: readonly SelectionRef[],
+): SelectionRef[] {
+  return (prompt.refs === undefined ? fallback : prompt.refs).map(ref => ({ ...ref }))
 }
 
 /** The assistant uses the same reference and model contract as the prompt dock. */

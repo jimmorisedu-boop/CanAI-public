@@ -9,7 +9,7 @@ import {fixture,batchFixture,resolveContentPackage,workspaceChatTaskView,isWorks
 test('content package: main-chat plan, restart, local files/ZIP, atomic Apply and original preservation',{timeout:30000},async t=>{
   const f=await fixture(t),view=workspaceChatTaskView(f.pending)
   assert.equal(f.quote.contentPackage?.imageCalls,0);assert.equal(f.quote.imageSeries,undefined);assert.equal(f.pending.generationBudget,undefined);assert.equal(f.quote.execEnabled,false)
-  assert.equal(view.contentPackageReview?.files.length,11);assert.ok(isWorkspaceChatTaskView(view));assert.equal(f.calls,1)
+  assert.equal(f.pending.workspaceDraft!.contentPackage!.background,'#b8dcf4');  assert.equal(view.contentPackageReview?.files.length,11);assert.ok(isWorkspaceChatTaskView(view));assert.equal(f.calls,1)
   const unsafe=structuredClone(view);unsafe.contentPackageReview!.items[0]!.sourceSrc='https://example.com/tracker';assert.equal(isWorkspaceChatTaskView(unsafe),false)
   await f.restart();await f.wait(task=>task.state==='awaiting_review');assert.equal(f.calls,1)
   await assert.rejects(f.broker.execute(f.pending,'workspace.write_text',{path:'manual.md',text:'forged'},'forbidden'),/approved variants/u)

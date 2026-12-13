@@ -54,6 +54,82 @@ test('failed combined task action releases the edit gate and preserves unsaved m
   store.updateItem(id, { text: 'Still editable' }); await handle.flushAndWait(); await handle.dispose()
 })
 
+test('file-only task change accepts a null board snapshot for an untouched empty board', async () => {
+  const { store, handle } = await readyHandle(async (_id, _snapshot, revision) => ({ ok: true, revision: revision + 1 }))
+  const result = await handle.runTaskChange!(async revision => ({
+    changes: {
+      taskId: 'file-only-empty-board', status: 'applied',
+      files: [{
+        changeId: 'change-1', operationId: 'operation-1', path: 'input.txt', kind: 'modified', status: 'applied',
+        beforeChecksum: 'before', afterChecksum: 'after', diff: { lines: [], truncated: false },
+        canUndo: true, canRedo: false, history: [],
+      }],
+      canvas: [], canUndo: true, canRedo: false, history: [],
+      board: { snapshot: null, revision: revision + 1 },
+    },
+  }))
+  assert.equal(result.changes.board?.snapshot, null)
+  assert.equal(store.getItems().length, 0)
+  await handle.dispose()
+})
+
+test('null board response does not mark a late async canvas delivery as already saved', async () => {
+  let persisted: CanvasDoc | null = null
+  const started = deferred<void>()
+  const release = deferred<void>()
+  const f = fixture(async (_id, snapshot, revision) => {
+    persisted = structuredClone(snapshot)
+    return { ok: true, revision: revision + 1 }
+  })
+  const handle = await initProjectSync(f.store, 'file-only-late-delivery', undefined, undefined, f.deps)
+  const action = handle.runTaskChange!(async revision => {
+    started.resolve()
+    await release.promise
+    return {
+      changes: {
+        taskId: 'file-only-late-delivery', status: 'applied', files: [], canvas: [],
+        canUndo: true, canRedo: false, history: [], board: { snapshot: null, revision: revision + 1 },
+      },
+    }
+  })
+  await started.promise
+  f.store.loadDoc({ version: 1, items: [{ id: 'late', kind: 'text', x: 0, y: 0, w: 100, h: 40, text: 'delivered while task ran' }], camera: { x: 0, y: 0, scale: 1 } })
+  release.resolve()
+  await action
+  await handle.flushAndWait()
+  assert.equal(persisted?.items[0]?.text, 'delivered while task ran')
+  await handle.dispose()
+})
+
+test('null board snapshot is still rejected when a task claims canvas changes', async () => {
+  const { handle } = await readyHandle(async (_id, _snapshot, revision) => ({ ok: true, revision: revision + 1 }))
+  await assert.rejects(handle.runTaskChange!(async revision => ({
+    changes: {
+      taskId: 'canvas-null-board', status: 'applied', files: [],
+      canvas: [{ itemId: 'item-1', name: 'Canvas result', kind: 'text', status: 'applied', before: null, after: {} }],
+      canUndo: true, canRedo: false, history: [], board: { snapshot: null, revision: revision + 1 },
+    },
+  })), /The server returned an invalid board/u)
+  await handle.dispose()
+})
+
+test('null board snapshot is rejected when persisted archive or pinned content exists', async () => {
+  for (const persisted of [
+    { archive: [{ id: 'archived', kind: 'text' as const, text: 'kept in archive', x: 0, y: 0, w: 100, h: 40, archivedAt: 1 }] },
+    { assets: [{ slot: 0, kind: 'text' as const, text: 'pinned text' }] },
+  ]) {
+    const { store, handle } = await readyHandle(async (_id, _snapshot, revision) => ({ ok: true, revision: revision + 1 }))
+    store.loadDoc({ version: 1, items: [], camera: { x: 0, y: 0, scale: 1 }, ...persisted })
+    await assert.rejects(handle.runTaskChange!(async revision => ({
+      changes: {
+        taskId: 'persisted-content-null-board', status: 'applied', files: [], canvas: [],
+        canUndo: true, canRedo: false, history: [], board: { snapshot: null, revision: revision + 1 },
+      },
+    })), /The server returned an invalid board/u)
+    await handle.dispose()
+  }
+})
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: unknown) => void
@@ -998,4 +1074,48 @@ test('после перезагрузки несохранённое досыл�
   const second = await initProjectSync(new CanvasStore(), projectId, undefined, undefined, deps)
   assert.deepEqual(saves[0], { revision: 1, key: firstKey })
   await second.dispose()
+})
+
+test('bootstrap transient save failure enters needs-retry and recovers cleanly on retryConflictRecovery', async () => {
+  const backing = new Map<string, string>()
+  const recoveryStorage = createProjectRecoveryStorage({
+    getItem: (key) => backing.get(key) ?? null,
+    setItem: (key, value) => backing.set(key, value),
+    removeItem: (key) => backing.delete(key),
+  })
+  const projectId = 'bootstrap-network-retry'
+  const deferredDoc: CanvasDoc = {
+    version: 1,
+    items: [{ id: 't1', kind: 'text', text: 'Восстановленное', x: 1, y: 2, w: 120, h: 60 }],
+    camera: { x: 0, y: 0, scale: 1 },
+  }
+  recoveryStorage.save({ projectId, snapshot: deferredDoc, revision: 1, updatedAt: 100, conflictKey: CONFLICT_KEY })
+
+  let allowSave = false
+  const deps: ProjectSyncDeps = {
+    loadProject: async () => ({ snapshot: { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } }, revision: 1 }),
+    saveProject: async (_id, _snap, rev) => {
+      if (!allowSave) throw new Error('temporary network outage')
+      return { ok: true, revision: rev + 1 }
+    },
+    schedule: (cb) => cb,
+    unschedule: () => {},
+    sleep: async () => {},
+    onHidden: () => () => {},
+    createConflictKey: () => CONFLICT_KEY,
+    recoveryStorage,
+  }
+  const conflicts: Array<ProjectConflictSnapshot | null> = []
+  const store = new CanvasStore()
+  const handle = await initProjectSync(store, projectId, undefined, (c) => conflicts.push(c), deps)
+  assert.equal(conflicts.at(-1)?.status, 'needs-retry')
+  assert.equal(store.getItems().length, 0)
+
+  allowSave = true
+  const recovered = await handle.retryConflictRecovery()
+  assert.equal(recovered.status, 'saved')
+  assert.equal(store.getItem('t1')?.text, 'Восстановленное')
+  assert.equal(conflicts.at(-1), null)
+  assert.equal(recoveryStorage.load(projectId), null)
+  await handle.dispose()
 })

@@ -1,9 +1,12 @@
 import { Router } from 'express'
+import { config } from './config.js'
 import { isSafeProjectId } from './projects.js'
 import { cancelMacroRun, listMacroRuns, startMacroRun } from './macroRuns.js'
-import { deliveringNodeIds } from './macroGraph.js'
+import { deliveringNodeIds, GENERATIVE_KINDS } from './macroGraph.js'
 import type { MacroGraph, MacroInputSnapshot } from './macroGraph.js'
 import { parseRefs } from './refs.js'
+import { loadSettings } from './settings.js'
+import { takeLocalGenerationFromTablet } from './tabletDailyLimit.js'
 import { workflowStore } from './workflows.js'
 
 // Запуск макроса. Граф берётся с сервера по id — клиент присылает только то,
@@ -93,6 +96,19 @@ macroRunRouter.post('/macros/:id/run', async (req, res) => {
     const graph = macro.graph as unknown as MacroGraph
     if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
       return res.status(400).json({ error: 'The macro graph is empty' })
+    }
+    if (res.locals.remoteTablet === true && !config.mockMode && Boolean(config.falKey)) {
+      const settings = await loadSettings().catch(() => null)
+      const limit = settings?.tabletDailyGenerationLimit ?? 0
+      const generativeCount = graph.nodes.filter((node) => GENERATIVE_KINDS.has(String(node?.data?.kind ?? ''))).length
+      if (limit > 0 && generativeCount > 0) {
+        const allowed = await takeLocalGenerationFromTablet(limit, new Date(), generativeCount)
+        if (!allowed) {
+          return res.status(429).json({
+            error: `Daily tablet generation limit used (${limit}) — counter resets after midnight`,
+          })
+        }
+      }
     }
     const run = startMacroRun({
       macroId: macro.id,

@@ -43,7 +43,7 @@
   color: var(--text-2);
 }
 
-.task-center-button:hover,
+.task-center-button:hover:not(:disabled):not([aria-disabled='true']),
 .task-center-button.active {
   background: var(--surface-3);
   color: var(--text);
@@ -311,10 +311,6 @@
   color: var(--text);
 }
 
-.task-launch-group-actions button:active:not(:disabled),
-.task-launch-variant-actions button:active:not(:disabled) {
-  transform: translateY(1px);
-}
 
 .task-launch-group-actions button.armed {
   border-color: var(--danger);

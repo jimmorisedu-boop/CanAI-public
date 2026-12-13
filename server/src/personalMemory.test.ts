@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -71,4 +72,25 @@ test('completion captures only an explicitly prepared memory-enabled successful 
   t.mock.method(personalMemory, 'remember', async () => { throw new Error('simulated memory write failure') })
   await finalizePromptChatJob(repository, job)
   assert.equal(saved, 'done', 'a failed memory copy cannot turn a paid completed response into a failed response')
+})
+
+test('corrupt persisted entries are rejected before project-context retrieval', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-personal-memory-corrupt-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+  const directory = path.join(root, 'personal-memory')
+  await fs.mkdir(directory, { recursive: true })
+  await fs.writeFile(path.join(directory, 'board01.json'), JSON.stringify({
+    enabled: true,
+    entries: [{
+      id: `pmem_${'a'.repeat(48)}`,
+      projectId: 'board01',
+      conversationId: 'chat01',
+      requestMessageId: 'request01',
+      title: 'Broken entry',
+      // text/checksum/revision are missing: this must never reach memoryMaterials.
+      createdAt: 1,
+      state: 'active',
+    }],
+  }))
+  await assert.rejects(() => new PersonalMemoryRepository(root).get('board01'), /Personal memory file is invalid/u)
 })

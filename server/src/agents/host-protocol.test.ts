@@ -158,6 +158,44 @@ test('failed workspace receipts retain only a safe relative path', async (t) => 
   assert.equal(receipt?.status, 'failed')
   assert.equal((receipt?.result as Record<string, unknown>)?.path, 'notes/brief.md')
   assert.equal((receipt?.result as Record<string, unknown>)?.root, undefined)
+  const delivered = managed.writes.map((line: string) => JSON.parse(line)).find((env: any) => env.type === 'tool.result' && env.replyTo === 'workspace-failure-1')
+  assert.ok(delivered, 'failed workspace tool.result must be delivered instead of dropped by schema validation')
+  assert.equal(delivered.payload.status, 'failed')
+  assert.equal(delivered.payload.error?.code, 'TASK_NOT_RUNNING')
+  assert.equal(delivered.payload.result, undefined)
+  assert.deepEqual(validator.validateEnvelope(delivered), [])
+})
+
+test('captured folder image receipt preserves artifact provenance and ordered refs for LLM and generation', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-protocol-image-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }))
+  const validator = new AgentProtocolValidator(schemaDir)
+  const packages = new AgentPackageRegistry(validator, bundledRoot)
+  await packages.loadBundled()
+  const pkg = packages.get('canai.demo')
+  const task = taskRecord(pkg)
+  const ref = { artifactId: 'agent-folder-ref-protocol', revision: 1, checksum: 'a'.repeat(64) }
+  task.llmBudget = { mediaTransferConsent: true, artifactRefs: [], grantId: 'grant-llm', connectionId: 'local-fal', currency: 'USD', maxCostMicros: 10_000, reservedMicros: 0, chargedMicros: 0, overshootMicros: 0, calls: 0, maxCalls: 2, status: 'active', modelId: 'assistant', catalogRevision: 1, pricing: { inputPerMillion: 1, outputPerMillion: 1, checkedAt: '2026-01-01T00:00:00.000Z' } } as never
+  task.generationBudget = { grantId: 'grant-generation', connectionId: 'local-fal', currency: 'USD', maxCostMicros: 10_000, reservedMicros: 0, chargedMicros: 0, overshootMicros: 0, calls: 0, maxCalls: 1, status: 'active', modelId: 'image', pins: [{ kind: 'image', modelId: 'image' }], catalogRevision: 1, artifactRefs: [] }
+  const journalFile = path.join(root, 'journal.json')
+  const journal = new AgentTaskJournal(journalFile, { workspaceRoot: path.join(root, 'work'), checkpointRoot: path.join(root, 'checkpoints') })
+  await journal.create(task)
+  const managed = managedProcess(task, pkg)
+  const artifact = { ...ref, kind: 'image', caption: 'photo.jpg', mimeType: 'image/jpeg', sizeBytes: 10, mediaSrc: '/media/agent-folder-ref-protocol.jpg', provenance: 'reference' }
+  const broker = {
+    execute: async () => ({ result: { artifact, ref, source: { path: 'photo.jpg', name: 'photo.jpg', bytes: 10, mime: 'image/jpeg' } } }),
+  }
+  const d = dispatcher(journal, validator, broker)
+  const message: AgentEnvelope = {
+    protocolVersion: '1.0', messageId: 'workspace-image-capture-1', taskId: task.taskId, executionId: task.currentExecutionId!, type: 'tool.request',
+    payload: { operationId: 'workspace-image-capture', tool: 'workspace.capture_image', arguments: { path: 'photo.jpg' } },
+  }
+  await d.handleLine(task.taskId, managed, JSON.stringify(message))
+  const persisted = await journal.get(task.taskId)
+  assert.equal(persisted!.artifacts.length, 1)
+  assert.deepEqual(persisted!.artifacts[0], artifact)
+  assert.deepEqual(persisted!.llmBudget!.artifactRefs, [ref])
+  assert.deepEqual(persisted!.generationBudget!.artifactRefs, [ref])
 })
 
 test('review.request rejects tampered generationSpec in multi-operation task with GENERATION_SPEC_INVALID', async (t) => {
@@ -266,6 +304,52 @@ test('review.request rejects tampered generationSpec in multi-operation task wit
   // No review was created in state
   const persisted = await journal.get(task.taskId)
   assert.equal(persisted?.reviews.length, 0)
+})
+
+test('protocolFailure kills the process, marks closing, and fails the task', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-protocol-failure-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }))
+  const validator = new AgentProtocolValidator(schemaDir)
+  const packages = new AgentPackageRegistry(validator, bundledRoot)
+  await packages.loadBundled()
+  const pkg = packages.get('canai.demo')
+  const task = taskRecord(pkg)
+  const journal = new AgentTaskJournal(path.join(root, 'journal.json'), {
+    workspaceRoot: path.join(root, 'work'),
+    checkpointRoot: path.join(root, 'checkpoints'),
+  })
+  await journal.create(task)
+  const managed = managedProcess(task, pkg)
+  let childKilled = false
+  managed.child.kill = () => { childKilled = true; return true }
+  const killCalls: string[] = []
+  const failedCalls: Array<{ taskId: string; code: string }> = []
+  const d = new AgentProtocolDispatcher({
+    journal, validator, broker: {} as any, now: () => 10,
+    require: async (taskId) => {
+      const found = await journal.get(taskId)
+      if (!found) throw new AgentHostError('TASK_NOT_FOUND', 'missing', 404)
+      return found
+    },
+    assertPermission: () => undefined,
+    sendOrQueue: () => undefined,
+    makeHostEnvelope,
+    writeEnvelope: (m, msg) => writeAgentEnvelope(validator, m, msg),
+    writeHostAck: (m, msgId, cursor) => writeHostAck(validator, m, msgId, cursor),
+    writeToolResult: (m, req, rcpt) => writeToolResult(validator, m, req, rcpt),
+    wireReceipt,
+    startPayload,
+    brokerTask: (t) => t,
+    verifyCheckpoint: async () => undefined,
+    failTask: async (taskId, error) => { failedCalls.push({ taskId, code: error.code }) },
+    killProcess: (taskId) => { killCalls.push(taskId) },
+  })
+
+  await d.handleLine(task.taskId, managed, '{not-valid-json')
+  assert.equal(managed.closing, true)
+  assert.deepEqual(killCalls, [task.taskId])
+  assert.equal(childKilled, true)
+  assert.deepEqual(failedCalls, [{ taskId: task.taskId, code: 'PROTOCOL_INVALID' }])
 })
 
 

@@ -5,9 +5,10 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import sharp from 'sharp'
 
-const owner=path.resolve(import.meta.dirname,'../../../artifacts/.tmp'),data=path.join(owner,'workspace-package-'+crypto.randomUUID())
+const owner=path.resolve(import.meta.dirname,'../../../artifacts/.tmp'),configured=process.env.CANAI_DATA_DIR?.trim(),data=path.join(owner,'workspace-package-'+crypto.randomUUID())
 await fs.mkdir(data,{recursive:true})
-process.env.CANAI_DATA_DIR=path.join(data,'data');process.env.CANAI_ENV_FILE=path.join(data,'none.env');process.env.CANAI_MOCK='0'
+if(!configured){process.env.CANAI_DATA_DIR=path.join(data,'data');process.env.CANAI_ENV_FILE=path.join(data,'none.env')}
+process.env.CANAI_MOCK='0'
 const {config}=await import('../config.js')
 const {createProject,ensureProjects,loadProjectSnapshot}=await import('../projects.js')
 const {WorkspaceFolderService}=await import('../workspaceFolder.js')
@@ -38,7 +39,7 @@ export async function fixture(t:TestContext,fixtureOptions:{packageFit?:'contain
   await fs.writeFile(path.join(source,'manual.md'),'MANUAL KEEP')
   const cards=[1,2,3].map(index=>({id:'image-'+index,kind:'image',src:'/media/'+name,mime:'image/png',name:'Image '+index,x:index*200,y:40,w:160,h:90,naturalWidth:160,naturalHeight:90}))
   const project=await createProject('Owned package verification',{version:1,items:cards,camera:{x:0,y:0,scale:1},archive:[],assets:[]})
-  const folders=new WorkspaceFolderService({dataRoot:path.join(root,'folders'),picker:async()=>source}),selection=await folders.browse(project.id)
+  const folders=new WorkspaceFolderService({dataRoot:path.join(root,'folders'),platform:'win32',picker:async()=>source}),selection=await folders.browse(project.id)
   if(selection.cancelled)throw Error('Cancelled');await folders.bind(project.id,selection.selectionId)
   const journal=new AgentTaskJournal(path.join(root,'journal.json'),{workspaceRoot:work,checkpointRoot:path.join(root,'checkpoints')})
   const validator=new AgentProtocolValidator(path.resolve(import.meta.dirname,'../../../docs/agents')),packages=new AgentPackageRegistry(validator,path.join(import.meta.dirname,'bundled'));await packages.loadBundled()
@@ -48,7 +49,7 @@ export async function fixture(t:TestContext,fixtureOptions:{packageFit?:'contain
   const llm=new AgentLlmBroker({journal,catalog:catalog as never,connectionReady:()=>true,mockMode:false,provider:{submit:async(_m,_messages,_tokens,enqueued)=>{
     calls++;assert.equal(calls,expectedCalls,'No extra planning/summary payment');await enqueued('package-llm-'+calls,'fixture')
     if(revising){const board=(await loadProjectSnapshot(project.id))!.snapshot as {items:Array<Record<string,unknown>>};const target=board.items.find(i=>(i.workspaceImageFile as {path?:string})?.path==='Публикации/02/9x16.jpg')!;return{text:JSON.stringify({toolCalls:[{tool:'workspace.prepare_content_package',arguments:revisionArgs.edits?revisionArgs:{itemId:target.id,format:'9:16',caption:'Новый кофе',fit:'cover',position:'centre',background:'#b8dcf4',...revisionArgs}}]}),usage:{inputTokens:200,outputTokens:100,costMicros:1000}}}
-    return{text:JSON.stringify({toolCalls:[{tool:'workspace.prepare_content_package',arguments:{directory:'Публикации',fit:fixtureOptions.packageFit??'contain',background:'#b8dcf4',items:cards.map((card,index)=>({itemId:card.id,caption:'Кофе — '+(index+1)}))}}]}),usage:{inputTokens:200,outputTokens:100,costMicros:1000}}
+    return{text:JSON.stringify({toolCalls:[{tool:'workspace.prepare_content_package',arguments:{directory:'Публикации',fit:fixtureOptions.packageFit??'contain',background:'b8dcf4',items:cards.map((card,index)=>({itemId:card.id,caption:'Кофе — '+(index+1)}))}}]}),usage:{inputTokens:200,outputTokens:100,costMicros:1000}}
   },resume:async()=>{throw Error('Never repeat a completed provider request')},cancel:async()=>{}}})
   const bindings=new WorkspaceDraftBindings(folders,journal,work),files=new WorkspaceFileTools({folderService:bindings,receiptRoot:path.join(root,'receipts'),syncAfterWrite:false})
   const execution=new WorkspaceExecution({folders:bindings,files,stateRoot:path.join(root,'exec'),mediaDir:config.mediaDir}),drafts=new WorkspaceDraftEngine({journal,folders,files,execution,workspaceRoot:work,mediaDir:config.mediaDir})
@@ -76,4 +77,4 @@ export async function batchFixture(t:TestContext,edits:Array<{materialIndex:numb
 }
 
 
-export {config,resolveContentPackage,workspaceChatTaskView,isWorkspaceChatTaskView}
+export {config,resolveContentPackage,workspaceChatTaskView,isWorkspaceChatTaskView,data as fixtureScratchRoot}

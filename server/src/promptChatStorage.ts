@@ -29,6 +29,8 @@ import {
   withLock,
 } from './promptChatFiles.js'
 import { deterministicLegacyId, normalizeLegacyMessages } from './promptChatLegacy.js'
+import { isProductGenerationAction } from '../../packages/project-context/originals.js'
+import { isBoardReference } from '../../packages/prompt-chat/actions.js'
 import {
   ID_RE,
   assertMessages,
@@ -46,8 +48,67 @@ import {
 } from './promptChatValidation.js'
 
 
+/** Remote draft references are labels, never local media authority. */
+function importedMeta(value: PromptChatMetaV2): PromptChatMetaV2 {
+  const copy=structuredClone(value)
+  if(Array.isArray(copy?.draft?.attachments))for(const ref of copy.draft.attachments){
+    if(typeof ref.src==='string'&&/^\/(?:api\/cloud-assets\/assets|v3\/assets)\/[A-Za-z0-9_-]{1,100}(?:\?preview=\d+)?$/u.test(ref.src))delete ref.src
+  }
+  return validateMeta(copy)
+}
+
 export class PromptChatRepository {
+  private readonly pendingJobIds = new Set<string>()
+
   constructor(private readonly deps: RepositoryDeps) {}
+
+  /**
+   * A send writes activeJobIds before its companion wrapper exists.  Keep that
+   * short in-process window visible to readers so a concurrent UI refresh does
+   * not mistake a just-started send for an orphan.  The set is intentionally
+   * not durable: after a crash only the durable wrapper can keep the marker.
+   */
+  markJobCreationPending(jobId: string): void { this.pendingJobIds.add(jobId) }
+  clearJobCreationPending(jobId: string): void { this.pendingJobIds.delete(jobId) }
+
+  /** Import the server-owned conversation into a private execution journal.
+   * Existing native messages, receipts and active jobs always win on replay. */
+  async seedConversation(meta: PromptChatMetaV2, messages: PromptChatMessageV2[]): Promise<void> {
+    return withLock(requestLocks,`seed:${meta.projectId}/${meta.id}`,async()=>{
+    assertSafeId(meta.projectId, 'projectId')
+    assertSafeId(meta.id, 'conversationId')
+    assertMessages(messages)
+    // Cloud job IDs describe remote activity, not work owned by this journal.
+    // Drop them before local validation; replay still preserves existing local jobs.
+    meta=importedMeta({...meta,activeJobIds:[]})
+    await withLock(projectLocks, meta.projectId, async () => {
+      const index = await this.readIndex(meta.projectId)
+      if (index.conversations.some(row => row.id === meta.id)) return
+      await atomicJson(path.join(this.conversationDir(meta.projectId, meta.id), 'meta.json'), { ...meta, activeJobIds: [] })
+      await atomicJson(path.join(this.conversationDir(meta.projectId, meta.id), 'context.json'), EMPTY_PROMPT_CHAT_CONTEXT)
+      await atomicJson(this.indexFile(meta.projectId), { ...index, revision: index.revision + 1,
+        activeConversationId: meta.id, conversations: [{ id: meta.id, title: meta.title,
+          createdAt: meta.createdAt, updatedAt: meta.updatedAt, preview: '', attention: 'idle' }, ...index.conversations] })
+    })
+    // Repair only the previously imported Cloud reference shape. Full metadata
+    // validation still rejects unrelated corruption and preserves active jobs.
+    await this.repairImportedMeta(meta.projectId,meta.id)
+    const existing = new Set((await this.loadAll(meta.projectId, meta.id)).map(row => row.id))
+    const missing = messages.filter(row => !existing.has(row.id))
+    if (missing.length) await this.appendMessages(meta.projectId, meta.id, missing)
+    await this.patchMeta(meta.projectId, meta.id, { selectedModelId: meta.selectedModelId, title: meta.title })
+    })
+  }
+
+  async repairImportedMeta(projectId:string,conversationId:string):Promise<void> {
+    assertSafeId(projectId,'projectId');assertSafeId(conversationId,'conversationId')
+    await withLock(conversationLocks,`${projectId}/${conversationId}`,async()=>{
+      const file=path.join(this.conversationDir(projectId,conversationId),'meta.json')
+      const raw=JSON.parse(await fs.readFile(file,'utf8')) as PromptChatMetaV2
+      const normalized=importedMeta(raw)
+      if(JSON.stringify(raw)!==JSON.stringify(normalized))await atomicJson(file,normalized)
+    })
+  }
 
   private projectDir(projectId: string): string {
     assertSafeId(projectId, 'projectId')
@@ -127,7 +188,22 @@ export class PromptChatRepository {
     if (!Array.isArray(parsed) || !parsed.every(isMessage)) {
       throw new Error(`prompt-chat: corrupted chunk ${file}`)
     }
-    return parsed
+    // Earlier production briefs could add a synthetic product reference just
+    // because a casting prompt mentioned the brand or excluded packaging.
+    // Re-evaluate only those inferred references, keeping the model's own refs.
+    return parsed.map(message => {
+      const selection = message.originalSelection
+      if (!message.actions?.length || selection?.status !== 'selected' || !Array.isArray(selection.candidates)
+        || !selection.candidates.every(asset => typeof asset?.path === 'string')) return message
+      return { ...message, actions: message.actions.map(action => {
+        if (action.kind !== 'prepare-generation' || action.original?.status !== 'selected') return action
+        const path = action.original.asset.path
+        const references = action.references.filter(ref => isBoardReference(ref) || ref.role !== 'verified product original' || ref.path !== path)
+        if (references.length === action.references.length || isProductGenerationAction({ ...action, references }, selection)) return action
+        const { original, ...rest } = action
+        return { ...rest, references }
+      }) }
+    })
   }
 
   private async readAllUnlocked(
@@ -139,6 +215,61 @@ export class PromptChatRepository {
     const messages: PromptChatMessageV2[] = []
     for (const file of chunks) messages.push(...await this.readChunk(projectId, conversationId, file, trashed))
     return messages
+  }
+
+  /**
+   * Repair the crash window where activeJobIds was committed but its durable
+   * wrapper was not.  Standalone repositories without a lookup keep the
+   * historical behavior.
+   */
+  private async repairActiveJobsUnlocked(
+    projectId: string,
+    conversationId: string,
+    meta: PromptChatMetaV2,
+    messages: PromptChatMessageV2[] = [],
+  ): Promise<{ meta: PromptChatMetaV2; messages: PromptChatMessageV2[] }> {
+    if (!this.deps.jobExists || meta.activeJobIds.length === 0) return { meta, messages }
+    const durable = new Set<string>()
+    for (const id of meta.activeJobIds) {
+      if (this.pendingJobIds.has(id)) {
+        durable.add(id)
+        continue
+      }
+      try {
+        if (await this.deps.jobExists(id)) durable.add(id)
+      } catch {
+        // A failed store read is not proof of an orphan: keep the marker and
+        // let the normal active-response guard fail closed.
+        durable.add(id)
+      }
+    }
+    if (durable.size === meta.activeJobIds.length) return { meta, messages }
+    const repairedMessages: PromptChatMessageV2[] = []
+    const repairedMeta: PromptChatMetaV2 = {
+      ...meta,
+      activeJobIds: meta.activeJobIds.filter(id => durable.has(id)),
+      revision: meta.revision + 1,
+      updatedAt: this.deps.now(),
+    }
+    const dir = this.conversationDir(projectId, conversationId)
+    const files = await this.chunkFiles(projectId, conversationId)
+    for (const file of files) {
+      const chunk = await this.readChunk(projectId, conversationId, file)
+      const next = chunk.map(row => {
+        if (row.role !== 'assistant' || !row.jobId || !meta.activeJobIds.includes(row.jobId)
+          || durable.has(row.jobId) || (row.status !== 'queued' && row.status !== 'running')) return row
+        return { ...row, status: 'error' as const, completedAt: repairedMeta.updatedAt,
+          error: 'The Assistant job was not saved. Send the message again.' }
+      })
+      if (next.some((row, i) => row !== chunk[i])) {
+        await atomicJson(path.join(dir, 'messages', file), next)
+      }
+      repairedMessages.push(...next)
+    }
+    // Keep the repair discoverable if the process exits between chunk writes.
+    await this.writeIndexSummary(projectId, repairedMeta, repairedMessages)
+    await atomicJson(path.join(dir, 'meta.json'), repairedMeta)
+    return { meta: repairedMeta, messages: repairedMessages }
   }
 
   private async writeIndexSummary(
@@ -452,7 +583,10 @@ export class PromptChatRepository {
 
   async loadMeta(projectId: string, conversationId: string): Promise<PromptChatMetaV2> {
     const key = `${projectId}/${conversationId}`
-    return withLock(conversationLocks, key, () => this.readMeta(projectId, conversationId))
+    return withLock(conversationLocks, key, async () => {
+      const meta = await this.readMeta(projectId, conversationId)
+      return (await this.repairActiveJobsUnlocked(projectId, conversationId, meta)).meta
+    })
   }
 
   async loadContext(projectId: string, conversationId: string): Promise<PromptChatContextV1> {
@@ -536,8 +670,9 @@ export class PromptChatRepository {
   async loadAll(projectId: string, conversationId: string): Promise<PromptChatMessageV2[]> {
     const key = `${projectId}/${conversationId}`
     return withLock(conversationLocks, key, async () => {
-      await this.readMeta(projectId, conversationId)
-      return this.readAllUnlocked(projectId, conversationId)
+      const meta = await this.readMeta(projectId, conversationId)
+      const messages = await this.readAllUnlocked(projectId, conversationId)
+      return (await this.repairActiveJobsUnlocked(projectId, conversationId, meta, messages)).messages
     })
   }
 
@@ -557,11 +692,14 @@ export class PromptChatRepository {
   ): Promise<ConversationPage> {
     const key = `${projectId}/${conversationId}`
     return withLock(conversationLocks, key, async () => {
-      const meta = await this.readMeta(projectId, conversationId)
+      let meta = await this.readMeta(projectId, conversationId)
       const files = await this.chunkFiles(projectId, conversationId)
       const chunks: PromptChatMessageV2[][] = []
       for (const file of files) chunks.push(await this.readChunk(projectId, conversationId, file))
-      const messages = chunks.flat()
+      let messages = chunks.flat()
+      const repaired = await this.repairActiveJobsUnlocked(projectId, conversationId, meta, messages)
+      meta = repaired.meta
+      messages = repaired.messages
       let end = messages.length
       if (page.before) {
         const match = /^(\d{6}\.json):(\d{1,2})$/.exec(page.before)

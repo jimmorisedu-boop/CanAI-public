@@ -4,13 +4,22 @@ import { isLocalServerSourcePath, transformLocalServerSource } from './local-edi
 export const LOCAL_EDITION = 'local'
 export const LOCAL_OVERRIDE_ROOT = 'local-edition/overrides/'
 
+const EXCLUDED_LOCAL_SCRIPTS = new Set([
+  'scripts/assistant-rules-sync.mjs',
+  'scripts/document-analysis-sync.mjs',
+  'scripts/assistant-knowledge-sources.mjs',
+  'scripts/build-promptbase-bundle.mjs',
+  'scripts/check-web-demo.mjs',
+])
+
 export function isLocalEditionSourcePath(sourcePath) {
   const name = String(sourcePath).replaceAll('\\', '/')
   if (name.startsWith('/') || /^[a-z]:/iu.test(name) || name.split('/').some(part => !part || part === '.' || part === '..')) return false
   if (/^(?:client|server)\/src\/(?:.*\/)?(?:cloud|collaboration|shares|teams?)(?:\/|$)/iu.test(name)) return false
   if (/^packages\/(?:.*\/)?cloud(?:\/|$)/iu.test(name)) return false
   if (/^scripts\/(?:network-|hybrid-cloud-|package-cloud-tablet(?:\.|-))/u.test(name)) return false
-  if (name === 'scripts/assistant-rules-sync.mjs' || /^packages\/.*\/cloud[^/]*\.[^/]+$/iu.test(name)) return false
+  if (EXCLUDED_LOCAL_SCRIPTS.has(name) || /^packages\/.*\/cloud[^/]*\.[^/]+$/iu.test(name)) return false
+  if(name==='docs/assistant-network-native.md')return false
   return isLocalClientSourcePath(name) && isLocalServerSourcePath(name)
 }
 
@@ -32,7 +41,7 @@ export function transformLocalPackage(text) {
     // The desktop local snapshot intentionally excludes the separate web-demo
     // tree. Drop its scripts and any standalone gates that would otherwise
     // point at files absent from the exported source.
-    if (/^(?:demo:[A-Za-z0-9:_-]+|build:tablet:cloud|test:network(?::.*)?|test:e2e)$/u.test(name)) {
+    if (/^(?:demo:[A-Za-z0-9:_-]+|build:tablet:cloud|test:network(?::.*)?|test:e2e|sync:promptbase)$/u.test(name)) {
       delete pkg.scripts[name]
       continue
     }
@@ -66,6 +75,6 @@ export function assertLocalEditionRuntime(sourcePath, data) {
   const source = data.toString('utf8')
   // This is an export gate, in addition to type checks. It catches a new
   // account or shared-board endpoint in an otherwise locally named module.
-  const match = source.match(/\/api\/cloud(?:[\w/-]*)(?=[\s/'"`?}]|$)|\/v3\/(?:boards|auth)(?:[\w/-]*)(?=[\s/'"`?}]|$)/u)
+  const match = source.match(/(?:\\?\/)api(?:\\?\/)cloud(?:[\w/-]*)(?=[\s/'"`?}\\]|$)|(?:\\?\/)v3(?:\\?\/)(?:boards|auth)(?:[\w/-]*)(?=[\s/'"`?}\\]|$)/u)
   if (match) throw new Error(`Cloud endpoint in local edition ${sourcePath}: ${match[0]}`)
 }

@@ -80,6 +80,7 @@ export function AssistantLibrary({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         ref={dialogRef}
+        tabIndex={-1}
         className="modal-card macro-lib"
         role="dialog"
         aria-modal="true"

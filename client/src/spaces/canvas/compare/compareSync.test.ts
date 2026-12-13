@@ -100,3 +100,12 @@ test('время не выходит за шкалу', () => {
   assert.equal(clampToDuration(99, 10), 10)
   assert.equal(clampToDuration(4, 0), 0)
 })
+
+test('короткое видео не перезапускается с 0:00, когда длинное ушло дальше его конца', () => {
+  const primary = video({ currentTime: 6, duration: 10, paused: false })
+  const shortPlaying = video({ currentTime: 0.1, duration: 4, paused: false })
+  const shortPausedAtEnd = video({ currentTime: 4, duration: 4, paused: true })
+  assert.deepEqual(syncPlan(primary, [shortPlaying, shortPausedAtEnd]), [
+    { index: 0, seekTo: 4, play: false },
+  ])
+})

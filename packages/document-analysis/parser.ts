@@ -6,7 +6,7 @@ import { localOcr } from './ocr.js'
 import { DOCUMENT_PARSER_VERSION, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGES, MAX_EXTRACTED_CHARS, type DocumentAnalysis, type DocumentPage } from './types.js'
 
 export async function analyzeDocument(input: {
-  file: string; mime: string; packageJson: string; runtime: string
+  file: string; mime: string; packageJson: string; runtime: string; pagesDir?: string
 }): Promise<DocumentAnalysis> {
   const require = createRequire(input.packageJson)
   const stat = await fs.stat(input.file)
@@ -27,7 +27,7 @@ export async function analyzeDocument(input: {
   try {
     if (input.mime !== 'application/pdf') {
       if (!['image/png', 'image/jpeg', 'image/webp', 'image/tiff'].includes(input.mime)) throw new Error('Choose PDF, PNG, JPEG, WebP, or TIFF documents.')
-      add({ page: 1, method: 'ocr', ...await recognize(bytes) })
+      add({ page: 1, method: 'ocr', hasImage: true, ...await recognize(bytes) })
     } else {
       if (!bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'))) throw new Error('This file is not a PDF document.')
       const pdfRoot = path.dirname(require.resolve('pdfjs-dist/package.json'))
@@ -60,12 +60,18 @@ export async function analyzeDocument(input: {
             const canvas = document.canvasFactory.create(Math.max(1, Math.ceil(viewport.width)), Math.max(1, Math.ceil(viewport.height)))
             try {
               await page.render({ canvasContext: canvas.context, viewport }).promise
-              const read = await recognize(canvas.canvas.toBuffer('image/png'))
+              const renderedPng = canvas.canvas.toBuffer('image/png')
+              if (images && input.pagesDir && renderedPng.length > 0 && renderedPng.length <= MAX_DOCUMENT_BYTES) {
+                await fs.mkdir(input.pagesDir, { recursive: true, mode: 0o700 })
+                await fs.writeFile(path.join(input.pagesDir, `page-${number}.png`), renderedPng, { mode: 0o600 })
+              }
+              const read = await recognize(renderedPng)
               const normalize = (value: string) => value.replace(/\s+/gu, '').toLowerCase()
               const combined = text && read.text && !normalize(read.text).includes(normalize(text))
               add({
                 page: number, method: combined ? 'text+ocr' : read.text ? 'ocr' : 'text',
                 text: combined ? `${text}\n\n[Text recognized from the rendered page]\n${read.text}` : read.text || text,
+                ...(images ? { hasImage: true } : {}),
                 ...(read.text ? { confidence: read.confidence } : {}),
               })
             } finally { document.canvasFactory.destroy(canvas) }

@@ -36,6 +36,21 @@ const UNDO_LIMIT = 60
 // буфер copy/paste — модульный, чтобы работал между инстансами пространства
 let clipboard: GraphSnapshot | null = null
 
+function graphSemanticsEqual(a: GraphSnapshot, b: GraphSnapshot): boolean {
+  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return false
+  for (let i = 0; i < a.nodes.length; i++) {
+    const an = a.nodes[i]!, bn = b.nodes[i]!
+    if (an.id !== bn.id || an.position.x !== bn.position.x || an.position.y !== bn.position.y
+      || an.data !== bn.data) return false
+  }
+  for (let i = 0; i < a.edges.length; i++) {
+    const ae = a.edges[i]!, be = b.edges[i]!
+    if (ae.id !== be.id || ae.source !== be.source || ae.sourceHandle !== be.sourceHandle
+      || ae.target !== be.target || ae.targetHandle !== be.targetHandle) return false
+  }
+  return true
+}
+
 // Клонирует ноды (+рёбра между ними) с новыми id и сдвигом; сбрасывает статусы.
 function cloneSelection(
   srcNodes: CanaiNode[],
@@ -301,7 +316,10 @@ export function useNodesGraph(
       restoredSnapshotRef.current = null
     }
     const timer = window.setTimeout(() => {
-      undoStack.current.push({ nodes: nodesRef.current, edges: edgesRef.current })
+      const next = { nodes: nodesRef.current, edges: edgesRef.current }
+      const top = undoStack.current[undoStack.current.length - 1]
+      if (top && graphSemanticsEqual(top, next)) return
+      undoStack.current.push(next)
       if (undoStack.current.length > UNDO_LIMIT) undoStack.current.shift()
       redoStack.current = [] // новое действие пользователя — ветка повтора сгорает
     }, 300)
@@ -426,13 +444,12 @@ export function useNodesGraph(
       if (!confirmed) return
     }
 
-    await saveMacroBeforeLeave({
-      state: saveStateRef.current,
-      persist,
-      currentSave: inFlightSaveRef.current,
-    })
-
     if (nodesRef.current.length === 0) {
+      try {
+        await inFlightSaveRef.current
+      } catch {
+        // Ignore prior save failure before freeing the slot with current revision.
+      }
       if (macroIdRef.current && revisionRef.current != null) {
         try {
           await api.deleteMacro(macroIdRef.current, revisionRef.current)
@@ -449,7 +466,12 @@ export function useNodesGraph(
           throw err
         }
       }
-      return
+    } else {
+      await saveMacroBeforeLeave({
+        state: saveStateRef.current,
+        persist,
+        currentSave: inFlightSaveRef.current,
+      })
     }
   }, [loaded, loadError, persist, saveError])
 

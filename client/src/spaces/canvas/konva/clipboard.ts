@@ -7,6 +7,7 @@ import type { MediaAdopter } from './pasteAdoption'
 import { pasteWithCards, type PasteStore } from './pasteProgress'
 import { showErrorToast } from '../toastBus'
 import { isSafeCanvasLinkData } from './mediaLinkUrl'
+import { cloneInkData, isValidCanvasInkData } from './inkPalette'
 import { clipboardImageSource, copyImageToSystemClipboard } from './systemClipboardImage'
 import { plural } from '../../../ui/plural'
 
@@ -106,7 +107,9 @@ export function copySelected(
     const shared = clipboardImageSource(sel)
     const copied = sel.map((item) => item.kind === 'link' && item.link
       ? { ...item, link: { ...item.link, activeImportId: undefined, downloadedItemIds: {} } }
-      : { ...item })
+      : item.kind === 'ink' && item.ink
+        ? { ...item, ink: cloneInkData(item.ink) }
+        : { ...item })
     const origin = getBoardUploadTarget()
     const payload = JSON.stringify({ type: OWN_CLIPBOARD_TYPE, items: copied, ...(origin ? { origin } : {}) })
     try {
@@ -214,7 +217,7 @@ function isClipboardItem(value: unknown): value is CanvasItem {
   if (typeof item.id !== 'string' || item.id.length === 0 || item.id.length > 100) return false
   if (
     item.kind !== 'image' && item.kind !== 'video' && item.kind !== 'text'
-    && item.kind !== 'link' && item.kind !== 'audio'
+    && item.kind !== 'link' && item.kind !== 'audio' && item.kind !== 'ink'
   ) return false
   if (![item.x, item.y, item.w, item.h].every(isFiniteNumber)) return false
   if ((item.w as number) <= 0 || (item.h as number) <= 0) return false
@@ -223,6 +226,9 @@ function isClipboardItem(value: unknown): value is CanvasItem {
   }
   if (item.kind === 'link') {
     return item.src === undefined && isSafeCanvasLinkData(item.link)
+  }
+  if (item.kind === 'ink') {
+    return item.src === undefined && isValidCanvasInkData(item.ink)
   }
   if (typeof item.src !== 'string' || item.src.includes('data:')) return false
   if (item.src.startsWith('/media/')) return true

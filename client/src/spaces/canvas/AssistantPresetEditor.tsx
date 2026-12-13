@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type AssistantDoc, type AssistantPreset } from '../../api'
 import type { CatalogModel } from '../../types'
 import { IconClose, IconLLM, IconTrash, IconUpload } from '../../ui/icons'
-import { showErrorToast, showToast } from './toastBus'
+import { useDialogFocus } from '../../ui/dialogFocus'
+import { showErrorToast } from './toastBus'
+import { AssistantKnowledgeDraft } from './assistantKnowledgeDraft'
 import { askConfirm } from '../../ui/confirmBus'
 import { useT } from '../../i18n/context.js'
 
@@ -45,21 +47,18 @@ export function AssistantPresetEditor({
   onDeleted(id: string): void
 }) {
   const t = useT()
-  const textModels = models.filter((model) => model.kind === 'text')
+  const textModels = models.filter((model) => model.kind === 'text' && (!model.lifecycle || model.lifecycle === 'active') && !model.canvasHidden)
   const [name, setName] = useState(preset?.name ?? '')
   const [instructions, setInstructions] = useState(preset?.instructions ?? '')
   const [modelId, setModelId] = useState(preset?.modelId ?? textModels[0]?.id ?? 'gemini')
   const [docs, setDocs] = useState<AssistantDoc[]>(preset?.docs ?? [])
+  const [knowledge] = useState(() => new AssistantKnowledgeDraft(preset?.docs ?? []))
   const [busy, setBusy] = useState(false)
   const [id, setId] = useState<string | null>(preset?.id ?? null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useDialogFocus(dialogRef, () => { if (!busy) onClose() })
 
   async function save(): Promise<AssistantPreset> {
     const { preset: saved } = await api.saveAssistant({ id, name, instructions, modelId })
@@ -71,11 +70,14 @@ export function AssistantPresetEditor({
     if (busy) return
     setBusy(true)
     try {
-      onSaved({ ...(await save()), docs })
+      const saved = await save()
+      const savedDocs = await knowledge.commit(saved.id, { add: api.addAssistantDoc, remove: api.removeAssistantDoc })
+      onSaved({ ...saved, docs: savedDocs })
       onClose()
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : t('Failed to save assistant'))
     } finally {
+      setDocs(knowledge.documents)
       setBusy(false)
     }
   }
@@ -86,17 +88,16 @@ export function AssistantPresetEditor({
     if (!files || files.length === 0 || busy) return
     setBusy(true)
     try {
-      // Файл прикладывается к УЖЕ сохранённому помощнику: до сохранения у него
-      // нет id, и класть документ было бы некуда.
-      const saved = id ? { id } : await save()
+      // Upload only reads the local draft. Cancel must not create a profile or
+      // change an existing profile's knowledge behind the editor.
       for (const file of Array.from(files)) {
         const text = await file.text()
         if (!text.trim()) {
           showErrorToast(t('"{0}" is empty or not text', { 0: file.name }))
           continue
         }
-        const { doc } = await api.addAssistantDoc(saved.id, file.name, text)
-        setDocs((current) => [...current, doc])
+        knowledge.attach(file.name, text)
+        setDocs(knowledge.documents)
       }
     } catch (error) {
       showErrorToast(error instanceof Error ? error.message : t('Failed to attach file'))
@@ -106,15 +107,17 @@ export function AssistantPresetEditor({
     }
   }
 
-  async function detach(doc: AssistantDoc): Promise<void> {
-    if (!id) return
-    setDocs((current) => current.filter((item) => item.id !== doc.id))
-    await api.removeAssistantDoc(id, doc.id).catch(() => showToast(t('The file was removed from the list only')))
+  function detach(doc: AssistantDoc): void {
+    if (busy) return
+    knowledge.detach(doc.id)
+    setDocs(knowledge.documents)
   }
 
   return createPortal(
-    <div className="app-dialog-backdrop" onClick={onClose}>
+    <div className="app-dialog-backdrop" onClick={() => { if (!busy) onClose() }}>
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="app-dialog assistant-dialog"
         role="dialog"
         aria-modal="true"
@@ -127,7 +130,7 @@ export function AssistantPresetEditor({
             <h2 id={titleId}>{preset ? t('Assistant') : t('New assistant')}</h2>
             <p>{t('Instructions, model, and documents. Activate the assistant from its row.')}</p>
           </div>
-          <button className="app-dialog-close" onClick={onClose} aria-label={t('Close')}>
+          <button className="app-dialog-close" disabled={busy} onClick={onClose} aria-label={t('Close')}>
             <IconClose size={16} />
           </button>
         </header>
@@ -176,6 +179,7 @@ export function AssistantPresetEditor({
                   type="button"
                   className="icon-btn"
                   aria-label={t('Remove {0}', { 0: doc.name })}
+                  disabled={busy}
                   onClick={() => void detach(doc)}
                 >
                   <IconTrash size={14} />
@@ -205,7 +209,7 @@ export function AssistantPresetEditor({
           <button className="generate" disabled={busy || !name.trim()} onClick={() => void submit()}>
             {busy ? t('Saving…') : t('Save')}
           </button>
-          <button className="editor-close" onClick={onClose}>{t('Cancel')}</button>
+          <button className="editor-close" disabled={busy} onClick={onClose}>{t('Cancel')}</button>
           {id && (
             <button
               className="editor-close assistant-delete"

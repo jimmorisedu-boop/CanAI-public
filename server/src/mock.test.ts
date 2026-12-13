@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mockImage, mockText } from './mock.js'
+import { mockCompactionText, mockImage, mockText } from './mock.js'
 
 test('mock image follows GPT Image 2 portrait size', () => {
   const image = mockImage('портрет', 0, 0, { image_size: 'portrait_16_9' })
@@ -28,4 +28,14 @@ test('mock assistant returns useful prompt-chat JSON without echoing internal in
   assert.ok(parsed.prompts.length > 0)
   assert.match(parsed.prompts[0].prompt, /постер для кофейни/)
   assert.doesNotMatch(text, /Ответь строго JSON/)
+})
+
+test('mock compaction returns the strict memory schema', () => {
+  const parsed = JSON.parse(mockCompactionText()) as Record<string, unknown>
+  assert.equal(typeof parsed.goal, 'string')
+  assert.equal(typeof parsed.chronology, 'string')
+  for (const field of ['facts', 'decisions', 'constraints', 'preferences', 'referenceNotes', 'openQuestions']) {
+    assert.ok(Array.isArray(parsed[field]), `${field} must be an array`)
+  }
+  assert.deepEqual(parsed.decisions, [])
 })

@@ -2,9 +2,9 @@
 <title id="title">Read all project requirements</title><desc id="desc">Vertical format, 15 seconds and blue background are three separate requirements, even when stated in short clauses. Source reveals the author, date and original quote.</desc>
 <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
 <g font-family="Arial,sans-serif" fill="#17181a">
-<text x="32" y="42" font-size="13" fill="#6b625b">Project folder → Project materials → Project memory</text>
+<text x="32" y="42" font-size="13" fill="#6b625b">Assistant · Board memory on</text>
 <rect x="32" y="60" width="576" height="272" rx="14" fill="#fff" stroke="#d8d0c8"/>
-<text x="52" y="92" font-size="20" font-weight="700">Project memory</text><text x="588" y="92" text-anchor="end" font-size="12" fill="#6b625b">Edit source text</text>
+<text x="52" y="92" font-size="20" font-weight="700">Board memory</text><text x="588" y="92" text-anchor="end" font-size="12" fill="#6b625b">Automatic</text>
 <path d="M52 106h536" stroke="#d8d0c8"/><text x="52" y="131" font-size="13" font-weight="700" fill="#6b625b">Requirements</text>
 <text x="60" y="159" font-size="15">• Vertical video, 9:16</text><text x="350" y="159" font-size="12" fill="#6b625b">▸ Source</text>
 <text x="60" y="189" font-size="15">• Duration: 15 seconds</text><text x="350" y="189" font-size="12" fill="#6b625b">▸ Source</text>

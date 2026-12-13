@@ -108,7 +108,7 @@
 }
 :root :where(button, a, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 :root :is(.modal-backdrop, .settings-backdrop) {
   backdrop-filter: blur(5px);
@@ -218,10 +218,6 @@
 :root .task-center-title { font-size: 18px; letter-spacing: -.025em; }
 :root .task-launch-group { background: var(--surface-solid); border-color: var(--border); border-radius: var(--radius-control); }
 :root .task-center-summary { background: var(--studio-panel); border-radius: var(--radius-control); }
-:root :is(.project-menu, .gallery-sort-menu, .context-menu, .overflow-menu, .topbar-overflow-menu) {
-  background: var(--surface-solid); border-color: var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--shadow-md); padding: 6px;
-}
-:root :is(.project-menu, .context-menu, .overflow-menu, .topbar-overflow-menu) button { border-radius: var(--radius-compact); }
 :root .compare-head { background: var(--surface-solid); border-bottom: 1px solid var(--border); }
 :root .compare-head h2 { letter-spacing: -.03em; }
 :root .compare-role-row { background: var(--studio-panel); border-color: var(--border); border-radius: var(--radius-compact); }
@@ -259,10 +255,10 @@
   :root .gallery-toolbar { margin-top: 24px; padding-bottom: 16px; }
   :root .gallery-toolbar-actions { grid-template-columns: 1.3fr 1fr 1fr; gap: 8px; }
   :root .gallery-toolbar-actions > .gallery-new { grid-column: auto; }
-  :root .gallery-toolbar-actions > button { padding-inline: 10px; gap: 6px; font-size: var(--text-secondary); }
+  :root .gallery-toolbar-actions > button { padding-inline: var(--space-2); gap: var(--space-2); font-size: var(--text-secondary); }
   :root .gallery-toolbar-actions > .gallery-search { grid-column: 1 / -1; }
   :root .gallery-toolbar-filters { grid-template-columns: minmax(0, 1fr) 112px; gap: 8px; }
-  :root .gallery-sort-trigger { display: grid; grid-template-columns: minmax(0, 1fr) 16px; grid-template-rows: auto auto; column-gap: 8px; row-gap: 0; padding: 6px 10px; height: 44px; }
+  :root .gallery-sort-trigger { display: grid; grid-template-columns: minmax(0, 1fr) 16px; grid-template-rows: auto auto; column-gap: 8px; row-gap: 0; padding: 4px 8px; height: 44px; }
   :root .gallery-sort-label { grid-column: 1; grid-row: 1; }
   :root .gallery-sort-trigger strong { grid-column: 1; grid-row: 2; }
   :root .gallery-sort-trigger > svg { grid-column: 2; grid-row: 1 / 3; align-self: center; }

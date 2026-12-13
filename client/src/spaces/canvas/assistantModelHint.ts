@@ -21,6 +21,8 @@ interface CatalogEntry {
   id: string
   name: string
   kind: string
+  lifecycle?: string
+  canvasHidden?: boolean
 }
 
 /**
@@ -65,7 +67,7 @@ export function assistantModelOptions(input: {
   chatLoadState: AssistantChatLoadState
 }): AssistantModelOption[] {
   const text: AssistantModelOption[] = input.models
-    .filter((model) => model.kind === 'text')
+    .filter((model) => model.kind === 'text' && (!model.lifecycle || model.lifecycle === 'active') && !model.canvasHidden)
     .map((model) => ({ value: model.id, label: model.name }))
   const selected = input.selectedModelId ?? ''
 

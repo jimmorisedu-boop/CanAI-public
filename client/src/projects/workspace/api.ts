@@ -127,6 +127,7 @@ export const workspaceFolder = {
     return value
   },
   bind: async (projectId: string, selectionId: string) => folderStatus(await apiRequest<unknown>(`${workspacePath(projectId)}/folder/bind`, json('POST', { selectionId }))),
+  reconnect: async (projectId: string) => folderStatus(await apiRequest<unknown>(`${workspacePath(projectId)}/folder/reconnect`, json('POST', {}))),
   sync: async (projectId: string) => folderStatus(await apiRequest<unknown>(`${workspacePath(projectId)}/folder/sync`, json('POST', {}))),
   setting: async (projectId: string, syncEdits: boolean) => folderStatus(await apiRequest<unknown>(`${workspacePath(projectId)}/folder/settings`, json('POST', { syncEdits }))),
   resolve: async (projectId: string, input: { materialId: string; localChecksum: string; remoteRevision: number; choice: 'local' | 'shared' }) => folderStatus(await apiRequest<unknown>(`${workspacePath(projectId)}/folder/resolve`, json('POST', input))),

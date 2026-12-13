@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
   <title id="title">Model generation settings</title>
-  <desc id="desc">GPT Image 2.6 has separate Quality and Reasoning controls and accepts up to 16 reference images. The displayed cost is an estimate of actual token usage.</desc>
+  <desc id="desc">GPT Image 2.6 Flare and Sunburst generate from text without image references, or edit 1–16 images. Add or remove images to switch modes. Reasoning accepts Low, Medium, or High. Seedance 2.5 accepts up to 50 multimodal references.</desc>
   <rect width="640" height="360" rx="24" fill="#f6f7f8"/>
   <g font-family="Arial, sans-serif" fill="#17181a">
-    <text x="32" y="48" font-size="20" font-weight="700">Choose format, size, and quality</text>
+    <text x="32" y="48" font-size="20" font-weight="700">GPT Image 2.6 · Flare or Sunburst</text>
     <rect x="24" y="76" width="592" height="250" rx="12" fill="#fff" stroke="#d8d0c8"/>
-    <text x="42" y="108" font-size="16" font-weight="700">GPT Image 2.6 Flare · by reference</text>
+    <text x="42" y="108" font-size="16" font-weight="700">One model, two modes</text>
     <g fill="#f6f7f8" stroke="#d8d0c8">
       <rect x="42" y="124" width="258" height="36" rx="8"/>
       <rect x="308" y="124" width="282" height="36" rx="8"/>
@@ -13,13 +13,14 @@
       <rect x="308" y="172" width="72" height="36" rx="8"/>
     </g>
     <g font-size="14">
-      <text x="54" y="147">Size  16:9 · 1024×576</text>
-      <text x="320" y="147">Quality  High</text>
-      <text x="54" y="195">Reasoning  High</text>
+      <text x="54" y="147">No images → From text</text>
+      <text x="320" y="147">1–16 images → Edit</text>
+      <text x="54" y="195">Reasoning  Low · Medium · High</text>
       <text x="322" y="195" fill="#d33f21">More</text>
-      <text x="42" y="242" font-weight="700">Up to 16 reference images</text>
+      <text x="42" y="242" font-weight="700">Add or remove images to switch modes</text>
       <rect x="42" y="254" width="448" height="36" rx="8" fill="#f6f7f8" stroke="#d8d0c8"/>
       <text x="54" y="277" fill="#6b625b">Estimated cost · actual token usage is charged</text>
+      <text x="42" y="311" font-size="13" fill="#6b625b">Seedance 2.5: 4–30 sec · 480p–1080p · up to 50 references</text>
     </g>
   </g>
 </svg>

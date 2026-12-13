@@ -56,6 +56,20 @@ test('строго разбирает JSON и fenced JSON структуриро
     () => parseCompactionResponse(JSON.stringify({ ...memory, facts: ['data:image/png;base64,AAAA'] })),
     /data:/,
   )
+  const literal = parseCompactionResponse(JSON.stringify({ ...memory, facts: ['Keep the literal data: and ;base64, tokens.'] }))
+  assert.equal(literal.facts[0], 'Keep the literal data: and ;base64, tokens.')
+})
+
+test('compaction rejects complete inline media URLs after punctuation or other text', () => {
+  for (const prefix of ['x:', 'x=', 'prefix', '→']) {
+    assert.throws(
+      () => parseCompactionResponse(JSON.stringify({
+        ...memory, facts: [`${prefix}data:image/png;base64,AAAA`],
+      })),
+      /data:/,
+      `inline media after ${prefix} must not enter memory`,
+    )
+  }
 })
 
 /**

@@ -13,18 +13,29 @@ import {
   isLegacyPublicSourcePath,
   posixPath,
 } from './public-release-config.mjs'
-import { LOCAL_EDITION, assertLocalEditionRuntime } from './local-edition.mjs'
+import { LOCAL_EDITION, assertLocalEditionRuntime, transformLocalEditionSource } from './local-edition.mjs'
 
-// Validate the original boundary of an unmarked historical snapshot before
-// migrating it. Local-edition snapshots and fresh candidates use the stricter
-// policy; neither Cloud files nor retired updater files can enter a new export.
+// Validate the original boundary of a historical snapshot before migrating it.
+// Fresh exports and candidates always stay strictly governed by isPublicSourcePath.
 const RETIRED_PUBLIC_MANIFEST_PATHS = new Set(['Update CanAI.bat', 'update.ps1'])
+const RETIRED_LOCAL_PUBLIC_MANIFEST_PATHS = new Set([
+  'scripts/assistant-knowledge-sources.mjs',
+  'scripts/check-web-demo.mjs',
+  'scripts/document-analysis-sync.mjs',
+])
+// Previous local-edition snapshots (before konva/media.ts regex stripping)
+// may still hold those two historical regex lines until replaced by a fresh
+// export. Normalize only that file during historical checkout validation;
+// fresh exports and candidates always run strict assertLocalEditionRuntime.
+const RETIRED_LOCAL_RUNTIME_TRANSFORM_PATHS = new Set([
+  'client/src/spaces/canvas/konva/media.ts',
+])
 
 function isAcceptedPublicCheckoutPath(value, legacy) {
   const normalized = posixPath(value)
   return legacy
     ? isLegacyPublicSourcePath(normalized) || RETIRED_PUBLIC_MANIFEST_PATHS.has(normalized)
-    : isPublicSourcePath(normalized)
+    : isPublicSourcePath(normalized) || RETIRED_LOCAL_PUBLIC_MANIFEST_PATHS.has(normalized)
 }
 
 export function git(root, args, { encoding = 'utf8' } = {}) {
@@ -157,7 +168,12 @@ async function assertPublicLayout(root) {
     const match = metadata && /^(100(?:644|755))$/u.test(metadata.mode) && metadata.type === 'blob' ? metadata : null
     if (!match || match.mode !== String(entry.mode)) throw new Error(`Public checkout mode does not match manifest: ${entry.path}`)
     const content = blobs.get(entry.path)
-    if (!legacy) assertLocalEditionRuntime(entry.path, content)
+    if (!legacy) {
+      const runtimeBytes = RETIRED_LOCAL_RUNTIME_TRANSFORM_PATHS.has(entry.path)
+        ? transformLocalEditionSource(entry.path, content)
+        : content
+      assertLocalEditionRuntime(entry.path, runtimeBytes)
+    }
     const digest = createHash('sha256').update(content).digest('hex')
     if (content.byteLength !== entry.bytes || digest !== entry.sha256) throw new Error(`Public checkout blob does not match manifest: ${entry.path}`)
   }

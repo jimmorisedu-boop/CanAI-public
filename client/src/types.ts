@@ -1,3 +1,5 @@
+import type { JobProgressStep } from '../../packages/prompt-chat/streaming'
+
 export type JobKind = 'image' | 'video' | 'text' | 'audio' | 'other'
 export type JobStatus = 'queued' | 'running' | 'done' | 'error'
 
@@ -21,6 +23,8 @@ export interface Job {
   prompt: string
   status: JobStatus
   progressText?: string
+  partialReply?: string
+  progressSteps?: JobProgressStep[]
   result?: JobResult
   error?: string
   /** Номер той же задачи у сервера команды — появляется, когда она туда ушла. */
@@ -111,6 +115,7 @@ export interface MediaPricing {
   /** Цена за мегапиксель РЕЗУЛЬТАТА (апскейл); размер — по входу и ручкам upscale_*. */
   perOutputMegapixel?: number
   perReferenceUsd?: number
+  firstReferenceUsd?: number
   additionalReferenceUsd?: number
   byParam?: {
     name: string
@@ -188,9 +193,9 @@ export interface CatalogModel {
   audioFormats?: string[]
   promptRequired?: boolean
   seedOutput?: boolean
-  imageInputField?: 'image_url' | 'image_urls'
-  videoInputField?: 'video_url' | 'video_urls'
-  audioInputField?: 'audio_url' | 'audio_urls'
+  imageInputField?: 'image_url' | 'image_urls' | 'reference_image_urls' | 'start_image_url'
+  videoInputField?: 'video_url' | 'video_urls' | 'reference_video_urls'
+  audioInputField?: 'audio_url' | 'audio_urls' | 'reference_audio_urls'
   endImageInputField?: 'end_image_url'
   promptInputField?: 'prompt' | 'text_prompt' | 'text' | null
   defaults?: Record<string, string | number | boolean>
@@ -343,6 +348,8 @@ export interface BoardHolder {
   device: string
   since: number
   lastSeen: number
+  /** True when the holder connected from this computer rather than LAN tablet. */
+  local?: boolean
 }
 
 export interface RemoteAccessInfo {

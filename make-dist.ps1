@@ -1,4 +1,4 @@
-# Builds a clean distribution zip for a release: no secret key, no personal data,
+﻿# Builds a clean distribution zip for a release: no secret key, no personal data,
 # no node_modules/runtime (the launcher installs them on first run), but WITH
 # the prebuilt client (client\dist) so the first start is fast.
 # Usage: powershell -ExecutionPolicy Bypass -File make-dist.ps1
@@ -91,7 +91,7 @@ foreach ($item in $include) {
     if (Test-Path $src -PathType Container) {
         # dist-tablet-cloud — планшетная страница ДЛЯ СЕРВЕРА КОМАНДЫ: её
         # раздаёт он сам, здесь она не открывается ничем и весит 28 МБ.
-        $copyArgs = @('/E', '/XD', 'node_modules', 'data', 'dist-package', '.git', 'dist-tablet-cloud', '/XF', '.env', '*.env*')
+        $copyArgs = @('/E', '/XD', 'node_modules', 'data', 'dist-package', '.git', 'dist-tablet-cloud', 'artifacts', '/XF', '.env', '*.env*')
         if ($item -eq 'docs\agents') {
             $copyArgs += @('CLOUD.md', 'IMPLEMENTATION.md', 'ADAPTATION.md')
             if ($hasAuthoringProtocol) { $copyArgs += 'README.md' }
@@ -153,7 +153,32 @@ if ($LASTEXITCODE -ne 0) { throw 'secret scan failed' }
 
 $zip = Join-Path $root "dist-package\CanAI-$stamp.zip"
 Write-Host "[dist] Zipping to $zip ..."
-Compress-Archive -Path $out -DestinationPath $zip -Force
+if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$outFull = [IO.Path]::GetFullPath($out)
+$outPrefix = $outFull.TrimEnd('\', '/') + '\'
+$rootFolder = Split-Path $outFull -Leaf
+$archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    $files = Get-ChildItem -LiteralPath $outFull -Recurse -File | Sort-Object FullName
+    foreach ($file in $files) {
+        $full = [IO.Path]::GetFullPath($file.FullName)
+        if (-not $full.StartsWith($outPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing unexpected archive entry outside stage: $full"
+        }
+        $rel = $full.Substring($outPrefix.Length).Replace('\', '/')
+        $entryName = "$rootFolder/$rel"
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $archive,
+            $full,
+            $entryName,
+            [System.IO.Compression.CompressionLevel]::Optimal
+        ) | Out-Null
+    }
+} finally {
+    $archive.Dispose()
+}
 
 Write-Host "[dist] Done: $zip"
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()

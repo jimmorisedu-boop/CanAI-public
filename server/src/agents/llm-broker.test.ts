@@ -24,6 +24,13 @@ const model: CatalogModel = {
   defaults: { model: 'test/model' }, textPricing: { inputPerMillion: 1, outputPerMillion: 1, checkedAt: '2026-10-01T00:00:00.000Z' }, contextWindowTokens: 20_000,
 }
 
+const visionModel: CatalogModel = {
+  ...model,
+  inputModalities: ['text', 'image'],
+  maxImageRefs: 4,
+  maxTotalRefs: 4,
+}
+
 const reasoningModel: CatalogModel = {
   ...model,
   defaults: { ...model.defaults, reasoning: true },
@@ -48,6 +55,7 @@ class FakeProvider implements AgentLlmProvider {
   resumes = 0
   cancels = 0
   lastMessages: Array<{ role: 'system' | 'user' | 'assistant'; text: string }> = []
+  lastImageUrls: string[] = []
   response = result()
   lostResponse = false
   submitWait: Promise<void> | null = null
@@ -55,9 +63,10 @@ class FakeProvider implements AgentLlmProvider {
   cancelError = false
   private readonly active = new Set<string>()
 
-  async submit(_model: typeof model, messages: Array<{ role: 'system' | 'user' | 'assistant'; text: string }>, _maxTokens: number, onEnqueued: (requestId: string, endpoint: string) => Promise<void>): Promise<AgentLlmProviderResult> {
+  async submit(_model: typeof model, messages: Array<{ role: 'system' | 'user' | 'assistant'; text: string }>, _maxTokens: number, onEnqueued: (requestId: string, endpoint: string) => Promise<void>, imageUrls: string[] = []): Promise<AgentLlmProviderResult> {
     this.submits++
     this.lastMessages = messages
+    this.lastImageUrls = imageUrls
     const requestId = `fal-request-${this.submits}`
     this.active.add(requestId)
     await onEnqueued(requestId, 'openrouter/router')
@@ -98,13 +107,13 @@ function cleanup(root: string): Promise<void> {
   return fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 })
 }
 
-async function fixture(options: { cap?: number; provider?: FakeProvider; catalogSource?: ReturnType<typeof catalog>; gate?: GenerationGate; cancelTimeoutMs?: number; model?: CatalogModel; allowReasoning?: boolean } = {}) {
+async function fixture(options: { cap?: number; provider?: FakeProvider; catalogSource?: ReturnType<typeof catalog>; gate?: GenerationGate; cancelTimeoutMs?: number; model?: CatalogModel; allowReasoning?: boolean; mediaDir?: string; uploadImage?: (bytes: Buffer, mime: string) => Promise<string> } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-llm-'))
   const journal = new AgentTaskJournal(path.join(root, 'agent-tasks.json'), { workspaceRoot: root, checkpointRoot: path.join(root, 'checkpoints') })
   const provider = options.provider ?? new FakeProvider()
   const selectedModel = options.model ?? model
   const catalogSource = options.catalogSource ?? catalog(selectedModel.id, selectedModel)
-  const broker = new AgentLlmBroker({ journal, catalog: catalogSource, provider, generationGate: options.gate, connectionReady: () => true, cancelTimeoutMs: options.cancelTimeoutMs })
+  const broker = new AgentLlmBroker({ journal, catalog: catalogSource, provider, generationGate: options.gate, connectionReady: () => true, cancelTimeoutMs: options.cancelTimeoutMs, mediaDir: options.mediaDir, uploadImage: options.uploadImage })
   const taskId = 'agent-task-llm-test'
   const budget = broker.prepareTask(
     taskId,
@@ -371,6 +380,37 @@ test('model pin, cloud, refs and missing consent fail before provider submit', a
   assert.throws(() => fixtureValue.broker.prepareTask('agent-task-cloud', 'cloud', ['llm.request'], { connectionId: AGENT_LLM_CONNECTION, textTransferConsent: true, maxCostMicros: 10_000, expectedModelId: model.id, expectedCatalogRevision: 7 }), (error: unknown) => (error as { code?: string }).code === 'LLM_LOCAL_ONLY')
 })
 
+test('approved image refs are verified, uploaded, and transmitted to the pinned vision model', async t => {
+  const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-agent-llm-media-'))
+  const bytes = Buffer.from('captured folder image')
+  const checksum = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex')
+  await fs.writeFile(path.join(mediaDir, 'captured.jpg'), bytes)
+  const provider = new FakeProvider()
+  const uploaded: Array<{ bytes: Buffer; mime: string }> = []
+  const value = await fixture({
+    model: visionModel,
+    mediaDir,
+    provider,
+    uploadImage: async (source, mime) => { uploaded.push({ bytes: Buffer.from(source), mime }); return 'https://fal.example/captured.jpg' },
+  })
+  t.after(async () => { await cleanup(value.root); await cleanup(mediaDir) })
+  const artifact = {
+    artifactId: 'agent-folder-ref-test', revision: 1, checksum, kind: 'image', caption: 'captured.jpg',
+    mimeType: 'image/jpeg', sizeBytes: bytes.byteLength, mediaSrc: '/media/captured.jpg', provenance: 'reference',
+  }
+  const ref = { artifactId: artifact.artifactId, revision: artifact.revision, checksum }
+  const admitted = await value.journal.mutate(value.task.taskId, entry => {
+    entry.llmBudget!.mediaTransferConsent = true
+    entry.llmBudget!.artifactRefs = [ref]
+    entry.artifacts.push(artifact as never)
+  })
+  const input = { ...args(admitted.llmBudget!.grantId, 'Describe the selected folder image'), refs: [ref] }
+  await value.broker.execute(admitted, input, 'vision-ref')
+  assert.deepEqual(uploaded, [{ bytes, mime: 'image/jpeg' }])
+  assert.deepEqual(provider.lastImageUrls, ['https://fal.example/captured.jpg'])
+  assert.equal(provider.submits, 1)
+})
+
 test('negative or missing provider cost never becomes a successful financial receipt', async (t) => {
   const provider = new FakeProvider()
   provider.response = { text: 'Ответ', usage: { inputTokens: 1, outputTokens: 1, costMicros: -1 } }
@@ -566,6 +606,9 @@ test('Agent Host text params are an explicit safe allowlist', () => {
   const resolved = resolveCatalogPreset({ ...model, defaults: { model: 'pinned/model', reasoning: true, enable_web_search: true, secret: 'must-not-pass' } })
   const request = buildAgentTextInput(resolved, [{ role: 'system', text: 'system rules' }, { role: 'user', text: 'question' }], 32)
   assert.deepEqual(request.input, { prompt: 'User:\nquestion', model: 'pinned/model', max_tokens: 32, reasoning: true, enable_web_search: false, system_prompt: 'system rules' })
+  const vision = buildAgentTextInput(resolveCatalogPreset({ ...visionModel, defaults: { model: 'pinned/vision' } }), [{ role: 'user', text: 'describe this' }], 32, ['https://fal.example/captured.jpg'])
+  assert.equal(vision.endpoint, 'openrouter/router/vision')
+  assert.deepEqual(vision.input.image_urls, ['https://fal.example/captured.jpg'])
 })
 
 test('CANAI_MOCK fail-closes Agent LLM even when a readiness callback says ready', async (t) => {
@@ -586,4 +629,108 @@ test('CANAI_MOCK fail-closes persisted LLM recovery without provider resume', as
   assert.equal(provider.submits, 1)
   assert.equal(provider.resumes, 0)
   assert.equal((await fixtureValue.journal.get(fixtureValue.task.taskId))!.llmOperations![0]!.status, 'uncertain')
+})
+
+test('definitive HTTP 422 provider rejection fails immediately with real message instead of uncertain retry loop', async (t) => {
+  const provider = new FakeProvider()
+  const falValidationError = Object.assign(new Error('Unprocessable Entity'), {
+    status: 422,
+    body: { detail: [{ loc: ['body'], msg: 'Reasoning is mandatory for this endpoint and cannot be disabled.', type: 'input_value_error' }] },
+  })
+  provider.submit = async (_model, _messages, _maxTokens, onEnqueued) => {
+    provider.submits++
+    await onEnqueued('fal-request-422', 'openrouter/router')
+    throw falValidationError
+  }
+  provider.resume = async () => {
+    provider.resumes++
+    throw falValidationError
+  }
+  const fixtureValue = await fixture({ provider })
+  t.after(() => cleanup(fixtureValue.root))
+  const input = args(fixtureValue.task.llmBudget!.grantId)
+
+  await assert.rejects(
+    fixtureValue.broker.execute(fixtureValue.task, input, 'op-422-after-enqueue'),
+    (error: unknown) => {
+      const err = error as { code?: string; message?: string; retryable?: boolean }
+      return err.code === 'LLM_PROVIDER_REJECTED'
+        && err.retryable === false
+        && /Reasoning is mandatory/u.test(err.message ?? '')
+    },
+  )
+  const saved = (await fixtureValue.journal.get(fixtureValue.task.taskId))!
+  assert.equal(saved.llmOperations![0]!.status, 'failed')
+  assert.equal(saved.llmBudget!.reservedMicros, 0)
+  assert.equal(saved.llmBudget!.calls, 1)
+  assert.equal(saved.llmBudget!.status, 'active')
+  assert.equal(provider.submits, 1)
+  assert.equal(provider.resumes, 0)
+
+  // Replaying the same operationId must return the saved terminal rejection without resubmitting or resuming.
+  await assert.rejects(
+    fixtureValue.broker.execute(saved, input, 'op-422-after-enqueue'),
+    (error: unknown) => (error as { code?: string }).code === 'LLM_PROVIDER_REJECTED',
+  )
+  assert.equal(provider.submits, 1)
+  assert.equal(provider.resumes, 0)
+})
+
+test('pre-enqueue HTTP 400 rejection refunds unsubmitted call and reports provider message', async (t) => {
+  const provider = new FakeProvider()
+  const badRequest = Object.assign(new Error('Bad Request'), {
+    status: 400,
+    body: { detail: 'Unsupported model parameter' },
+  })
+  provider.submit = async () => {
+    provider.submits++
+    throw badRequest
+  }
+  const fixtureValue = await fixture({ provider })
+  t.after(() => cleanup(fixtureValue.root))
+
+  await assert.rejects(
+    fixtureValue.broker.execute(fixtureValue.task, args(fixtureValue.task.llmBudget!.grantId), 'op-400-before-enqueue'),
+    (error: unknown) => {
+      const err = error as { code?: string; message?: string; retryable?: boolean }
+      return err.code === 'LLM_PROVIDER_REJECTED'
+        && err.retryable === false
+        && /Unsupported model parameter/u.test(err.message ?? '')
+    },
+  )
+  const saved = (await fixtureValue.journal.get(fixtureValue.task.taskId))!
+  assert.equal(saved.llmOperations![0]!.status, 'failed')
+  assert.equal(saved.llmBudget!.reservedMicros, 0)
+  assert.equal(saved.llmBudget!.calls, 0)
+  assert.equal(saved.llmBudget!.status, 'active')
+})
+
+test('saved uncertain operation resolves cleanly to failed when provider resume confirms HTTP 422', async (t) => {
+  const provider = new FakeProvider()
+  provider.lostResponse = true
+  const fixtureValue = await fixture({ provider })
+  t.after(() => cleanup(fixtureValue.root))
+  const input = args(fixtureValue.task.llmBudget!.grantId)
+
+  await assert.rejects(
+    fixtureValue.broker.execute(fixtureValue.task, input, 'op-recover-422'),
+    (error: unknown) => (error as { code?: string }).code === 'LLM_OUTCOME_UNCERTAIN',
+  )
+  assert.equal((await fixtureValue.journal.get(fixtureValue.task.taskId))!.llmOperations![0]!.status, 'uncertain')
+
+  provider.resume = async () => {
+    provider.resumes++
+    throw Object.assign(new Error('Unprocessable Entity'), {
+      status: 422,
+      body: { detail: [{ msg: 'Reasoning is mandatory for this endpoint and cannot be disabled.', type: 'input_value_error' }] },
+    })
+  }
+  await assert.rejects(
+    fixtureValue.broker.execute((await fixtureValue.journal.get(fixtureValue.task.taskId))!, input, 'op-recover-422'),
+    (error: unknown) => (error as { code?: string; retryable?: boolean }).code === 'LLM_PROVIDER_REJECTED' && (error as { retryable?: boolean }).retryable === false,
+  )
+  const saved = (await fixtureValue.journal.get(fixtureValue.task.taskId))!
+  assert.equal(saved.llmOperations![0]!.status, 'failed')
+  assert.equal(saved.llmBudget!.reservedMicros, 0)
+  assert.equal(saved.llmBudget!.status, 'active')
 })

@@ -112,3 +112,26 @@ test('permanent rename denial preserves the durable document and publishes no ev
   const disk = JSON.parse(await fs.readFile(path.join(value.root, 'journal.json'), 'utf8'))
   assert.equal(disk.tasks[0].state, 'queued'); assert.equal(disk.events[value.task.taskId].length, 0)
 })
+
+test('corrupt primary journal recovers from .bak without overwriting .bak and renames corrupt file', async (t) => {
+  const { root, journal, task } = await fixture()
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }))
+  await journal.create(task)
+  await journal.mutate(task.taskId, (entry) => { entry.state = 'running' }, { type: 'task.started', payload: {} })
+  const journalFile = path.join(root, 'journal.json')
+  const backupBefore = await fs.readFile(`${journalFile}.bak`, 'utf8')
+  const corruptPayload = '{"tasks": ['
+  await fs.writeFile(journalFile, corruptPayload, 'utf8')
+
+  const reopened = new AgentTaskJournal(journalFile, {
+    workspaceRoot: path.join(root, 'work'),
+    checkpointRoot: path.join(root, 'checkpoints'),
+  })
+  const restored = await reopened.get(task.taskId)
+  assert.equal(restored?.taskId, task.taskId)
+  const files = await fs.readdir(root)
+  const corruptCopy = files.find((name) => name.startsWith('journal.json.corrupt-'))
+  assert.ok(corruptCopy, 'corrupt primary should be preserved under .corrupt-*')
+  assert.equal(await fs.readFile(path.join(root, corruptCopy!), 'utf8'), corruptPayload)
+  assert.equal(await fs.readFile(`${journalFile}.bak`, 'utf8'), backupBefore)
+})

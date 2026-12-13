@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Generate from the scenario</title>
+  <desc id="desc">Ask Assistant to generate from a scenario. Review the selected model, references and media cost before generation starts on the canvas.</desc>
+  <rect width="640" height="360" rx="20" fill="#f6f7f8"/>
+  <g font-family="Arial, sans-serif" fill="#17181a">
+    <text x="28" y="43" font-size="20" font-weight="700">Assistant · Generate from the scenario</text>
+    <rect x="24" y="65" width="284" height="238" rx="12" fill="#fff" stroke="#d8dce1"/>
+    <text x="42" y="94" font-size="15" font-weight="700">Connected folder</text>
+    <text x="42" y="119" font-size="13" fill="#59616b">scenario.md · story and shot timing</text>
+    <rect x="42" y="141" width="248" height="51" rx="8" fill="#eef3f6"/>
+    <text x="55" y="171" font-size="13">Generate from the scenario.</text>
+    <text x="42" y="220" font-size="14" font-weight="700">Prepared generation prompts</text>
+    <text x="42" y="244" font-size="13" fill="#59616b">Selected model and settings retained.</text>
+    <text x="42" y="267" font-size="13" fill="#59616b">Missing inputs are shown for correction.</text>
+    <path d="M314 182h16m-7-6 7 6-7 6" fill="none" stroke="#59616b" stroke-width="2"/>
+    <rect x="338" y="65" width="278" height="238" rx="12" fill="#fff" stroke="#d8dce1"/>
+    <text x="356" y="94" font-size="15" font-weight="700">Review generation</text>
+    <text x="356" y="123" font-size="13">Model · settings · references</text>
+    <text x="356" y="150" font-size="13" fill="#59616b">Confirm the quoted media cost.</text>
+    <rect x="356" y="174" width="242" height="39" rx="8" fill="#fcebe6" stroke="#d33f21"/>
+    <text x="477" y="199" text-anchor="middle" font-size="14" font-weight="700" fill="#b5341c">Generate on canvas</text>
+    <rect x="356" y="232" width="242" height="47" rx="8" fill="#eaf7ef" stroke="#4a9b67"/>
+    <text x="477" y="260" text-anchor="middle" font-size="13" fill="#277044">Queued → generating → result</text>
+    <text x="320" y="335" text-anchor="middle" font-size="13" fill="#59616b">Media generation has its own quote, separate from the assistant budget.</text>
+  </g>
+</svg>

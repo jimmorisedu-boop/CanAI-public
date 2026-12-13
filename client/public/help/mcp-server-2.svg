@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Copy HTTP URL or stdio JSON config</title>
+  <desc id="desc">MCP connection format switcher with Streamable HTTP URL and Claude Desktop stdio JSON config.</desc>
+  <rect width="960" height="540" rx="28" fill="#f6f7f8"/>
+  <rect x="44" y="42" width="872" height="456" rx="18" fill="#ffffff" stroke="#d8dce0"/>
+  <text x="80" y="92" fill="#17181a" font-family="Arial, sans-serif" font-size="22" font-weight="600">MCP connection format</text>
+  <rect x="80" y="116" width="664" height="44" rx="10" fill="#edeff2" stroke="#d8dce0"/>
+  <rect x="86" y="122" width="180" height="32" rx="7" fill="#ffffff" stroke="#c7cdd2"/>
+  <text x="176" y="143" text-anchor="middle" fill="#17181a" font-family="Arial, sans-serif" font-size="14" font-weight="600">Cursor / HTTP</text>
+  <text x="380" y="143" text-anchor="middle" fill="#6b625b" font-family="Arial, sans-serif" font-size="14" font-weight="500">Antigravity</text>
+  <text x="610" y="143" text-anchor="middle" fill="#6b625b" font-family="Arial, sans-serif" font-size="14" font-weight="500">Claude Desktop (stdio)</text>
+  <rect x="80" y="182" width="664" height="46" rx="8" fill="#fbfcfc" stroke="#d8dce0"/>
+  <text x="100" y="210" fill="#17181a" font-family="monospace" font-size="16">http://127.0.0.1:8787/mcp</text>
+  <rect x="758" y="182" width="122" height="46" rx="8" fill="#d33f21"/>
+  <text x="819" y="210" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="14" font-weight="600">Copy URL</text>
+  <rect x="80" y="252" width="800" height="162" rx="10" fill="#f4f6f8" stroke="#d8dce0"/>
+  <text x="104" y="284" fill="#17181a" font-family="monospace" font-size="14">{</text>
+  <text x="120" y="308" fill="#17181a" font-family="monospace" font-size="14">"mcpServers": {</text>
+  <text x="136" y="332" fill="#17181a" font-family="monospace" font-size="14">"canai": { "url": "http://127.0.0.1:8787/mcp" }</text>
+  <text x="120" y="356" fill="#17181a" font-family="monospace" font-size="14">}</text>
+  <text x="104" y="380" fill="#17181a" font-family="monospace" font-size="14">}</text>
+  <rect x="80" y="432" width="184" height="40" rx="8" fill="#ffffff" stroke="#c7cdd2"/>
+  <text x="172" y="457" text-anchor="middle" fill="#17181a" font-family="Arial, sans-serif" font-size="14" font-weight="600">Copy JSON config</text>
+  <text x="284" y="457" fill="#6b625b" font-family="Arial, sans-serif" font-size="13">Switch to Claude Desktop (stdio) for claude_desktop_config.json</text>
+</svg>

@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { refsForAssistantMessage } from './assistantAsk.js'
+import {
+  approvedPlanExecutionText,
+  isApprovedPlanReplyAction,
+  planRequiresGenerationTarget,
+  planExecutionContextForAssistantMessage,
+  refsForAssistantMessage,
+} from './assistantAsk.js'
 import type { PromptChatMessage } from './promptChatTypes.js'
 
 // ⚠️ Кнопка «В строку» живёт в сообщении ПОМОЩНИКА, а вложения замораживаются
@@ -73,8 +79,74 @@ test('собственные вложения ответа остаются за
   assert.deepEqual(refsForAssistantMessage([own], own).map((r) => r.shapeId), ['свой'])
 })
 
+test('явно связанный вопрос без вложений не подменяется вложениями другого вопроса', () => {
+  const first: PromptChatMessage = { ...user('q-empty', []), text: 'video plan without refs' }
+  const later: PromptChatMessage = { ...user('q-later', ['later']) }
+  const answer: PromptChatMessage = { ...assistant('a-empty', first.id), assistantMode: 'plan' }
+  assert.deepEqual(refsForAssistantMessage([first, later, answer], answer), [])
+})
+
 test('вопроса без вложений и пустой ленты хватает, чтобы не упасть', () => {
   assert.deepEqual(refsForAssistantMessage([], assistant('a1', 'q1')), [])
   const messages = [user('q1', []), assistant('a1', 'q1')]
   assert.deepEqual(refsForAssistantMessage(messages, messages[1]!), [])
+})
+
+test('утверждённый медиаплан восстанавливает target и порядок вложений из сохранённого вопроса', () => {
+  const target = { kind: 'video' as const, modelId: 'video-model', params: { duration: 5, sound: false } }
+  const request: PromptChatMessage = {
+    ...user('q-video', ['first', 'last']),
+    text: 'Plan a video from these frames',
+    generationTarget: target,
+  }
+  const answer: PromptChatMessage = { ...assistant('a-video', request.id), assistantMode: 'plan' }
+  const context = planExecutionContextForAssistantMessage([request, answer], answer)
+  assert.equal(context?.originalText, request.text)
+  assert.equal(context?.approvedText, 'ответ')
+  assert.deepEqual(context?.refs.map((ref) => ref.shapeId), ['first', 'last'])
+  assert.deepEqual(context?.generationTarget, target)
+  const outgoing = approvedPlanExecutionText(context!, 'Execute the approved plan above.')
+  assert.ok(outgoing)
+  assert.match(outgoing, /Plan a video from these frames/u)
+  assert.match(outgoing, /\[Approved plan\]\nответ/u)
+  assert.match(outgoing, /\[Requested action\]\nExecute the approved plan above\./u)
+})
+
+test('старый план без media target не подменяется текущими настройками', () => {
+  const request = user('q-old', ['first', 'last'])
+  const answer: PromptChatMessage = { ...assistant('a-old', request.id), assistantMode: 'plan' }
+  const context = planExecutionContextForAssistantMessage([request, answer], answer)
+  assert.equal(context?.generationTarget, undefined)
+  assert.deepEqual(context?.refs.map((ref) => ref.shapeId), ['first', 'last'])
+})
+
+test('text-only plan does not retain an incidental image target', () => {
+  const request: PromptChatMessage = {
+    ...user('q-text-plan', []),
+    text: 'Составь список дел на завтра',
+    generationTarget: { kind: 'image', modelId: 'gpt-image-2', params: {} },
+  }
+  const answer: PromptChatMessage = { ...assistant('a-text-plan', request.id), assistantMode: 'plan' }
+  const context = planExecutionContextForAssistantMessage([request, answer], answer)
+  assert.equal(context?.generationTarget, undefined)
+})
+
+test('alternative reply actions are not treated as plan approval', () => {
+  assert.equal(isApprovedPlanReplyAction({ kind: 'reply', title: 'Run this plan', text: 'Execute the approved plan above.', mode: 'send' }), true)
+  assert.equal(isApprovedPlanReplyAction({ kind: 'reply', title: 'Выполнить план', text: 'Выполнить согласованный план.', mode: 'send' }), true)
+  assert.equal(isApprovedPlanReplyAction({ kind: 'reply', title: 'Show alternatives', text: 'Suggest two alternatives.', mode: 'send' }), false)
+})
+
+test('Cyrillic media wording still requires a saved target', () => {
+  const context = { originalText: 'Составь план ролика', approvedText: 'Сценарий', refs: [] }
+  const textOnly = { originalText: 'Составь список дел', approvedText: 'Список', refs: [] }
+  // The target gate is exercised by the execution surfaces; this unit test
+  // keeps the detector from regressing to ASCII-only \b boundaries.
+  assert.equal(planRequiresGenerationTarget(context), true)
+  assert.equal(planRequiresGenerationTarget(textOnly), false)
+})
+
+test('an oversized approved plan is rejected instead of silently truncated', () => {
+  const context = { originalText: 'request', approvedText: 'x'.repeat(11_990), refs: [] }
+  assert.equal(approvedPlanExecutionText(context, 'Execute the approved plan above.'), null)
 })

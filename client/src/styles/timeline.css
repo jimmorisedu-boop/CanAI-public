@@ -312,8 +312,6 @@
   background: var(--tl-panel-strong);
   border-color: rgba(255, 255, 255, 0.28);
 }
-
-.tl-btn:active:not(:disabled) { transform: translateY(1px); }
 .tl-btn:disabled { opacity: 0.44; cursor: default; }
 .tl-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -450,7 +448,7 @@
 }
 
 .tl-shelf.above-presets {
-  bottom: 60px;
+  bottom: 108px;
 }
 
 .tl-shelf-head {
@@ -635,40 +633,13 @@
   display: grid;
   width: min(240px, calc(100vw - 24px));
   overflow-y: auto;
-  padding: var(--space-1);
-  border: 1px solid var(--tl-line-strong);
-  border-radius: var(--radius-control);
-  background: var(--tl-panel);
-  color: var(--tl-ink);
-  box-shadow: var(--shadow-lg);
-}
-
-.tl-frame-menu button {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 36px;
-  padding: var(--space-2);
-  border: 0;
-  border-radius: var(--radius-compact);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
 
 .tl-frame-menu button svg { flex: none; }
-.tl-frame-menu button:hover:not(:disabled),
-.tl-frame-menu button:focus-visible { background: var(--tl-panel-strong); }
-.tl-frame-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.tl-frame-menu button:disabled { opacity: 0.46; cursor: default; }
-.tl-frame-menu button.danger { color: var(--tl-danger); }
 .tl-frame-menu-status { margin: 0; padding: var(--space-2); overflow-wrap: anywhere; color: var(--tl-muted); }
 
 @media (pointer: coarse) {
   .tl-frame-menu-trigger { width: 36px; height: 36px; }
-  .tl-frame-menu button { min-height: 44px; }
 }
 
 /* ── Двухэтажная дорожка клипа (Steering Law + Fitts's Law) ────────────── */
@@ -722,6 +693,34 @@
   display: flex;
   flex: none;
   align-items: center;
+  gap: 4px;
+}
+
+.tl-zoom-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--tl-line);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--tl-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-secondary);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tl-zoom-step:hover:not(:disabled) {
+  border-color: var(--tl-line-strong);
+  color: var(--tl-ink);
+}
+
+.tl-zoom-step:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .tl-zoom-pill {
@@ -797,6 +796,11 @@ button.tl-zoom-pill {
   font-variant-numeric: tabular-nums;
   line-height: 1;
   white-space: nowrap;
+}
+
+.tl-tick[data-edge='end'] .tl-tick-label {
+  left: auto;
+  right: 4px;
 }
 
 .tl-hover-ghost {
@@ -1336,7 +1340,7 @@ button.tl-zoom-pill {
   border: 0;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1280px) {
   .tl-montage-tools .tl-btn-label,
   .tl-transport-left .tl-btn-label {
     display: none;

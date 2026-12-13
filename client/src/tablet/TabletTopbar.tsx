@@ -5,12 +5,15 @@ import {
   IconCursor,
   IconExact,
   IconExport,
+  IconEye,
+  IconEyeOff,
   IconFit,
   IconHelp,
   IconImage,
   IconPlus,
   IconRedo,
   IconSettings,
+  IconSketch,
   IconSun,
   IconSound,
   IconTasks,
@@ -37,6 +40,9 @@ export interface TopbarState {
   exportCount?: number
   activeTasks: number
   multiSelect: boolean
+  drawing?: boolean
+  inkVisible?: boolean
+  hasInk?: boolean
   canUndo: boolean
   canRedo: boolean
   canEdit?: boolean
@@ -51,6 +57,8 @@ export interface TopbarActions {
   onRedo(): void
   onAdd(kind: 'image' | 'video' | 'audio' | 'text'): void
   onToggleSelect(): void
+  onToggleDraw?(): void
+  onToggleInkVisible?(): void
   onTasks(): void
   onExport(): void
   onExportSelected?(): void
@@ -101,7 +109,6 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
 
       <div className="tablet-topbar-actions">
         <div id="top-bar-participants-portal" style={{ display: 'contents' }} />
-        <div id="top-bar-workspace-portal" style={{ display: 'contents' }} />
         {state.canEdit !== false && <button
           type="button"
           className="ui-icon-btn tablet-icon"
@@ -146,6 +153,26 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
           onClick={actions.onToggleSelect}
         >
           <IconCursor size={20} /><span>{selectLabel}{state.multiSelect && state.selectionCount > 0 ? ` · ${state.selectionCount}` : ''}</span>
+        </button>}
+        {state.canEdit !== false && actions.onToggleDraw && <button
+          type="button"
+          className={`ui-btn quiet tablet-topbar-button tablet-topbar-draw ${state.drawing ? 'on' : ''}`}
+          aria-label={state.drawing ? t('Done') : t('Draw notes')}
+          title={state.drawing ? t('Done') : t('Draw notes')}
+          aria-pressed={Boolean(state.drawing)}
+          onClick={actions.onToggleDraw}
+        >
+          <IconSketch size={20} /><span>{state.drawing ? t('Done') : t('Draw')}</span>
+        </button>}
+        {(state.hasInk || state.inkVisible === false) && actions.onToggleInkVisible && <button
+          type="button"
+          className={`ui-icon-btn tablet-icon ${state.inkVisible === false ? 'on' : ''}`}
+          aria-label={state.inkVisible === false ? t('Show notes') : t('Hide notes')}
+          title={state.inkVisible === false ? t('Show notes') : t('Hide notes')}
+          aria-pressed={state.inkVisible === false}
+          onClick={actions.onToggleInkVisible}
+        >
+          {state.inkVisible === false ? <IconEyeOff size={20} /> : <IconEye size={20} />}
         </button>}
         <button
           type="button"

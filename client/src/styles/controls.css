@@ -30,6 +30,11 @@
    а где высота от содержимого — тот же пиксель отнимается снизу. */
 :root {
   --label-optical-lift: 1px;
+  --button-padding: var(--space-3);
+  --button-primary-padding: var(--space-4);
+  --menu-padding: var(--space-2);
+  --menu-item-height: var(--control-h-compact);
+  --control-disabled-opacity: 0.5;
 }
 
 /* ── Обычное действие ──────────────────────────────────────────────────── */
@@ -63,7 +68,7 @@
   justify-content: center;
   gap: var(--space-1);
   height: var(--control-h-compact);
-  padding: var(--label-optical-lift) 14px 0;
+  padding: var(--label-optical-lift) var(--button-padding) 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-solid);
@@ -110,7 +115,7 @@
 .confirm-actions button:disabled,
 .task-center-actions button:disabled,
 .billing-refresh-btn:disabled {
-  opacity: 0.5;
+  opacity: var(--control-disabled-opacity);
   cursor: default;
 }
 
@@ -127,7 +132,7 @@
   justify-content: center;
   gap: var(--space-1);
   height: var(--control-h-standard);
-  padding: var(--label-optical-lift) 18px 0;
+  padding: var(--label-optical-lift) var(--button-primary-padding) 0;
   border: 0;
   border-radius: var(--radius-control);
   background: var(--accent);
@@ -157,9 +162,6 @@
 .prompt-chat-inline-actions button,
 .prompt-chat-row-actions button,
 .prompt-chat-permanent button,
-.macro-lib-menu button,
-.project-menu button,
-.project-menu a,
 .face-threshold-popover button,
 .task-center-clear,
 .node-history-btn,
@@ -185,9 +187,6 @@
 .prompt-chat-inline-actions button:hover:not(:disabled),
 .prompt-chat-row-actions button:hover:not(:disabled),
 .prompt-chat-permanent button:hover:not(:disabled),
-.macro-lib-menu button:hover:not(:disabled),
-.project-menu button:hover:not(:disabled),
-.project-menu a:hover,
 .face-threshold-popover button:hover:not(:disabled),
 .task-center-clear:hover:not(:disabled),
 .node-history-btn:hover:not(:disabled),
@@ -243,7 +242,7 @@
 
 .ui-icon-btn:disabled,
 .icon-btn:disabled {
-  opacity: 0.45;
+  opacity: var(--control-disabled-opacity);
   cursor: default;
 }
 
@@ -255,6 +254,186 @@
 .macro-lib-act.danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
+}
+
+/* Action menus share a row. Form popovers and inline chat actions keep their
+   layout; touch targets grow without changing their labels or callbacks. */
+.project-menu,
+.gallery-sort-menu,
+.macro-lib-menu,
+.add-menu,
+.tl-frame-menu,
+.tablet-popover,
+.tablet-item-menu {
+  gap: var(--space-1);
+  padding: var(--menu-padding);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-md);
+}
+
+.project-menu button,
+.project-menu a,
+.gallery-sort-option,
+.macro-lib-menu button,
+.add-menu-item,
+.tl-frame-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  height: var(--menu-item-height);
+  min-height: var(--menu-item-height);
+  padding: var(--label-optical-lift) var(--space-3) 0;
+  border: 0;
+  border-radius: var(--radius-compact);
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--text-secondary);
+  font-weight: 400;
+  line-height: 1;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.project-menu button:hover:not(:disabled),
+.project-menu a:hover:not([aria-disabled='true']),
+.gallery-sort-option:hover:not(:disabled),
+.gallery-sort-option.is-active,
+.macro-lib-menu button:hover:not(:disabled),
+.add-menu-item:hover:not(:disabled),
+.tl-frame-menu button:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.gallery-sort-option[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.project-menu button.danger,
+.macro-lib-menu button.danger,
+.add-menu-item.danger,
+.tl-frame-menu button.danger {
+  color: var(--danger);
+}
+
+.project-menu button.danger:hover:not(:disabled),
+.macro-lib-menu button.danger:hover:not(:disabled),
+.add-menu-item.danger:hover:not(:disabled),
+.tl-frame-menu button.danger:hover:not(:disabled),
+.tablet-menu-item.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Native controls retain selected/busy content. Pressing changes tone, never
+   size or position. Disabled controls do not acquire hover/press feedback. */
+:root :is(button, [role='button']):is(:disabled, [aria-disabled='true']) {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
+}
+
+:root button:not(:disabled):not([aria-disabled='true']):active {
+  filter: brightness(0.92);
+}
+
+.ui-btn.primary:active:not(:disabled),
+.node-run-btn:active:not(:disabled),
+.node-upload-btn:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  :root { --menu-item-height: var(--control-h-emphasis); }
+}
+
+@media (max-width: 600px) {
+  /* Tooltip wrappers sit between the panel and its actions. Target the actual
+     action classes, not every nested button: export/task dialogs stay intact. */
+  .compact-overflow-panel > .ui-tooltip-host,
+  .compact-topbar-balance > .ui-tooltip-host,
+  .compact-topbar-tasks .task-center,
+  .compact-topbar-tasks .task-center-trigger,
+  .compact-topbar-tasks .task-center-trigger > .ui-tooltip-host {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .top-bar .compact-overflow-panel .settings-button,
+  .top-bar .compact-overflow-panel .theme-toggle-btn,
+  .top-bar .compact-overflow-panel .help-button,
+  .top-bar .compact-overflow-panel .share-topbar-button,
+  .top-bar .compact-overflow-panel .canvas-export-btn,
+  .top-bar .compact-overflow-panel .task-center-button,
+  .top-bar .compact-overflow-panel .fal-balance-btn {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: var(--control-h-emphasis);
+    padding: var(--label-optical-lift) var(--space-3) 0;
+    border: 0;
+    border-radius: var(--radius-compact);
+    background: transparent;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: var(--text-secondary);
+    line-height: 1.3;
+    text-align: left;
+    white-space: normal;
+  }
+
+  /* These icon-only actions already carry translated accessible names. Show
+     those same names in the compact menu without adding another click target. */
+  .compact-overflow-panel .task-center-button.idle::after,
+  .compact-overflow-panel .canvas-export-btn::after,
+  .compact-overflow-panel .fal-balance-btn::after {
+    content: attr(aria-label);
+  }
+
+  .compact-topbar-balance .fal-balance-val {
+    display: inline;
+    order: 1;
+    margin-left: auto;
+  }
+
+  .compact-topbar-tasks .task-center-trigger {
+    background: transparent;
+    border: 0;
+  }
+
+  .compact-topbar-tasks .task-center {
+    flex-direction: column;
+  }
+
+  .compact-topbar-tasks .task-center-stopall {
+    min-width: var(--control-h-emphasis);
+    min-height: var(--control-h-emphasis);
+  }
+
+  .top-bar .compact-overflow-panel .settings-button:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .theme-toggle-btn:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .help-button:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .share-topbar-button:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .canvas-export-btn:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .task-center-button:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .fal-balance-btn:hover:not(:disabled),
+  .top-bar .compact-overflow-panel .task-center-button[aria-expanded='true'],
+  .top-bar .compact-overflow-panel .canvas-export-btn[aria-expanded='true'] {
+    background: var(--surface-3);
+    color: var(--text);
+  }
 }
 
 /* ── Переключатель режимов ─────────────────────────────────────────────── */

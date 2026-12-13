@@ -29,7 +29,7 @@ const CHECK_STATUS_LABELS: Record<WorkspaceCheckStatus, string> = {
 export function isLocalProjectChecksGate(projectId?: string): boolean {
   if (!projectId) return false
   // Cloud and tablet bridges are deliberately read-only for this endpoint.
-  return !projectId.startsWith('cloud:') && !projectId.startsWith('tablet:')
+  return !projectId.startsWith('tablet:')
 }
 
 export function hasProjectChecks(message: PromptChatMessage): boolean {

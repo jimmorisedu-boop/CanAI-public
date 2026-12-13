@@ -100,6 +100,7 @@ continuityRouter.post('/board-presence', (req, res) => {
     device?: unknown
     action?: unknown
     visible?: unknown
+    claimFree?: unknown
   }
   const id = typeof body.project === 'string' && isSafeProjectId(body.project.trim())
     ? body.project.trim()
@@ -110,12 +111,23 @@ continuityRouter.post('/board-presence', (req, res) => {
     : null
   if (!clientId) return res.status(400).json({ error: 'Missing device' })
   const device = normalizeDeviceName(body.device)
-  if (body.action === 'claim') return res.json(claimBoard(id, clientId, device))
+  const local = res.locals.remoteTablet !== true
+  if (body.action === 'claim') return res.json(claimBoard(id, clientId, device, Date.now(), local))
   if (body.action === 'release') return res.json(releaseBoard(id, clientId))
   if (body.action === 'heartbeat' || body.action === undefined) {
     // Спрятанная вкладка отмечается тоже: держателем она быть перестаёт, но
     // доска у неё ОТКРЫТА — и серверная доставка не должна писать под ней.
-    return res.json(heartbeatBoard(id, clientId, device, Date.now(), body.visible !== false))
+    // Вкладка того же браузера без замка доски (клиентский boardTabLease)
+    // свободную доску не занимает — только отмечается.
+    return res.json(heartbeatBoard(
+      id,
+      clientId,
+      device,
+      Date.now(),
+      body.visible !== false,
+      local,
+      body.claimFree !== false,
+    ))
   }
   res.status(400).json({ error: 'Unknown action' })
 })

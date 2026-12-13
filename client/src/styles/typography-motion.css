@@ -218,7 +218,6 @@
 .add-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
 }
 .canvas-context-menu .add-menu-item {
   justify-content: flex-start;
@@ -321,20 +320,6 @@
     box-shadow 0.15s var(--ease-out),
     border-color 0.15s var(--ease-out),
     transform 0.32s var(--spring-ui);
-}
-.generate:not(:disabled):active,
-.gallery-new:not(:disabled):active,
-.node-run-btn:not(:disabled):active,
-.konva-tool-btn:active,
-.icon-btn:active,
-.asset-slot:active,
-.macros-inline-btn:not(:disabled):active,
-.tab:not(:disabled):active,
-.editor-close:not(:disabled):active,
-.billing-refresh-btn:not(:disabled):active,
-.project-menu button:active {
-  transform: scale(0.97);
-  transition-duration: 0.15s, 0.15s, 0.15s, 0.08s;
 }
 
 /* индикатор работающего макроса — мягкая пульсация (не спиннер) */

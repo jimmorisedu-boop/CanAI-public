@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CATALOG } from '../../../../packages/model-catalog/catalog.js'
 import { assistantActionChoices, assistantActionFormats, assistantActionModels, assistantActionTarget, withActionFormat } from './assistantActionModel.js'
-import { checkedActionReferences, parseAssistantActions, replyActionMode, type InspectBoardAction, type PrepareGenerationAction } from '../../../../packages/prompt-chat/actions.js'
+import { checkedActionReferences, parseAssistantActions, replyActionMode, type DownloadExternalLinksAction, type InspectBoardAction, type PrepareGenerationAction } from '../../../../packages/prompt-chat/actions.js'
 import { parsePromptChatResponse } from '../../../../packages/prompt-chat/response.js'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { AssistantActionCards } from './AssistantActionCards.js'
-import { prepareFolderReferences } from './folderActionClient.js'
-import { publishPreparedReferences } from './folderActionClient.js'
+import { AssistantActionCards, assertConfirmedGenerationOriginal } from './AssistantActionCards.js'
+import { AssistantProjectSources, formatSourceExcerpt } from '../../projects/workspace/AssistantProjectSources.js'
+import { prepareFolderReferences, previewFolderReference, publishPreparedReferences } from './folderActionClient.js'
 import { resolveBoardReferences } from './boardActionReferences.js'
 import { FolderImportCard, FolderReferenceGallery, placeFolderFiles } from './FolderImportCard.js'
 import { CanvasStore } from './konva/canvasStore.js'
@@ -164,6 +164,38 @@ test('invalid actions cannot traverse folders, duplicate files or invent executi
   assert.deepEqual(parseAssistantActions([{ kind: 'execute-command', title: 'Run', command: 'anything' }]), [])
   assert.deepEqual(parseAssistantActions([{ kind: 'reply', title: 'Alternative', text: 'Try another composition' }]), [{ kind: 'reply', title: 'Alternative', text: 'Try another composition' }])
 })
+
+test('multi-shot generation keeps sixteen independent cards while ancillary actions stay bounded', () => {
+  const cards = Array.from({ length: 16 }, (_, index) => ({
+    ...action,
+    title: `Shot ${index + 1}`,
+    prompt: `Independent shot ${index + 1} with its own composition and subject.`,
+  }))
+  const replies = Array.from({ length: 8 }, (_, index) => ({ kind: 'reply' as const, title: `Choice ${index + 1}`, text: `Review choice ${index + 1}` }))
+  const parsed = parseAssistantActions([...replies, ...cards])
+  assert.equal(parsed.filter(item => item.kind === 'prepare-generation').length, 16)
+  assert.equal(parsed.filter(item => item.kind === 'reply').length, 6)
+  assert.equal(parsed[0]?.kind, 'reply', 'the original action order stays readable')
+  assert.equal(parsed.at(-1)?.kind, 'prepare-generation')
+})
+test('generation cards retain validated original provenance and reject unresolved selections', () => {
+  const original = {
+    status: 'selected' as const,
+    asset: {
+      path: 'refs/product.png', kind: 'image' as const, checksum: 'a'.repeat(64), bytes: 1024, label: 'Product pack', sku: 'ACT-01',
+      source: { presentationPath: 'brief.pptx', archiveEntry: 'ppt/media/image1.png', slideNumbers: [2], presentationChecksum: 'b'.repeat(64), labels: ['packshot'] },
+    },
+  }
+  const parsed = parseAssistantActions([{ ...action, references: [{ path: 'refs/product.png', kind: 'image', role: 'Product original' }], original }])[0] as PrepareGenerationAction
+  assert.deepEqual(parsed.original, original)
+  const ambiguous = parseAssistantActions([{ ...action, original: { status: 'ambiguous', candidates: [original.asset, { ...original.asset, path: 'refs/product-2.png' }], question: 'Which pack?' } }])[0] as PrepareGenerationAction
+  assert.equal(ambiguous.original?.status, 'ambiguous')
+  assert.equal(parseAssistantActions([{ ...action, original: { status: 'not-found', question: 'Need the packshot' } }])[0]?.kind, 'prepare-generation')
+  assert.deepEqual(parseAssistantActions([{ ...action, original: { status: 'selected', asset: { ...original.asset, checksum: 'wrong' } } }]), [])
+  assert.doesNotThrow(() => assertConfirmedGenerationOriginal(parsed, [{ path: original.asset.path, kind: 'image', checksum: original.asset.checksum }]))
+  assert.throws(() => assertConfirmedGenerationOriginal(parsed, [{ path: original.asset.path, kind: 'image', checksum: 'c'.repeat(64) }]), /immutable references/)
+  assert.throws(() => assertConfirmedGenerationOriginal(ambiguous, []), /Which pack/)
+})
 test('compatible choices retain all nine references and the required ratio', () => {
   const choices = assistantActionModels(action, CATALOG)
   assert.ok(choices.length > 0)
@@ -200,6 +232,16 @@ test('known generation settings survive parsing and are applied instead of manua
   assert.equal(assistantActionTarget({ ...action, settings: { quality: 'high', width: 1536 } }, model)?.params.width, 1536)
   assert.equal(assistantActionTarget({ ...action, settings: { quality: 'imaginary' } }, model), null)
   assert.equal(assistantActionTarget({ ...action, settings: { width: 1537 } }, model), null)
+})
+test('model-specific settings like quality do not lock out switching to other image models', () => {
+  const gptProposal = { ...action, modelId: 'chatgpt-image-2', settings: { quality: 'high' } }
+  const choices = assistantActionChoices(gptProposal, CATALOG)
+  const nanoPro = choices.find(choice => choice.model.id === 'nano-banana-pro-edit')
+  const nano2 = choices.find(choice => choice.model.id === 'nano-banana-edit')
+  assert.ok(nanoPro?.target, 'Nano Banana Pro remains selectable despite GPT Image quality setting')
+  assert.equal(nanoPro?.refusal, null)
+  assert.equal('quality' in nanoPro!.target!.params, false)
+  assert.ok(nano2?.target, 'Nano Banana 2 remains selectable despite GPT Image quality setting')
 })
 test('adding folder references retains the chosen model family and its supported settings', () => {
   const base = CATALOG.find(model => model.kind === 'image' && model.pairId && model.id === 'nano-banana')!
@@ -348,4 +390,279 @@ test('a card that fixes a result opens on that result\'s model, and an unknown m
   const preferredOf = (action: PrepareGenerationAction) => assistantActionChoices(action, images, prior).filter(choice => choice.preferred).map(choice => choice.model.id)
   assert.deepEqual(preferredOf(parsed), [second!.id])
   assert.deepEqual(preferredOf({ ...parsed, modelId: 'no-such-model' }), [first!.id])
+})
+
+test('video cards with video references resolve videoPairId in assistantActionChoices', () => {
+  const models = CATALOG.filter(model => model.kind === 'video') as unknown as CatalogModel[]
+  const action: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Restyle clip',
+    prompt: 'Apply warm studio lighting to @1.',
+    mediaKind: 'video',
+    modelId: 'seedance-2',
+    references: [{ source: 'board', itemId: 'clip-1', kind: 'video', role: 'source clip' }],
+  }
+  const choices = assistantActionChoices(action, models)
+  const resolved = choices.find(choice => choice.model.id === 'seedance-2-refs')
+  assert.ok(resolved?.target, 'seedance-2 should resolve to videoPairId seedance-2-refs when video reference is attached')
+  assert.equal(resolved?.preferred, true)
+})
+
+test('blocked staged and ambiguous packaging cards still display reference disclosures, quiet independent buttons, and auto-opened picker', () => {
+  const portrait: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Portrait',
+    mediaKind: 'image',
+    prompt: 'Heroine casting portrait',
+    characterStage: 'portrait',
+    references: [],
+  }
+  const dependent: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Shot with product',
+    mediaKind: 'image',
+    prompt: 'Heroine holds packshot @1.',
+    characterStage: 'uses-portrait',
+    references: [{ path: 'refs/pack.png', kind: 'image', role: 'Packshot' }],
+  }
+  const independent: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Kitchen background',
+    mediaKind: 'image',
+    prompt: 'Sunny kitchen interior.',
+    characterStage: 'independent',
+    references: [{ path: 'refs/kitchen.png', kind: 'image', role: 'Room' }],
+    original: { status: 'ambiguous', candidates: [], question: 'Which original file?' },
+  }
+  const models = CATALOG.filter(model => model.kind === 'image') as unknown as CatalogModel[]
+  const html = renderToStaticMarkup(React.createElement(AssistantActionCards, {
+    projectId: 'p1',
+    conversationId: 'c1',
+    messageId: 'm1',
+    store: new CanvasStore(),
+    sources: [
+      { scope: 'folder', materialId: 'f1', title: 'refs/pack.png', revision: 1, checksum: 'a'.repeat(64) },
+      { scope: 'folder', materialId: 'f2', title: 'refs/kitchen.png', revision: 1, checksum: 'b'.repeat(64) },
+    ],
+    models,
+    actions: [portrait, dependent, independent],
+  }))
+  assert.match(html, /aria-label="Reference previews"/, 'reference gallery stays visible even while portrait approval or packaging is pending')
+  assert.match(html, /Choose the exact original packaging below before preparing this shot/)
+  assert.match(html, /class="ui-btn quiet"[^>]*>Prepare generation<\/button>/)
+
+  const pickerHtml = renderToStaticMarkup(React.createElement(AssistantProjectSources, {
+    projectId: 'p1',
+    previewFolderImages: true,
+    message: {
+      id: 'm2',
+      role: 'assistant',
+      text: '',
+      status: 'done',
+      reply: 'Choose packaging.',
+      createdAt: 1,
+      originalSelection: {
+        version: 1,
+        status: 'ambiguous',
+        query: 'packshot',
+        candidates: [{
+          path: 'deck.pptx/slides-2/image12.png',
+          kind: 'image',
+          checksum: 'a'.repeat(64),
+          bytes: 120,
+          label: 'image12.png',
+          sku: 'DY 260',
+          source: { presentationPath: 'deck.pptx', presentationChecksum: 'b'.repeat(64), sourcePath: 'deck.pptx', sourceChecksum: 'b'.repeat(64), archiveEntry: 'ppt/media/image12.png', slideNumbers: [2] },
+        }],
+      },
+    },
+  }))
+  assert.match(pickerHtml, /<details open="">/)
+  assert.match(pickerHtml, /DY 260 · image12\.png · Slide 2/)
+  assert.match(formatSourceExcerpt('Verified original PPTX image. Source deck.pptx; archive entry ppt/media/image12.png; slides 2.', (s, p) => s.replace('{0}', String(p?.[0] ?? '')).replace('{1}', String(p?.[1] ?? '')).replace('{2}', String(p?.[2] ?? ''))), /Verified original PPTX image · Source: deck\.pptx/)
+})
+
+test('unified reference row shows @1/@2 badges in one grid and hides Show cards on board without board refs', async () => {
+  const models = CATALOG.filter(model => model.kind === 'image') as unknown as CatalogModel[]
+  const portraitOnly: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Portrait only',
+    mediaKind: 'image',
+    prompt: 'Heroine casting portrait',
+    characterStage: 'portrait',
+    references: [],
+  }
+  const portraitHtml = renderToStaticMarkup(React.createElement(AssistantActionCards, {
+    projectId: 'local:p-unified',
+    conversationId: 'c1',
+    messageId: 'm1',
+    store: new CanvasStore(),
+    sources: [],
+    models,
+    actions: [portraitOnly],
+  }))
+  assert.doesNotMatch(portraitHtml, /Show cards on board/)
+
+  const folderOnly: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Folder only',
+    mediaKind: 'image',
+    prompt: 'Show bottle @1',
+    characterStage: 'uses-portrait',
+    references: [{ path: 'refs/bottle.png', kind: 'image', role: 'Packshot' }],
+  }
+  const folderHtml = renderToStaticMarkup(React.createElement(AssistantActionCards, {
+    projectId: 'local:p-unified',
+    conversationId: 'c1',
+    messageId: 'm2',
+    store: new CanvasStore(),
+    sources: [{ scope: 'folder', materialId: 'f1', title: 'refs/bottle.png', revision: 1, checksum: 'c'.repeat(64) }],
+    models,
+    actions: [folderOnly],
+  }))
+  assert.match(folderHtml, /class="assistant-ref-index"[^>]*>@1<\/span>/)
+  assert.doesNotMatch(folderHtml, /Show cards on board/)
+
+  const boardItem: CanvasItem = { id: 'hero1', kind: 'image', name: 'Hero', src: '/media/hero1.png', x: 0, y: 0, w: 300, h: 300 }
+  const store = new CanvasStore()
+  store.loadDoc({ version: 1, items: [boardItem], camera: { x: 0, y: 0, scale: 1 } })
+  const boardContext = withBoardContext({ text: '', sources: [] }, [boardItem], 'hero')
+  const mixed: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Mixed refs',
+    mediaKind: 'image',
+    prompt: 'Hold @1 next to @2',
+    references: [
+      { path: 'refs/bottle.png', kind: 'image', role: 'Packshot' },
+      { source: 'board', itemId: 'hero1', kind: 'image', role: 'Hero' },
+    ],
+  }
+  const mixedHtml = renderToStaticMarkup(React.createElement(AssistantActionCards, {
+    projectId: 'local:p-unified',
+    conversationId: 'c1',
+    messageId: 'm3',
+    store,
+    sources: [
+      { scope: 'folder', materialId: 'f1', title: 'refs/bottle.png', revision: 1, checksum: 'c'.repeat(64) },
+      ...boardContext.sources,
+    ],
+    models,
+    actions: [mixed],
+  }))
+  assert.equal((mixedHtml.match(/class="assistant-folder-reference-grid"/g) ?? []).length, 1)
+  assert.match(mixedHtml, /class="assistant-ref-index"[^>]*>@1<\/span>/)
+  assert.match(mixedHtml, /class="assistant-ref-index"[^>]*>@2<\/span>/)
+  assert.match(mixedHtml, /Show cards on board/)
+
+  const origFetch = globalThis.fetch
+  let fetches = 0
+  globalThis.fetch = (async () => {
+    fetches += 1
+    return new Response('png-bytes', { headers: { 'content-type': 'image/png' } })
+  }) as typeof fetch
+  try {
+    const ref = { path: 'refs/cache-test.png', kind: 'image' as const, role: 'Packshot', checksum: 'd'.repeat(64) }
+    const first = await previewFolderReference('local:p-cache', ref, new AbortController().signal)
+    const second = await previewFolderReference('local:p-cache', ref, new AbortController().signal)
+    assert.equal(fetches, 1)
+    assert.equal(await second.text(), await first.text())
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('assistantActionModels supports stripped video/audio models, bad aspect ratios, and regex-special previous formats', () => {
+  const videoOnlyModel = {
+    id: 'video-stripped',
+    name: 'Video stripped',
+    kind: 'video',
+    refs: true,
+    videoRefs: true,
+    params: [{ name: 'aspect_ratio', label: 'Aspect', widget: 'select', options: [{ value: '16:9', label: '16:9' }] }],
+  } as unknown as CatalogModel
+  const videoAction: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Animate clip',
+    mediaKind: 'video',
+    aspectRatio: '16:9',
+    prompt: 'Continue @1 smoothly',
+    references: [{ path: 'refs/clip.mp4', kind: 'video', role: 'Input video' }],
+  }
+  assert.equal(assistantActionModels(videoAction, [videoOnlyModel]).length, 1)
+
+  const audioOnlyModel = {
+    id: 'audio-stripped',
+    name: 'Audio stripped',
+    kind: 'audio',
+    refs: false,
+    inputModalities: ['audio'],
+    params: [],
+  } as unknown as CatalogModel
+  const audioAction: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Master track',
+    mediaKind: 'audio',
+    prompt: 'Clean up vocals @1',
+    references: [{ path: 'refs/voice.wav', kind: 'audio', role: 'Vocals' }],
+  }
+  assert.equal(assistantActionModels(audioAction, [audioOnlyModel]).length, 1)
+
+  const malformedRatioAction: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Bad ratio',
+    mediaKind: 'image',
+    aspectRatio: '16:0',
+    prompt: 'Hero frame',
+    references: [],
+  }
+  const squareModel = {
+    id: 'img-basic',
+    name: 'Img',
+    kind: 'image',
+    refs: false,
+    params: [{ name: 'aspect_ratio', label: 'Aspect', widget: 'select', options: [{ value: '1:1', label: '1:1' }] }],
+  } as unknown as CatalogModel
+  assert.equal(assistantActionTarget(malformedRatioAction, squareModel), null)
+
+  const regexPreviousAction: PrepareGenerationAction = {
+    kind: 'prepare-generation',
+    title: 'Special format',
+    mediaKind: 'image',
+    aspectRatio: '(16:9)+',
+    prompt: 'Render (16:9)+ key frame',
+    references: [],
+  }
+  const formatted = withActionFormat(regexPreviousAction, '4:3')
+  assert.equal(formatted.aspectRatio, '4:3')
+  assert.equal(formatted.prompt, 'Render 4:3 key frame')
+})
+
+test('download-external-links action validates IDs and renders confirmation checkboxes with preselected missing links', () => {
+  const validAction: DownloadExternalLinksAction = {
+    kind: 'download-external-links',
+    title: 'Download materials from brief links',
+    links: [
+      { id: 'link_aaaaaaaaaaaaaaaa', label: 'Картинки отдельно', host: 'drive.google.com', sourcePath: 'Brief.pptx', slide: 2 },
+      { id: 'link_bbbbbbbbbbbbbbbb', label: 'Пэкшоты от клиента', host: 'docs.yandex.ru', sourcePath: 'Brief.pptx', slide: 2, alreadyInFolder: 'Пэкшоты.pptx' },
+    ],
+  }
+  const parsed = parseAssistantActions([
+    validAction,
+    { kind: 'download-external-links', title: 'Bad id', links: [{ id: 'https://evil.com', label: 'x', host: 'evil.com' }] },
+  ])
+  assert.equal(parsed.length, 1)
+  assert.equal(parsed[0]!.kind, 'download-external-links')
+
+  const html = renderToStaticMarkup(React.createElement(AssistantActionCards, {
+    actions: parsed,
+    projectId: 'project01',
+    conversationId: 'chat01',
+    sources: [],
+    models: CATALOG,
+  }))
+  assert.match(html, /Картинки отдельно/)
+  assert.match(html, /Already in folder: Пэкшоты\.pptx/)
+  assert.match(html, /Yes, download to folder/)
+  const checkedCount = (html.match(/type="checkbox"[^>]*checked=""/g) ?? []).length
+  assert.equal(checkedCount, 1, 'only the missing external link is checked by default')
 })

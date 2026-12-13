@@ -105,7 +105,7 @@ export function useMediaPlayerHotkeys(options: {
         target.isContentEditable
       )
       if (isTyping) return
-      if (document.querySelector('.settings-backdrop')) return
+      if (document.querySelector('.settings-backdrop, [role="dialog"][aria-modal="true"]')) return
       if (getCompareSession()) return
       // не «есть ли цель», а «держит ли режим холст»: в презентации «холст»
       // (оверлей спрятан) плеер на доске обязан слушаться пробела и стрелок

@@ -50,6 +50,7 @@
     "workspace.list_checks",
     "workspace.run_check",
     "workspace.project_context",
+    "workspace.capture_image",
     "workspace.update_plan",
     "workspace.import_canvas",
     "workspace.stage_files",
@@ -68,7 +69,10 @@
     "workspace.stage_content_package",
     "generation.request",
     "review.request",
-    "workspace.edit_image_series"
+    "workspace.edit_image_series",
+    "workspace.list_board",
+    "workspace.list_models",
+    "workspace.list_macros"
   ],
   "connections": [
     {

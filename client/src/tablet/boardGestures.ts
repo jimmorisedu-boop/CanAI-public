@@ -1,4 +1,5 @@
 import { itemAabb, rectIntersects, type Bounds } from '../spaces/canvas/konva/geometry'
+import { hitTestInkItem } from '../spaces/canvas/konva/inkHitTest'
 import { snapMovingBoxes } from '../spaces/canvas/konva/snapMath'
 import type { CanvasItem, Placeholder } from '../spaces/canvas/konva/types'
 
@@ -180,9 +181,14 @@ export function snapDragToContent(
  * должен именно в него. Заглушки генерации участвуют наравне с объектами —
  * по ним тоже нажимают (отмена, «показать»).
  */
-export function hitTest(items: readonly Boxed[], world: Point): string | null {
+export function hitTest(items: readonly Boxed[], world: Point, scale = 1): string | null {
+  const tolerance = 12 / Math.max(0.15, scale)
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!
+    if ('kind' in item && item.kind === 'ink' && 'ink' in item && item.ink) {
+      if (hitTestInkItem(item as CanvasItem, world, tolerance)) return item.id
+      continue
+    }
     const box = boxOf(item)
     if (world.x >= box.x && world.x <= box.x + box.w && world.y >= box.y && world.y <= box.y + box.h) {
       return item.id

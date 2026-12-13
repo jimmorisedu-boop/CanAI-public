@@ -9,7 +9,7 @@ const files = {}
 // машинах одного и того же выпуска.
 const text = async (name) => (await readFile(new URL(name, root), 'utf8')).replace(/\r\n/g, '\n')
 for (const name of names) files[name] = createHash('sha256').update(await text(name)).digest('hex')
-const manifest = { schemaVersion: 1, revision: '2026-11-05.1', files }
+const manifest = { schemaVersion: 1, revision: '2026-12-09.2', files }
 const target = new URL('release.json', root)
 if (process.argv.includes('--check')) {
   const saved = JSON.parse(await readFile(target, 'utf8'))

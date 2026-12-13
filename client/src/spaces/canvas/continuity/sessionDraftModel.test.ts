@@ -10,6 +10,7 @@ import {
   draftRefToRef,
   isForeignDraft,
   refToDraftRef,
+  restoreSessionDraft,
   sameDraft,
 } from './sessionDraftModel'
 
@@ -128,4 +129,28 @@ test('одинаковые черновики распознаются как о
   const b = buildSessionDraft({ prompt: 'кот', kind: 'image' })
   assert.equal(sameDraft(a, b), true)
   assert.equal(sameDraft(a, buildSessionDraft({ prompt: 'пёс', kind: 'image' })), false)
+})
+
+test('настройки видео и модель возвращаются поверх текста помощника без затирания чата', () => {
+  const calls: string[] = []
+  restoreSessionDraft({
+    draft: { kind: 'video', modelId: 'seedance-2', params: { duration: '5', aspect_ratio: '16:9' } },
+    current: { prompt: 'черновик вопроса помощнику', kind: 'image', pane: 'assistant' },
+    target: {
+      setPrompt: (value) => calls.push(`prompt:${value}`),
+      applyKind: (value) => calls.push(`kind:${value}`),
+      setCount: (value) => calls.push(`count:${value}`),
+      chooseModel: (id, params, kind) => calls.push(`model:${kind}:${id}:${JSON.stringify(params)}`),
+      setManualRefs: () => calls.push('refs'),
+      setSelection: () => calls.push('selection'),
+    },
+    catalog: {
+      selectableId: (id) => id,
+      defaultModelId: () => 'kling-v3',
+    },
+  })
+  assert.deepEqual(calls, [
+    'kind:video',
+    'model:video:seedance-2:{"duration":"5","aspect_ratio":"16:9"}',
+  ])
 })

@@ -2,7 +2,7 @@
 <title id="title">Combined folder and canvas history</title><desc id="desc">Review task changes lists saved files and canvas object versions. Undo task changes both after checking for manual edits. A conflict preserves manual work; saved progress can resume after restart.</desc>
 <rect width="720" height="400" rx="18" fill="#f6f7f8"/>
 <g font-family="Arial, sans-serif" fill="#202124">
-<text x="24" y="35" font-size="19" font-weight="700">Assistant · Files · Use selection</text>
+<text x="24" y="35" font-size="19" font-weight="700">Assistant · Attach selection (paperclip)</text>
 <rect x="24" y="58" width="312" height="310" rx="10" fill="#fff" stroke="#d6d9dd"/>
 <text x="40" y="85" font-size="15" font-weight="700">Canvas</text>
 <rect x="42" y="108" width="112" height="104" rx="5" fill="#dbe8df" stroke="#d33f21" stroke-width="2"/>

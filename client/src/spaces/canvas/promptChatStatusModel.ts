@@ -16,6 +16,16 @@ export function promptChatCollapsedLabel(
   return null
 }
 
+/**
+ * A cancelled request keeps its job in the server's active set until the
+ * cancellation acknowledgement is delivered.  Do not let the user submit a
+ * paid retry into that short-lived window: the server correctly rejects it as
+ * another response already being in flight.
+ */
+export function promptChatRetryDisabled(message: PromptChatMessage): boolean {
+  return message.status === 'cancelled' && message.error === 'Stopping…'
+}
+
 export interface PromptChatEcho {
   // что показать одной строкой над промпт-баром
   text: string
@@ -44,7 +54,9 @@ export function promptChatEcho(
   if (latest.status === 'error') {
     return { text: systemErrorMessage(latest.error, "Failed to get response"), tone: 'error', total }
   }
-  if (latest.status === 'cancelled') return { text: "Stopped", tone: 'error', total }
+  if (latest.status === 'cancelled') {
+    return { text: latest.error === 'Stopping…' ? 'Stopping…' : 'Stopped', tone: 'error', total }
+  }
 
   const reply = (latest.reply || latest.text || '').trim()
   const promptsCount = latest.prompts?.length ?? 0

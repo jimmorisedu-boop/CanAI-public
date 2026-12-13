@@ -6,6 +6,7 @@ import {
   aspectForRefs,
   defaultModelId,
   rememberPromptAspectSession,
+  restorePromptAspectSession,
 } from './modelAspect'
 import { chooseDockModel, chosenModelParams } from './modelChoice'
 import { reconcileModelParams } from './modelParamContract'
@@ -32,7 +33,7 @@ export function useModelSelection(input: {
   hasMediaRefs: boolean
   // состав медиа-референсов; его СМЕНА и переключает пропорции
   mediaRefKey: string
-  // На десктопе пропорции начинаются с «Авто» и живут только текущую сессию.
+  // Десктоп использует формат доски или последнее предпочтение вкладки.
   promptAspectSession?: boolean
   virtualAspectAuto?: boolean
   /**
@@ -51,6 +52,7 @@ export function useModelSelection(input: {
   const [modelId, setModelId] = useState<string | null>(() => autoEnabled ? AUTO_MODEL_ID : null)
   const [params, setParams] = useState<Record<string, unknown>>({})
   const previousMediaRefKey = useRef(mediaRefKey)
+  const restoredChoiceRef = useRef<{ modelId: string; params: Record<string, unknown> } | null>(null)
 
   const smartSelection = smartAuto
     ? selectSmartModel({
@@ -76,6 +78,12 @@ export function useModelSelection(input: {
   // сменилась модель — подтягиваем её запомненные настройки и правим пропорции
   useEffect(() => {
     if (!effModel?.id) return
+    const pendingRestore = restoredChoiceRef.current
+    if (pendingRestore && pendingRestore.modelId === effModel.id) {
+      restoredChoiceRef.current = null
+      setParams(pendingRestore.params)
+      return
+    }
     const saved = loadSavedModelParams()
     const savedForModel =
       saved[effModel.id] ?? (effModel.pairId ? saved[effModel.pairId] : undefined) ?? {}
@@ -159,13 +167,19 @@ export function useModelSelection(input: {
           const model = models.find((item) => item.id === id) ?? null
           return { model, params: chosenModelParams(model, saved, restoredParams, paramOptions) }
         })()
-    // A restored setup explicitly carries its aspect; it must win over an older session preference.
-    if (promptAspectSession && restoredParams && ('aspect_ratio' in restoredParams || 'aspect' in restoredParams)) {
-      rememberPromptAspectSession(choice.model, choice.params, virtualAspectAuto && hasMediaRefs)
-    }
-    setParams(promptAspectSession
+    if (promptAspectSession) restorePromptAspectSession(models, restoredParams)
+    const nextParams = promptAspectSession
       ? applyPromptAspectSession(choice.model, choice.params, virtualAspectAuto && hasMediaRefs)
-      : choice.params)
+      : choice.params
+    if (restoredParams && choice.model?.id) {
+      restoredChoiceRef.current = { modelId: choice.model.id, params: nextParams }
+      const transient = promptAspectSession ? ['aspect_ratio', 'aspect'] : []
+      saveModelParams(choice.model.id, nextParams, transient)
+      if (choice.model.pairId) saveModelParams(choice.model.pairId, nextParams, transient)
+    } else {
+      restoredChoiceRef.current = null
+    }
+    setParams(nextParams)
   }
 
   // выбор модели руками из списка; черновик сеанса приносит ещё параметры и

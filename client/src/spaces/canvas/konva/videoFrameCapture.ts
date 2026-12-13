@@ -33,16 +33,26 @@ export const CAPTURE_CX = MUTE_CX + VIDEO_FRAME_CAPTURE_SIZE
  * ⚠️ Кадр встаёт размером клипа на доске (см. `startLocalWork`): клип можно
  * растянуть как угодно, и кадр обязан быть в том же масштабе.
  */
+function captureAbortError(): Error {
+  const error = new Error('Frame capture canceled')
+  error.name = 'AbortError'
+  return error
+}
+
 export async function captureFrameToCanvas(
   store: CanvasStore,
   video: { id: string },
   produce: () => Promise<{ blob: Blob; width: number; height: number; name: string }>,
-  upload: (file: File) => Promise<{ assetId?: string; assetRevision?: number; assetChecksum?: string; url: string; mime: string }>,
+  upload: (file: File, signal?: AbortSignal) => Promise<{ assetId?: string; assetRevision?: number; assetChecksum?: string; url: string; mime: string }>,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  if (signal?.aborted) throw captureAbortError()
   const work = startLocalWork(store, { label: 'Capturing frame…', anchorId: video.id })
   try {
     const { blob, name, width, height } = await produce()
-    const uploaded = await upload(new File([blob], name, { type: blob.type || 'image/png' }))
+    if (signal?.aborted) throw captureAbortError()
+    const uploaded = await upload(new File([blob], name, { type: blob.type || 'image/png' }), signal)
+    if (signal?.aborted) throw captureAbortError()
     await work.done({ url: uploaded.url, mime: uploaded.mime, assetId: uploaded.assetId, assetRevision: uploaded.assetRevision, assetChecksum: uploaded.assetChecksum, width, height }, name)
     store.select(video.id)
     return store.getItems().find((item) => item.src === uploaded.url)?.id ?? null

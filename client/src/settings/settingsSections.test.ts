@@ -36,6 +36,8 @@ test('неизвестный раздел не роняет окно, а отк�
   assert.equal(resolveSettingsSection(null), DEFAULT_SETTINGS_SECTION)
   assert.equal(isSettingsSection('assistant'), false)
   assert.equal(resolveSettingsSection('assistant'), DEFAULT_SETTINGS_SECTION)
+  assert.equal(isSettingsSection('agents'), false)
+  assert.equal(resolveSettingsSection('agents'), DEFAULT_SETTINGS_SECTION)
 })
 
 // ⚠️ Раздел, объявленный в списке, но не нарисованный в окне, недостижим — а

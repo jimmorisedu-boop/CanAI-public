@@ -95,12 +95,23 @@ if (-not $Yes) {
 
 # 2. Обе версии обязаны стоять: копировать из-под работающего сервера нельзя —
 # он пишет доску прямо в этот момент, и копия вышла бы с дырой.
-foreach ($folder in @($old, $here)) {
-    $stopScript = Join-Path $folder 'stop.ps1'
-    if (-not (Test-Path -LiteralPath $stopScript -PathType Leaf)) { continue }
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $stopScript | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        Stop-Migration "CanAI in $folder could not be stopped. Close its window and run the copy again."
+$ownStopScript = Join-Path $here 'stop.ps1'
+if (Test-Path -LiteralPath $ownStopScript -PathType Leaf) {
+    $previousDataDir = $env:CANAI_DATA_DIR
+    try {
+        foreach ($target in @(
+            @{ Folder = $old; DataDir = $oldData },
+            @{ Folder = $here; DataDir = (Join-Path $here 'server\data') }
+        )) {
+            $env:CANAI_DATA_DIR = $target.DataDir
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ownStopScript | Out-Host
+            if ($LASTEXITCODE -ne 0) {
+                Stop-Migration "CanAI in $($target.Folder) could not be stopped. Close its window and run the copy again."
+            }
+        }
+    } finally {
+        if ($null -eq $previousDataDir) { Remove-Item Env:CANAI_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:CANAI_DATA_DIR = $previousDataDir }
     }
 }
 

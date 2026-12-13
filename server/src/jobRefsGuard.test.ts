@@ -20,8 +20,9 @@ test('новая задача с роликом к модели без роли�
   process.env.CANAI_DATA_DIR = dataDir
   process.env.CANAI_ENV_FILE = path.join(dataDir, 'missing.env')
   process.env.CANAI_MOCK = '1'
-  const [{ jobs }, runner, guard, { apiRouter }] = await Promise.all([
+  const [{ jobs }, runner, guard, { apiRouter }, { resolveForRefs }, { ffmpegBinary }] = await Promise.all([
     import('./jobs.js'), import('./runner.js'), import('./jobRefsGuard.js'), import('./routes.js'),
+    import('./modelRefLimits.js'), import('./ffmpegTools.js'),
   ])
   const app = express()
   app.use(express.json())
@@ -54,8 +55,17 @@ test('новая задача с роликом к модели без роли�
 
   await t.test('своя семья по-прежнему работает: Seedance с роликом уходит «по референсам»', async () => {
     const job = jobs.create('video', 'танец', [image, video], 'seedance-2', {})
+    assert.equal(guard.newJobRefsRefusal(job, job.refs), null)
+    assert.equal(resolveForRefs(job.model, job.kind, job.refs).endpoint, 'bytedance/seedance-2.0/reference-to-video')
     await runner.runJob(job)
-    assert.equal(job.status, 'done', job.error)
+    if (await ffmpegBinary.locate()) {
+      assert.equal(job.status, 'done', job.error)
+    } else {
+      // На чистом окружении без ffmpeg мок видео доходит до requireFfmpeg() уже
+      // после прохождения newJobRefsRefusal и resolveForRefs.
+      assert.equal(job.status, 'error')
+      assert.match(job.error ?? '', /Video processing component is not installed/u)
+    }
   })
 
   await t.test('маршрут /generate называет настоящую причину, а не «Parameters do not match»', async () => {

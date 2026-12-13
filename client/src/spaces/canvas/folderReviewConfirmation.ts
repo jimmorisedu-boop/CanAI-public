@@ -24,10 +24,27 @@ export function workspaceContinuationConfirmation(quote: WorkspaceBudgetQuote): 
 
 export function assistantCostConfirmation(estimate: PromptChatEstimate): ConfirmRequest {
   const price = estimate.costUsd?.toFixed(3) ?? '…'
-  if (estimate.workspaceAgent) return {
-    title: t('Run a file task for ~${0}?', { 0: price }),
+  if (estimate.workspaceAgent) {
+    // Folder-image discovery is metadata-only until the person approves this
+    // quote. Show the exact selected paths when bytes will be transferred;
+    // ambiguous matches stay a clarification, not a hidden attachment.
+    const folderImages = estimate.workspaceAgent.folderImages ?? []
+    const candidates = estimate.workspaceAgent.folderImageCandidates ?? []
+    const folderImageRows: [string, string][] = folderImages.length
+      ? [[t('Folder image references'), `${folderImages.length}: ${folderImages.map(image => image.path).join(', ')}`]]
+      : estimate.workspaceAgent.folderImageSelection === 'ambiguous' && candidates.length
+        ? [[t('Folder image candidates'), String(candidates.length)]]
+        : []
+    const folderImageDisclosure = folderImages.length
+      ? t('Only the listed folder image files are sent to the selected image-capable model after this consent. The originals stay in place. Reusing them for generation needs a separate approved media action.')
+      : estimate.workspaceAgent.folderImageSelection === 'ambiguous'
+        ? t('No folder image is sent yet. Name a visible image path or answer Assistant’s question before approving a visual inspection.')
+        : ''
+    return {
+      title: t('Run a file task for ~${0}?', { 0: price }),
     rows: [
       [t(estimate.workspaceAgent.packageCycle?'Maximum preparation calls':'Maximum model calls'), String(estimate.workspaceAgent.maxCalls)],
+      ...folderImageRows,
       ...(estimate.workspaceAgent.packageCycle?[[t('Maximum visual checks'),String(estimate.workspaceAgent.packageCycle.maxVisualCalls)],[t('Maximum automatic repairs'),String(estimate.workspaceAgent.packageCycle.maxRepairs)],[t('Visual and repair model'),estimate.workspaceAgent.packageCycle.modelName],[t('Total task cost cap'),'$'+(estimate.workspaceAgent.packageCycle.maxCostMicros/1_000_000).toFixed(4)]] as [string,string][]:[]),
       ...(estimate.workspaceAgent.contentPackage?[[t('Content package images'),String(estimate.workspaceAgent.contentPackage.items.length)],[t('Formats'),estimate.workspaceAgent.contentPackage.formats.join(', ')],[t('New image generations'),'0']] as [string,string][]:[]),
       ...(estimate.workspaceAgent.imageSeries ? [...(estimate.workspaceAgent.imageSeries.materialRevision?[[t('Material to revise'),estimate.workspaceAgent.imageSeries.materialRevision.path],...(estimate.workspaceAgent.imageSeries.materialRevision.caption?[[t('Linked caption'),estimate.workspaceAgent.imageSeries.materialRevision.caption.path]]:[])]:[]),[t('Image preview model'),estimate.workspaceAgent.imageSeries.items[0]!.modelName],[t('Maximum paid image previews'),String(estimate.workspaceAgent.imageSeries.items.length)],[t(estimate.workspaceAgent.imageSeries.materialRevision?'Image preview cost':'Total series preview price'),`$${(estimate.workspaceAgent.imageSeries.estimateMicros/1_000_000).toFixed(3)}`]] as [string,string][] : []),
@@ -37,7 +54,9 @@ export function assistantCostConfirmation(estimate: PromptChatEstimate): Confirm
       ...(estimate.workspaceAgent.draftEnabled ? [[t('Results'), t('Private draft · review before applying')]] as [string,string][] : estimate.workspaceAgent.canvasOutput ? [[t('Results'), t('Connected folder and original canvas')]] as [string,string][] : []),
       ...(estimate.workspaceAgent.checksEnabled ? [[t('Maximum project checks'), String(estimate.workspaceAgent.maxCheckRuns ?? 6)] as [string,string]] : []),
     ],
-    detail: estimate.workspaceAgent.packageCycle
+    detail: [
+      folderImageDisclosure,
+      estimate.workspaceAgent.packageCycle
       ? t('This allowance covers private preparation, visual review of original and proposed images, and limited automatic repairs of materials with findings. Each new visual check sends two images to the displayed model. No new image generation is included. Pause and restart retain paid requests. Review the complete result before manual Apply.')
       : estimate.workspaceAgent.contentPackage?.edit?.targets
       ? t('Package revisions update all selected variants and captions together with one manifest and ZIP. Review each framing and caption before Apply. Other materials and manual changes are protected; no image generation is included.')
@@ -60,7 +79,9 @@ export function assistantCostConfirmation(estimate: PromptChatEstimate): Confirm
       : estimate.workspaceAgent.checksEnabled
       ? t('This task may run existing test and build scripts in the project folder with your user permissions. Scripts may create files. Relevant file contents and bounded check output go to the selected model provider. No dependency installation is included.')
       : t('Assistant can search, read and save text files in the connected project folder. Relevant file contents are sent to the selected model provider. The estimate covers the limited multi-step task; images and videos require separate approval.'),
+    ].filter(Boolean).join(' '),
     confirmLabel: t('Run file task · ~${0}', { 0: price }),
+    }
   }
   const review = estimate.mediaReview
   if (!review) return {

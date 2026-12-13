@@ -72,6 +72,8 @@ function positiveNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
 }
 
+const roundMicros = (value: number): number => Math.round(value * 1_000_000) / 1_000_000
+
 function apiPricingUrl(endpoint: string): string {
   return `${API_ORIGIN}/v1/models/pricing?endpoint_id=${encodeURIComponent(endpoint)}`
 }
@@ -173,7 +175,7 @@ function estimateMediaAmount(model: CatalogModel, pricing: MediaPricing, input: 
   const references = input.refs.filter(ref => ref.kind !== 'text').length
   const referenceCost = references * (pricing.perReferenceUsd ?? 0)
     + Math.max(0, references - 1) * (pricing.additionalReferenceUsd ?? 0)
-  return Math.round((rate * units + referenceCost) * 1_000_000) / 1_000_000
+  return roundMicros(rate * units + referenceCost)
 }
 
 function unitPrice(
@@ -187,8 +189,9 @@ function unitPrice(
   const unit = rawUnit === 'images' ? 'image' : rawUnit === 'seconds' ? 'second' : rawUnit
   const currency = typeof row.currency === 'string' ? row.currency.trim().toUpperCase() : ''
   if (!amount || currency !== 'USD') return null
+  const endpoint = normalizeEndpoint(model.endpoint)
   if ((unit === 'megapixel' || unit === 'megapixels') && model.kind === 'image'
-    && normalizeEndpoint(model.endpoint) === 'krea/v3/edit') {
+    && endpoint === 'krea/v3/edit') {
     // Krea bills output + inputs (each input is capped at output size), with
     // 1 MP = 1024² pixels. Use the documented maximum output area so auto size
     // and replacement references remain covered without inspecting user media.
@@ -201,6 +204,36 @@ function unitPrice(
       byParam: { name: 'reasoning_level', usd: { low: outputCost, medium: outputCost, high: outputCost + 5 * amount } },
     }
     const note = `Krea megapixel upper estimate at $${amount}/MP (1 MP = 1024×1024 pixels): up to 4,220,160 output pixels plus the same allowance per reference; high reasoning adds 5 MP. Actual fal usage can be lower.`
+    return {
+      display: { sourceUrl, note, amountUsd: estimateMediaAmount(model, pricing, input), approximate: true, unit: 'image' },
+      persist: { pricing, sourceUrl, pricingNote: note },
+    }
+  }
+  if ((unit === 'unit' || unit === 'units') && model.kind === 'image'
+    && (endpoint === 'bytedance/seedream/v5.5/edit' || endpoint === 'bytedance/seedream/v5.5/text-to-image')) {
+    // Seedream 5.5 bills 1.0 unit at 1K/1.5K (<= 2,610,000 pixels) and 1.35 units
+    // at 2K (> 2,610,000 pixels); Edit also charges 0.4 units per input image per output.
+    // https://fal.ai/models/bytedance/seedream/v5.5/edit
+    const isEdit = endpoint === 'bytedance/seedream/v5.5/edit'
+    const lowResCost = roundMicros(amount)
+    const highResCost = roundMicros(amount * 1.35)
+    const perReferenceUsd = isEdit ? roundMicros(amount * 0.4) : undefined
+    const pricing: MediaPricing = {
+      unit: 'image',
+      usd: highResCost,
+      ...(perReferenceUsd ? { perReferenceUsd } : {}),
+      byParam: {
+        name: 'image_size',
+        usd: {
+          auto_1K: lowResCost,
+          'auto_1.5K': lowResCost,
+          auto_2K: highResCost,
+        },
+      },
+    }
+    const note = isEdit
+      ? `Seedream 5.5 billing at $${lowResCost}/unit: $${lowResCost} at auto_1K/auto_1.5K (up to 2,610,000 pixels), $${highResCost} at auto_2K or named presets (upper estimate), plus $${perReferenceUsd} per input image per output.`
+      : `Seedream 5.5 billing at $${lowResCost}/unit: $${lowResCost} at auto_1K/auto_1.5K (up to 2,610,000 pixels), $${highResCost} at auto_2K or named presets (upper estimate).`
     return {
       display: { sourceUrl, note, amountUsd: estimateMediaAmount(model, pricing, input), approximate: true, unit: 'image' },
       persist: { pricing, sourceUrl, pricingNote: note },

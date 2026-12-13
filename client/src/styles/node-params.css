@@ -215,6 +215,8 @@
 
 .param-controls.compact .param-input {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
   height: 100%;
   width: auto;
   background: transparent;
@@ -227,7 +229,7 @@
   color: var(--text-2);
   cursor: pointer;
   transition: color 0.15s;
-  line-height: 1;
+  line-height: normal;
 }
 
 .param-controls.compact .param-input:hover,

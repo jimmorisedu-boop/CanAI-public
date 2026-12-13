@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+<title id="title">Choose an Assistant profile on a tablet</title>
+<desc id="desc">Select a profile while another choice is saving. The latest successful choice remains active after saving and reloading.</desc>
+<rect width="960" height="540" rx="16" fill="#f6f7f8"/>
+<g font-family="Arial,sans-serif" fill="#17181a">
+<text x="40" y="52" font-size="24" font-weight="600">Choose who answers</text>
+<rect x="40" y="84" width="880" height="400" rx="16" fill="#fff" stroke="#d5d8de"/>
+<text x="72" y="132" font-size="22" font-weight="600">Assistant</text>
+<text x="72" y="172" font-size="16" fill="#646871">Select a profile</text>
+<rect x="72" y="200" width="220" height="60" rx="10" fill="#f6f7f8" stroke="#d5d8de"/>
+<text x="182" y="237" font-size="18" text-anchor="middle">Universal</text>
+<rect x="316" y="200" width="220" height="60" rx="10" fill="#f6f7f8" stroke="#d5d8de"/>
+<text x="426" y="237" font-size="18" text-anchor="middle">Writer</text>
+<rect x="560" y="200" width="288" height="60" rx="10" fill="#fceee9" stroke="#d33f21" stroke-width="2"/>
+<text x="704" y="237" font-size="18" font-weight="600" text-anchor="middle">Art director · Selected</text>
+<path d="M426 280v24h278v-24" fill="none" stroke="#d33f21" stroke-width="3"/>
+<text x="72" y="360" font-size="20" font-weight="600">Your latest choice stays selected</text>
+<text x="72" y="400" font-size="17" fill="#646871">You can choose another profile while the first choice is saving.</text>
+<text x="72" y="432" font-size="17" fill="#646871">After saving, reloading keeps the same profile.</text>
+</g></svg>

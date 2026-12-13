@@ -151,4 +151,12 @@ test('PATCH /api/projects/:id обновляет только допустимы
   assert.equal((await patch({ pinned: 'yes' })).status, 400)
   assert.equal((await patch({ name: '   ' })).status, 400)
   assert.equal((await patch({ unknown: true })).status, 400)
+
+  const listRes = await fetch(`${base}/api/projects`)
+  assert.equal(listRes.status, 200)
+  assert.match(listRes.headers.get('cache-control') ?? '', /no-store/u)
+
+  const projRes = await fetch(`${base}/api/project?project=${encodeURIComponent(project.id)}`)
+  assert.equal(projRes.status, 200)
+  assert.match(projRes.headers.get('cache-control') ?? '', /no-store/u)
 })

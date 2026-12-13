@@ -6,6 +6,7 @@ import test from 'node:test'
 import { WorkspaceDocuments, DocumentError } from '../../packages/document-analysis/documents.js'
 import { DOCUMENT_PARSER_VERSION } from '../../packages/document-analysis/types.js'
 import { ProjectWorkspaceRepository } from './projectWorkspace.js'
+import { publishExtractedDocument } from './workspaceDocuments.js'
 
 test('immutable documents, restart recovery, idempotent publishing and recoverable analysis failures', async t => {
   const owner = fileURLToPath(new URL('../../artifacts/.tmp/', import.meta.url))
@@ -74,4 +75,67 @@ test('immutable documents, restart recovery, idempotent publishing and recoverab
   await assert.rejects(restarted.add('board01', 'local', 'fake.png', Buffer.from('not an image')), /Choose PDF/)
   await fs.writeFile((await restarted.original('board01', uploaded.id)).file, 'tampered')
   await assert.rejects(restarted.original('board01', uploaded.id), /original document changed/)
+})
+
+test('legacy document backfill reuses existing material without requestId reuse conflict', async t => {
+  const owner = fileURLToPath(new URL('../../artifacts/.tmp/', import.meta.url))
+  await fs.mkdir(owner, { recursive: true })
+  const root = await fs.mkdtemp(path.join(owner, 'workspace-documents-backfill-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+  const repository = new ProjectWorkspaceRepository({ dataRoot: path.join(root, 'data') })
+  const wait = async (store: WorkspaceDocuments, id: string, state: string) => {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const value = await store.get('board01', id)
+      if (value.state === state) return value
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.fail(`Document did not reach ${state}`)
+  }
+  const bytes = Buffer.from('%PDF-1.4\nlegacy backfill source')
+  let forceFail = false
+  let customText: string | null = 'Legacy header format'
+  const options = {
+    root: path.join(root, 'documents'),
+    packageJson: fileURLToPath(new URL('../package.json', import.meta.url)),
+    analyze: async () => {
+      if (forceFail) throw new Error('temporary read failure')
+      return {
+        parserVersion: DOCUMENT_PARSER_VERSION,
+        pages: [{ page: 1, method: 'text' as const, text: 'Legacy extracted body', hasImage: true }],
+      }
+    },
+    publish: (document: Parameters<typeof publishExtractedDocument>[1], text: string) => (
+      publishExtractedDocument(repository, document, customText ?? text)
+    ),
+  }
+  const service = new WorkspaceDocuments(options)
+  t.after(() => service.dispose())
+  const doc = await service.add('board01', 'local', 'Brief.pdf', bytes)
+  const docId = doc.id
+  customText = `# Brief.pdf\n\nOriginal document: ${docId} · Parser: local-pdf-ocr-v1 · SHA-256: ${doc.checksum}\n\n## Page 1 (text)\n\nLegacy extracted body\n`
+  const ready = await wait(service, docId, 'ready')
+  assert.ok(ready.materialId)
+  const initialMaterials = (await repository.get('board01')).materials
+  assert.equal(initialMaterials.length, 1)
+
+  // Case 1: retry when document.materialId is already populated and new documentText() format differs.
+  customText = null
+  const documentFile = path.join(options.root, 'board01', docId, 'document.json')
+  const legacySaved = { ...ready }
+  delete (legacySaved as { pagePreviews?: number[] }).pagePreviews
+  await fs.writeFile(documentFile, JSON.stringify({ ...legacySaved, state: 'error', error: 'previous error' }))
+  await service.retry('board01', docId)
+  const retriedWithMaterialId = await wait(service, docId, 'ready')
+  assert.equal(retriedWithMaterialId.materialId, ready.materialId)
+  assert.equal((await repository.get('board01')).materials.length, 1)
+
+  // Case 2: crash recovery after canonical publish when document.materialId was not yet saved and text format changed.
+  const withoutMaterialId = { ...legacySaved, state: 'queued', error: undefined }
+  delete (withoutMaterialId as { materialId?: string }).materialId
+  await fs.writeFile(documentFile, JSON.stringify(withoutMaterialId))
+  await service.retry('board01', docId)
+  const retriedWithoutMaterialId = await wait(service, docId, 'ready')
+  assert.equal(retriedWithoutMaterialId.materialId, ready.materialId)
+  assert.equal((await repository.get('board01')).materials.length, 1)
+  assert.equal(forceFail, false)
 })

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+<title id="title">Save or cancel profile knowledge edits</title><desc id="desc">Files uploaded or removed in the local assistant editor remain draft changes. Save applies them. Cancel leaves the saved profile unchanged.</desc>
+<rect width="640" height="360" rx="24" fill="#f6f7f8"/>
+<g font-family="Arial,sans-serif" fill="#17181a">
+<text x="32" y="42" font-size="20" font-weight="700">Assistant profile</text>
+<rect x="32" y="64" width="350" height="264" rx="12" fill="white" stroke="#d7dce1"/>
+<text x="52" y="96" font-size="16" font-weight="700">Knowledge</text>
+<rect x="52" y="114" width="310" height="44" rx="7" fill="#fff4ee" stroke="#d33f21"/>
+<text x="68" y="142" font-size="14">brand-notes.txt</text><text x="304" y="142" font-size="12" fill="#626970">Draft</text>
+<text x="52" y="188" font-size="14" fill="#626970">Upload files</text>
+<text x="52" y="222" font-size="13">Review additions and removals.</text>
+<rect x="52" y="258" width="108" height="42" rx="8" fill="#d33f21"/>
+<text x="106" y="284" text-anchor="middle" font-size="15" fill="white">Save</text>
+<rect x="174" y="258" width="108" height="42" rx="8" fill="#edeff2"/>
+<text x="228" y="284" text-anchor="middle" font-size="15">Cancel</text>
+<text x="410" y="132" font-size="16" font-weight="700">Save</text>
+<text x="410" y="156" font-size="13">Apply the draft.</text>
+<text x="410" y="220" font-size="16" font-weight="700">Cancel</text>
+<text x="410" y="244" font-size="13">Keep the saved profile</text>
+<text x="410" y="264" font-size="13">and its documents.</text>
+</g></svg>

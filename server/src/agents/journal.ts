@@ -224,15 +224,17 @@ export class AgentTaskJournal {
     } catch (error) {
       if (isNotFound(error)) this.document = { version: 1, tasks: [], events: {} }
       else {
+        let recovered: AgentJournalDocument
         try {
-          this.document = await parse(this.backup)
-          await this.write(this.document)
+          recovered = await parse(this.backup)
         } catch {
           throw new Error(`Agent task journal is corrupt: ${error instanceof Error ? error.message : String(error)}`)
         }
+        await fs.rename(this.file, `${this.file}.corrupt-${Date.now()}`).catch(() => undefined)
+        await this.write(recovered, { skipBackup: true })
       }
     }
-    return this.document
+    return this.document!
   }
 
   private lock<T>(operation: () => Promise<T>): Promise<T> {
@@ -241,12 +243,14 @@ export class AgentTaskJournal {
     return result
   }
 
-  private async write(document: AgentJournalDocument): Promise<void> {
+  private async write(document: AgentJournalDocument, options: { skipBackup?: boolean } = {}): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true })
     const temporary = `${this.file}.${process.pid}.${crypto.randomUUID()}.tmp`
-    await retryJournalFileOperation(() => fs.copyFile(this.file, this.backup)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
+    if (!options.skipBackup) {
+      await retryJournalFileOperation(() => fs.copyFile(this.file, this.backup)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+      })
+    }
     try {
       await fs.writeFile(temporary, JSON.stringify(document, null, 2), 'utf8')
       await retryJournalFileOperation(() => this.renameFile(temporary, this.file))

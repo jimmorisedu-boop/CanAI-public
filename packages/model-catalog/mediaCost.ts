@@ -22,6 +22,7 @@ export interface MediaCostPricing {
   perPromptChars?: number
   perOutputMegapixel?: number
   perReferenceUsd?: number
+  firstReferenceUsd?: number
   additionalReferenceUsd?: number
   byParam?: { name: string; usd: Record<string, number> }
   byParams?: { names: string[]; usd: Record<string, number> }
@@ -55,6 +56,7 @@ export function mediaLaunchUsd(
   if (!model || !pricing) return null
   const extraReferences = Math.max(0, referenceCount - 1)
   const referenceUsd = referenceCount * (pricing.perReferenceUsd ?? 0)
+    + (referenceCount > 0 ? pricing.firstReferenceUsd ?? 0 : 0)
     + extraReferences * (pricing.additionalReferenceUsd ?? 0)
   // Цена запуска целиком от сервера команды: она уже за весь ролик, и на
   // секунды её не множим. Ставка за секунду там округлена вверх до цента, и

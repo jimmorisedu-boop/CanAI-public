@@ -47,11 +47,13 @@ function MediaLayer({
   item,
   className,
   style,
+  muted,
   onVideo,
 }: {
   item: CanvasItem
   className: string
   style?: React.CSSProperties
+  muted: boolean
   onVideo: (el: HTMLVideoElement | null) => void
 }) {
   if (item.kind === 'video') {
@@ -61,7 +63,7 @@ function MediaLayer({
         className={className}
         style={style}
         src={item.src}
-        muted
+        muted={muted}
         playsInline
         preload="auto"
       />
@@ -94,6 +96,9 @@ export function CompareOverlayView({
   mode,
   showBaseline,
   showOptions = true,
+  playbackTimeRef,
+  muted = false,
+  onMutedChange,
 }: {
   baseline: CanvasItem
   candidate: CanvasItem
@@ -101,6 +106,9 @@ export function CompareOverlayView({
   // режим переключения: что сейчас на экране (кто есть кто — пишет шапка)
   showBaseline: boolean
   showOptions?: boolean
+  playbackTimeRef?: React.MutableRefObject<number>
+  muted?: boolean
+  onMutedChange?: (muted: boolean) => void
 }) {
   const t = useT()
   const [wipe, setWipe] = useState(50)
@@ -109,7 +117,11 @@ export function CompareOverlayView({
   // важен, ведущим он берёт самое длинное видео
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
   const videoCount = [candidate, baseline].filter((item) => item.kind === 'video').length
-  const player = useComparePlayer(videoRefs, `${baseline.id}:${candidate.id}`)
+  const player = useComparePlayer(videoRefs, `${baseline.id}:${candidate.id}`, undefined, {
+    timeRef: playbackTimeRef,
+    muted,
+    onMutedChange,
+  })
   // ⚠️ Пробел здесь принадлежит режиму «Переключение» (подглядка на удержании),
   // и отбирать его у него нельзя. В «Шторе» и «Разнице» он свободен — там его
   // берёт плеер.
@@ -174,6 +186,7 @@ export function CompareOverlayView({
           <MediaLayer
             item={candidate}
             className="compare-layer"
+            muted={player.muted}
             onVideo={(el) => {
               videoRefs.current[0] = el
             }}
@@ -182,6 +195,7 @@ export function CompareOverlayView({
           <MediaLayer
             item={baseline}
             className="compare-layer compare-layer-baseline"
+            muted={player.muted}
             onVideo={(el) => {
               videoRefs.current[1] = el
             }}
@@ -217,6 +231,8 @@ export function CompareOverlayView({
           rate={player.rate}
           alternate={player.alternate}
           canAlternate={videoCount === 2}
+          muted={player.muted}
+          onToggleMute={player.toggleMute}
           showOptions={showOptions}
           onToggle={player.togglePlay}
           onSeek={player.seek}

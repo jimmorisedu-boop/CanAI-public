@@ -14,7 +14,7 @@ import { RemoteAccessSection } from './RemoteAccessSection'
 import { DiagnosticsSection } from './DiagnosticsSection'
 import { navigationModeStore, type NavigationMode } from './navigationMode'
 import { BehaviorSettingsSection } from './BehaviorSettingsSection'
-import { AgentsSettingsSection } from './AgentsSettingsSection'
+import { McpSettingsSection } from './McpSettingsSection'
 import { LanguageSettingsSection } from './LanguageSettingsSection'
 import { DesktopUpdateSection } from './DesktopUpdateSection'
 import { useT } from '../i18n/context.js'
@@ -25,7 +25,7 @@ import {
   IconList,
   IconEdit,
   IconCoins,
-  IconLLM,
+  IconMcp,
   IconOpenExternal,
   IconSettings,
 } from '../ui/icons'
@@ -50,7 +50,7 @@ import type { DesktopUpdateGuardResult } from './desktopUpdateGuards'
 const SECTION_ICONS: Record<SettingsSectionId, CanAIIcon> = {
   general: IconSettings,
   generation: IconCoins,
-  agents: IconLLM,
+  mcp: IconMcp,
   editor: IconEdit,
   components: IconDownload,
   remote: IconOpenExternal,
@@ -125,6 +125,7 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
     if (!loaded || saving) return
     setSaving(true)
     setError(null)
+    setEditorStatus(null)
     try {
       await persistSettings(undefined, true)
     } catch (err) {
@@ -221,7 +222,7 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
                   className={`settings-nav-item ${section === entry.id ? 'on' : ''}`}
                   aria-current={section === entry.id ? 'true' : undefined}
                   title={t(entry.summary)}
-                  onClick={() => setSection(entry.id)}
+                  onClick={() => { setSection(entry.id); setError(null) }}
                 >
                   <Icon size={18} />
                   <span>{t(entry.label)}</span>
@@ -274,15 +275,14 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
               />
             )}
 
-
-            {section === 'agents' && <AgentsSettingsSection />}
+            {section === 'mcp' && <McpSettingsSection />}
 
             {section === 'editor' && (
               <>
           <section className="settings-section" aria-labelledby="editor-settings-title">
             <div className="settings-section-heading">
               <div>
-                <h3 id="editor-settings-title">{t('Image editor')}</h3>
+                <h3 id="editor-settings-title">{t('External editor')}</h3>
                 <p>{t('Open images in Photoshop, Krita, GIMP, or another program.')}</p>
               </div>
             </div>
@@ -328,7 +328,7 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
             value={editorPath}
             disabled={!loaded || saving}
             placeholder={pathHint.placeholder}
-            onChange={(e) => { setEditorPath(e.target.value); setEditorStatus(null) }}
+            onChange={(e) => { setEditorPath(e.target.value); setEditorStatus(null); setError(null) }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void save()
             }}
@@ -364,7 +364,7 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
         </div>
 
         <footer className="settings-actions">
-          {section === 'generation' || section === 'agents' ? (
+          {section === 'generation' || section === 'mcp' || section === 'remote' || section === 'diagnostics' ? (
             <button type="button" className="generate" onClick={onClose}>{t('Done')}</button>
           ) : (
             <>

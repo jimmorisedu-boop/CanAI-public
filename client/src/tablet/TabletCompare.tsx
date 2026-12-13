@@ -16,7 +16,8 @@ import { useBoardHistory } from './boardHistory'
 import { useComparePlayer } from '../spaces/canvas/compare/useComparePlayer'
 import { isActiveModal } from './modalFocus'
 import { MediaPlaybackControls } from '../ui/MediaPlaybackControls'
-import { useT } from '../i18n/context.js'
+import { useLocale, useT } from '../i18n/context.js'
+import { PLURAL_UNITS, pluralWord } from '../i18n/plural.js'
 
 
 // Сравнение исходника с кандидатами.
@@ -40,6 +41,7 @@ export function TabletCompare({
   onClose(): void
 }) {
   const t = useT()
+  const locale = useLocale()
   const history = useBoardHistory()
   useContentVersion(store)
   const { models } = useCatalogModels()
@@ -92,7 +94,7 @@ export function TabletCompare({
       const moved = store.archiveItems(losers)
       notify({
         kind: 'success',
-        message: t('Archive: {0} {1}', { 0: moved, 1: t(Math.abs(moved) === 1 ? 'candidate' : 'candidates') }),
+        message: t('Archive: {0} {1}', { 0: moved, 1: pluralWord(locale, moved, PLURAL_UNITS.candidate) }),
         action: { label: t('Undo'), run: history.undo },
       })
     }
@@ -136,7 +138,11 @@ export function TabletCompare({
         <>
           <span className="tablet-hint">{kinds.includes('video')
             ? t('A / D — previous / next frame · Shift — 10 frames')
-            : t('Hold the frame to show the original')}</span>
+            : mode === 'wipe'
+              ? t('Drag across the frame to move the curtain')
+              : mode === 'diff'
+                ? t('Lighter areas show differences')
+                : t('Hold the frame to show the original')}</span>
           <span className="tablet-full-gap" />
           <button type="button" className="ui-btn" disabled={!candidate} onClick={archiveLoser}>{t('Archive candidate')}</button>
           <button type="button" className="ui-btn primary" disabled={!candidate} onClick={keepThis}>{t('Keep this one')}</button>

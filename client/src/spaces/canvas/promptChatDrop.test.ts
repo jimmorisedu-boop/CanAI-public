@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CanvasItem, Placeholder } from './konva/types'
-import { createPromptChatDropResult } from './promptChatDrop'
+import { createPromptChatDropResult, createPromptChatGroupDrop } from './promptChatDrop'
 
 test('готовый объект превращается в референс с исходной позицией', () => {
   const item: CanvasItem = {
@@ -78,4 +78,26 @@ test('карточка ссылки просит сначала скачать �
     },
     position: { x: 50, y: 60 },
   })
+})
+
+test('групповой drop ограничивает референсы лимитом помощника', () => {
+  const items = Array.from({ length: 12 }, (_, index): CanvasItem => ({
+    id: `image-${index}`,
+    kind: 'image',
+    x: index * 10,
+    y: 0,
+    w: 100,
+    h: 100,
+    src: `/media/${index}.png`,
+  }))
+  const store = {
+    getItem: (id: string) => items.find((item) => item.id === id),
+    getPending: () => [],
+  }
+
+  const event = createPromptChatGroupDrop(store, items.map((item) => item.id))
+  assert.equal(event?.kind, 'references')
+  if (event?.kind !== 'references') return
+  assert.equal(event.refs.length, 8)
+  assert.deepEqual(event.refs.map((ref) => ref.shapeId), items.slice(0, 8).map((item) => item.id))
 })

@@ -17,10 +17,16 @@ import {
   prepareImageParams,
   usesImageParamAdapter,
 } from './imageParams.js'
+import { appendProgressStep, extractStreamingPreview } from '../../packages/prompt-chat/streaming.js'
 import { deliverCanvasJob, isCanvasTarget } from './canvasDelivery.js'
 import { jobs, type Job } from './jobs.js'
 import { logError } from './log.js'
-import { mockImage, mockText, mockVideo } from './mock.js'
+
+function setJobProgress(job: Job, text: string): void {
+  job.progressText = text
+  job.progressSteps = appendProgressStep(job.progressSteps, text)
+}
+import { mockCompactionText, mockImage, mockText, mockVideo } from './mock.js'
 import { resolveRefs, withTextContext, withTextSuffix } from './refs.js'
 import { parseCanvasActionPreparationResponse } from './canvasActionPreparation.js'
 import { probeLocalMediaDimensions, saveBuffer, saveFromUrl } from './storage.js'
@@ -34,12 +40,16 @@ import {
   type CompactionJobDescriptor,
 } from './promptChatDelivery.js'
 import { loadSettings } from './settings.js'
-import { MEDIA_ANALYSIS_MAX_TOKENS, mediaBatchPrompt, mediaReportsPrompt, mediaReportSources, mediaReviewProgress, mediaReviewTask } from '../../packages/project-context/media.js'
+import { MEDIA_ANALYSIS_MAX_TOKENS, blockedBatchReason, formatBlockedBatchReport, isContentPolicyBlock, mediaBatchPrompt, mediaReportsPrompt, mediaReportSources, mediaReviewProgress, mediaReviewTask } from '../../packages/project-context/media.js'
 import { readFolderDocumentBatch } from './privateFolderReview.js'
 import { ASSISTANT_MAX_OUTPUT_TOKENS } from '../../packages/assistant-rules/contract.js'
 import { CHAT_MEMORY_MAX_OUTPUT_TOKENS } from '../../packages/prompt-chat/memory.js'
 import type { AgentHost } from './agents/host.js'
-import { workspaceReply } from './agents/workspace-chat.js'
+import { workspaceReply, workspaceReplyActions } from './agents/workspace-chat.js'
+import { workspaceScenarioResult } from './agents/workspace-scenario.js'
+import { withWorkspaceMedia } from './workspaceMediaPort.js'
+import { assertWorkspaceJobAuthority,workspaceJobRepository } from './workspaceJobAuthority.js'
+import {withWorkspaceBoardPort} from './workspaceBoardPort.js'
 import { workspaceChatTaskView } from './promptChatWorkspaceTasks.js'
 import { recoverWorkspaceChatJobs } from './workspaceJobRecovery.js'
 
@@ -56,6 +66,15 @@ type HostTask = Awaited<ReturnType<AgentHost['get']>>
 // with agents/runtime.
 async function workspaceHost(): Promise<AgentHost> {
   return (await import('./agents/runtime.js')).agentHost
+}
+
+async function workspaceJournalEvents(taskId: string) {
+  try {
+    const journal = (await import('./agents/runtime.js')).agentTaskJournal
+    return await journal.events(taskId, 0)
+  } catch {
+    return undefined
+  }
 }
 
 function workspaceStatus(task: HostTask): 'queued' | 'running' | 'error' | 'cancelled' {
@@ -96,14 +115,16 @@ async function updateWorkspaceChatMessage(job: Job, task: NonNullable<HostTask>)
   const recovering=message?.status==='error'&&message.agentTaskId===task.taskId&&!job.cancelled&&!['succeeded','failed','cancelled'].includes(task.state)
   if (!message || !recovering&&(message.status === 'done' || message.status === 'error' || message.status === 'cancelled')) return
   const status = workspaceStatus(task)
+  const events = await workspaceJournalEvents(task.taskId)
   await promptChatRepository.replaceMessage(target.projectId, target.conversationId, {
     ...message,
     status,
+    ...(status === 'error' || status === 'cancelled' ? { completedAt: Date.now() } : {}),
     workspaceAgent: true,
     ...(!['succeeded','failed','cancelled'].includes(task.state)?{status:'running' as const,error:undefined}:{}),
     ...(task.workspaceBinding?.checksEnabled ? { workspaceChecksEnabled: true } : {}),
     agentTaskId: task.taskId,
-    workspaceTask: workspaceChatTaskView(task),
+    workspaceTask: workspaceChatTaskView(task, events),
     progressText: task.state === 'paused' ? undefined : task.progress?.label ?? task.progress?.status,
     workspaceOperations: workspaceOperationView(task) as typeof message.workspaceOperations,
   })
@@ -116,7 +137,7 @@ async function runWorkspaceAgentJob(job: Job): Promise<void> {
   job.progressText = 'Working in the connected folder…'
   await jobs.persistNow()
   while (true) {
-    const task = await agentHost.get(taskId)
+    let task = await agentHost.get(taskId)
     if (!task) throw new Error('Workspace AgentHost task was not found')
     if (job.cancelled && !['cancelled', 'failed', 'succeeded'].includes(task.state)) {
       await agentHost.control(taskId, 'cancel', {
@@ -125,23 +146,42 @@ async function runWorkspaceAgentJob(job: Job): Promise<void> {
         reason: 'Prompt chat response was cancelled',
       }).catch(() => undefined)
     }
+    // Wrapper-owned Host tasks are deliberately left queued by AgentHost
+    // restore until this durable companion job is present.  Starting here is
+    // the proof that the chat wrapper survived the restart.  A cancellation
+    // wins over that proof: never start a paid task just to cancel it.
+    if (!job.cancelled && task.state === 'queued') {
+      task = await agentHost.start(taskId)
+    }
     await updateWorkspaceChatMessage(job, task).catch(() => undefined)
     if (task.state === 'succeeded' || task.state === 'failed' || task.state === 'cancelled') {
       if (task.state === 'succeeded') {
         const reply = workspaceReply(task)
-        if (!reply) throw new Error('Workspace assistant completed without a final response')
         // Derive the client-visible operation log from Host intents/receipts,
         // never from arbitrary package output (which could contain file text).
-        job.result = { text: reply, workspaceOperations: workspaceOperationView(task) }
+        const actions = workspaceReplyActions(task)
+        job.result = {
+          workspaceOperations: workspaceOperationView(task),
+          ...(reply ? { text: reply, scenarioGeneration: workspaceScenarioResult(task) } : {}),
+          ...(actions.length ? { actions } : {}),
+        }
         job.status = 'done'
-        job.error = undefined
+        // A terminal Host success wins a concurrent cancel request.  Do not
+        // leave the wrapper marked cancelled, or delivery would turn the
+        // factual response into a synthetic cancellation on the next pass.
+        job.cancelled = undefined
+        job.error = reply ? undefined : 'Workspace assistant completed without a final response'
+        if (!reply) job.status = 'error'
       } else {
         // Preserve trusted Host receipts even when the child is cancelled or
         // fails after a write.  Prompt-chat finalization surfaces these as
         // metadata instead of hiding the work behind a generic error.
         job.result = { workspaceOperations: workspaceOperationView(task) }
         job.status = 'error'
-        job.error = task.state === 'cancelled' || job.cancelled ? 'Cancelled' : task.error?.message || 'Workspace assistant failed'
+        // If cancellation lost a race with a Host failure, preserve the Host
+        // error.  Only an actual Host cancellation is reported as Cancelled.
+        job.cancelled = task.state === 'cancelled' ? true : undefined
+        job.error = task.state === 'cancelled' ? 'Cancelled' : task.error?.message || 'Workspace assistant failed'
       }
       job.progressText = undefined
       job.finishedAt = Date.now()
@@ -213,7 +253,7 @@ async function runReal(
   releaseExecutionLease: () => void,
 ): Promise<void> {
   const progress = (text: string) => {
-    job.progressText = text
+    setJobProgress(job, text)
   }
   // координаты запроса в очереди fal — для отмены с клиента
   const enqueued = async (requestId: string, endpoint: string) => {
@@ -271,7 +311,34 @@ async function runReal(
     // Its @n examples/data must reach the LLM verbatim; only media generation renders native tags.
     const prompt = withTextContext(promptInput, textParts)
     if (generationGate.shuttingDown) throw new JobDeferredForShutdownError()
-    const out = await generateByModel(model, prompt, imageUrls, videoUrls, audioUrls, params, progress, enqueued)
+    let lastPreviewEmitAt = 0
+    let wroteFirstPreview = false
+    const onTextDelta = job.target?.kind === 'prompt-chat'
+      ? (raw: string) => {
+          const now = Date.now()
+          if (wroteFirstPreview && now - lastPreviewEmitAt < 100) return
+          const preview = extractStreamingPreview(raw)
+          if (!preview || preview === job.partialReply) return
+          lastPreviewEmitAt = now
+          job.partialReply = preview
+          if (!wroteFirstPreview) {
+            wroteFirstPreview = true
+            setJobProgress(job, 'Writing response…')
+          }
+        }
+      : undefined
+    const out = await generateByModel(
+      model,
+      prompt,
+      imageUrls,
+      videoUrls,
+      audioUrls,
+      params,
+      progress,
+      enqueued,
+      [],
+      onTextDelta,
+    )
     job.result = { text: out.text }
     return
   }
@@ -314,6 +381,12 @@ async function runMock(
       job.result = { text: JSON.stringify({ prompt: job.prompt }) }
       return
     }
+    if (job.target?.kind === 'prompt-chat-compaction') {
+      // Compaction has a different machine contract from an ordinary assistant
+      // response.  Route by the persisted target kind, never by prompt text.
+      job.result = { text: mockCompactionText() }
+      return
+    }
     const textParts = refsInput.filter((r) => r.kind === 'text' && r.text).map((r) => r.text as string)
     const imageRefsCount = refsInput.filter((r) => r.kind === 'image').length
     const videoRefsCount = refsInput.filter((r) => r.kind === 'video').length
@@ -324,6 +397,29 @@ async function runMock(
     }
     if (videoRefsCount) contextStr += `\n\n[Video-references: ${videoRefsCount}]`
     if (audioRefsCount) contextStr += `\n\n[Audio-references: ${audioRefsCount}]`
+    if (job.target?.kind === 'prompt-chat') {
+      setJobProgress(job, 'Preparing board context…')
+      await sleep(120)
+      ensureActive(job)
+      const fullText = mockText(contextStr)
+      const preview = extractStreamingPreview(fullText)
+      setJobProgress(job, 'Writing response…')
+      if (preview) {
+        const cuts = [
+          Math.max(1, Math.ceil(preview.length / 3)),
+          Math.max(1, Math.ceil((preview.length * 2) / 3)),
+          preview.length,
+        ]
+        for (const cut of cuts) {
+          ensureActive(job)
+          job.partialReply = preview.slice(0, cut)
+          await sleep(140)
+        }
+        ensureActive(job)
+      }
+      job.result = { text: fullText }
+      return
+    }
     job.result = { text: mockText(contextStr) }
   } else if (model.kind === 'image' || model.kind === 'other') {
     const imageRefs = refsInput.filter((r) => r.kind === 'image').length
@@ -470,7 +566,7 @@ const executingJobs = new Map<string, Promise<void>>()
 export function runJob(job: Job, remoteAccepted?: () => void): Promise<void> {
   const active = executingJobs.get(job.id)
   if (active) return active
-  const run = executeJob(job, remoteAccepted).finally(() => { executingJobs.delete(job.id) })
+  const run = withWorkspaceBoardPort(undefined,()=>withWorkspaceMedia(job.workspaceMediaScope, () => executeJob(job, remoteAccepted))).finally(() => { executingJobs.delete(job.id) })
   executingJobs.set(job.id, run)
   return run
 }
@@ -528,12 +624,16 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
   }
   let deferredForShutdown = false
   try {
+    await assertWorkspaceJobAuthority(job)
     job.status = 'running'
     await jobs.persistNow()
+    if (job.target?.kind === 'prompt-chat') {
+      setJobProgress(job, 'Preparing board context…')
+    }
     const prepared = job.target?.kind === 'prompt-chat'
       ? await preparePromptChatJob(promptChatRepository, job)
       : job.target?.kind === 'prompt-chat-compaction'
-        ? await prepareCompactionJob(promptChatRepository, job)
+        ? await prepareCompactionJob(await workspaceJobRepository(job,promptChatRepository), job)
         : {
             prompt: job.target?.kind === 'canvas-action'
               ? job.canvasActionPrompt ?? job.prompt
@@ -565,13 +665,23 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
           ;(job.mediaReviewJobs ??= []).push(child.id)
           await jobs.persistNow()
         }
-        job.progressText = mediaReviewProgress(mediaReview, index)
+        setJobProgress(job, mediaReviewProgress(mediaReview, index))
         if (child.status === 'queued' || child.status === 'running' || child.status === 'error' && !child.cancelled && (child.falRequestId)) await runJob(child)
         if (child.status === 'queued' && generationGate.shuttingDown) throw new JobDeferredForShutdownError()
-        if (child.status !== 'done' || !child.result?.text) throw new Error(child.error || 'Project media analysis did not finish')
+        if (child.status !== 'done' || !child.result?.text) {
+          if (isContentPolicyBlock(child.error) && (mediaReview.batches.length > 1 || (mediaReview.reused?.length ?? 0) > 0)) {
+            reports.push(formatBlockedBatchReport(child.error!))
+            continue
+          }
+          throw new Error(child.error || 'Project media analysis did not finish')
+        }
         reports.push(child.result.text)
       }
       if (job.cancelled) throw new JobCancelledError()
+      if (!reports.some(report => !blockedBatchReason(report)) && !(mediaReview.reused?.length ?? 0)) {
+        const firstBlocked = reports.map(blockedBatchReason).find(Boolean)
+        throw new Error(firstBlocked || 'Project media analysis did not finish')
+      }
       prepared.prompt = mediaReportsPrompt(prepared.prompt, mediaReview, reports, task)
       if (job.target?.kind === 'prompt-chat' && job.target.preparation) job.target.preparation.sources = mediaReportSources(job.target.preparation.sources, mediaReview, reports)
       job.mediaReviewPhase = 'final'
@@ -630,6 +740,8 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
     job.status = 'done'
     job.error = undefined
     job.progressText = undefined
+    job.partialReply = undefined
+    job.progressSteps = undefined
     job.finishedAt = Date.now()
   } catch (err) {
     if (err instanceof JobDeferredForShutdownError) {
@@ -637,10 +749,14 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
       job.status = 'queued'
       job.error = undefined
       job.progressText = undefined
+      job.partialReply = undefined
+      job.progressSteps = undefined
       job.finishedAt = undefined
     } else {
       job.status = 'error'
       job.progressText = undefined
+      job.partialReply = undefined
+      job.progressSteps = undefined
       job.finishedAt = Date.now()
     }
     if (deferredForShutdown) {
@@ -702,7 +818,7 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
   }
 }
 
-export async function enqueueCompactionJob(descriptor: CompactionJobDescriptor): Promise<void> {
+export async function enqueueCompactionJob(descriptor: CompactionJobDescriptor, workspaceMediaScope?:string): Promise<void> {
   const job = jobs.create(
     'text',
     descriptor.prompt,
@@ -714,6 +830,7 @@ export async function enqueueCompactionJob(descriptor: CompactionJobDescriptor):
     descriptor.id,
   )
   job.modelSnapshot = structuredClone(descriptor.modelSnapshot)
+  if(workspaceMediaScope)job.workspaceMediaScope=workspaceMediaScope
   await persistAndEnqueueJob(job)
 }
 
@@ -727,9 +844,9 @@ export type CancelJobOutcome = 'not-found' | 'already-final' | 'cancelled'
  * отмене, генерация уже оплачена, и результат должен доехать до доски, а не
  * пропасть.
  */
-export async function cancelJobById(id: string): Promise<CancelJobOutcome> {
+export async function cancelJobById(id: string, options: { allowInternal?: boolean } = {}): Promise<CancelJobOutcome> {
   const job = jobs.get(id)
-  if (!job || job.internal) return 'not-found'
+  if (!job || (job.internal && !options.allowInternal)) return 'not-found'
   if (job.status === 'done' || job.status === 'error') return 'already-final'
   job.cancelled = true
   const workspaceTaskId = job.workspaceAgentTaskId ?? (job.target?.kind === 'prompt-chat' ? job.target.workspaceAgentTaskId : undefined)
@@ -748,12 +865,53 @@ export async function cancelJobById(id: string): Promise<CancelJobOutcome> {
       })
     }
     const settled = await agentHost.get(workspaceTaskId)
-    if (settled) {
-      job.result = { workspaceOperations: workspaceOperationView(settled) }
-      await updateWorkspaceChatMessage(job, settled)
+    // A failed/optimistic Host cancellation is not a terminal result.  Keep
+    // the wrapper queued/running so the worker can retry the same cancel (or
+    // recover the paid task) instead of publishing a false «Cancelled» reply
+    // while the Host is still executing.
+    if (settled && !['cancelled', 'failed', 'succeeded'].includes(settled.state)) {
+      job.progressText = 'cancelling…'
+      await jobs.persistNow()
+      return 'cancelled'
     }
-    job.status = 'error'
-    job.error = 'Cancelled'
+    if (settled) {
+      job.workspaceAgentTaskId ??= workspaceTaskId
+      const actions = workspaceReplyActions(settled)
+      job.result = {
+        workspaceOperations: workspaceOperationView(settled),
+        ...(settled.state === 'succeeded' ? {
+          text: workspaceReply(settled) ?? '',
+          scenarioGeneration: workspaceScenarioResult(settled),
+          ...(actions.length ? { actions } : {}),
+        } : {}),
+      }
+      // The Host is authoritative once it has reached a terminal state.  A
+      // cancellation request that lost the race with success/failure must not
+      // rewrite the factual terminal result as a synthetic "Cancelled".
+      if (settled.state === 'succeeded' && workspaceReply(settled)) {
+        job.cancelled = undefined
+        job.status = 'done'
+        job.error = undefined
+      } else if (settled.state === 'succeeded') {
+        job.cancelled = undefined
+        job.status = 'error'
+        job.error = 'Workspace assistant completed without a final response'
+      } else if (settled.state === 'failed') {
+        job.cancelled = undefined
+        job.status = 'error'
+        job.error = settled.error?.message || 'Workspace assistant failed'
+      } else {
+        job.status = 'error'
+        job.error = 'Cancelled'
+      }
+    } else {
+      job.status = 'error'
+      job.error = 'Cancelled'
+    }
+    // Keep the assistant message's workspaceTask view aligned with the
+    // factual Host terminal before finalizing the wrapper response.  The
+    // wrapper status/error below remains authoritative for chat delivery.
+    if (settled) await updateWorkspaceChatMessage(job, settled).catch(() => undefined)
     job.progressText = undefined
     job.finishedAt = Date.now()
     await jobs.persistNow()
@@ -789,6 +947,9 @@ export async function cancelJobById(id: string): Promise<CancelJobOutcome> {
 }
 
 export async function deliverJobResult(job: Job): Promise<void> {
+  return withWorkspaceBoardPort(undefined,()=>withWorkspaceMedia(job.workspaceMediaScope,()=>deliverJobResultInScope(job)))
+}
+async function deliverJobResultInScope(job:Job):Promise<void>{
   if (!job.target || job.deliveredAt !== undefined) return
   try {
     if (isCanvasTarget(job.target)) {
@@ -810,7 +971,7 @@ export async function deliverJobResult(job: Job): Promise<void> {
     } else if (job.target.kind === 'prompt-chat') {
       await finalizePromptChatJob(promptChatRepository, job)
     } else {
-      await finalizeCompactionJob(promptChatRepository, job)
+      await finalizeCompactionJob(await workspaceJobRepository(job,promptChatRepository), job)
     }
     job.deliveredAt = Date.now()
     deliveryRetryAttempts.delete(job.id)
@@ -948,16 +1109,6 @@ export async function restoreJobs(): Promise<{ restored: number; failed: number 
     active.push(job); changed = true
   }
 
-  for (const job of jobs.all()) {
-    if (
-      job.target
-      && job.deliveredAt === undefined
-      && (job.status === 'done' || job.status === 'error')
-    ) {
-      await deliverJobResult(job)
-    }
-  }
-
   for (const job of active) {
     if (job.workspaceAgentTaskId || (job.target?.kind === 'prompt-chat' && job.target.workspaceAgentTaskId)) {
       // AgentHost owns the paid LLM ledger and resumes its own child process;
@@ -1039,5 +1190,16 @@ export async function restoreJobs(): Promise<{ restored: number; failed: number 
   }
 
   if (changed) await jobs.persistNow()
+
+  for (const job of jobs.all()) {
+    if (
+      job.target
+      && job.deliveredAt === undefined
+      && (job.status === 'done' || job.status === 'error')
+    ) {
+      await deliverJobResult(job)
+    }
+  }
+
   return { restored, failed }
 }

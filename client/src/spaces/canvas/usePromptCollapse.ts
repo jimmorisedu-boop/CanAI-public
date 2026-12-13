@@ -11,14 +11,30 @@ export function promptCollapseKey(event: KeyboardEvent, active: Element | null):
   })
 }
 
+const PROMPT_COLLAPSE_STORAGE_KEY = 'canai.promptBar.collapsed'
+
+function readStoredCollapse(): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(PROMPT_COLLAPSE_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function usePromptCollapse(dock: RefObject<HTMLDivElement | null>) {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(readStoredCollapse)
   const focusAfterToggle = useRef(false)
   const toggle = useCallback(() => {
     focusAfterToggle.current = true
     setCollapsed(value => !value)
   }, [])
   const expand = useCallback(() => setCollapsed(false), [])
+
+  useEffect(() => {
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(PROMPT_COLLAPSE_STORAGE_KEY, collapsed ? '1' : '0')
+    } catch { /* игнорируем ограничения хранилища */ }
+  }, [collapsed])
 
   useEffect(() => {
     if (!focusAfterToggle.current) return

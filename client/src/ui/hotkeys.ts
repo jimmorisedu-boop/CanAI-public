@@ -36,13 +36,13 @@ export const HOTKEY_GROUPS: Array<{ id: HotkeyGroup; title: string }> = [
   { id: 'nodes', title: 'Macro editor' },
 ]
 
-const mod = (e: HotkeyEvent) => e.ctrlKey || e.metaKey
+const mod = (e: HotkeyEvent) => (e.ctrlKey || e.metaKey) && !e.altKey
 
 // Раскладка: на русской «C» приходит как «с», а code остаётся KeyC. Ловим оба,
 // плюс управляющий символ, который шлют некоторые сборки Windows.
 function letter(e: HotkeyEvent, code: string, latin: string, cyrillic: string, ctrl: string): boolean {
   const k = e.key.toLowerCase()
-  return e.code === code || k === latin || k === cyrillic || e.key === ctrl
+  return e.code === code || k === latin || k === cyrillic || (ctrl !== '' && e.key === ctrl)
 }
 
 export const HOTKEYS: Hotkey[] = [
@@ -105,6 +105,22 @@ export const HOTKEYS: Hotkey[] = [
   { id: 'canvas.video', group: 'canvas', keys: 'Second click on video', what: 'Play or pause (first click selects)' },
   { id: 'canvas.audio', group: 'canvas', keys: 'Click the audio waveform', what: 'Seek to this point' },
   { id: 'canvas.audioSeek', group: 'canvas', keys: '← → (selected audio)', what: 'Seek one second; Shift seeks ten' },
+  {
+    id: 'canvas.drawPen', group: 'canvas', keys: 'P / B', what: 'Pen tool (draw notes)',
+    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && (letter(e, 'KeyP', 'p', 'з', '') || letter(e, 'KeyB', 'b', 'и', '')),
+  },
+  {
+    id: 'canvas.drawHighlighter', group: 'canvas', keys: 'M', what: 'Highlighter tool',
+    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && letter(e, 'KeyM', 'm', 'ь', ''),
+  },
+  {
+    id: 'canvas.drawEraser', group: 'canvas', keys: 'E', what: 'Eraser tool',
+    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && letter(e, 'KeyE', 'e', 'у', ''),
+  },
+  {
+    id: 'canvas.selectTool', group: 'canvas', keys: 'V / Esc', what: 'Return to select cursor',
+    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && (letter(e, 'KeyV', 'v', 'м', '') || e.key === 'Escape'),
+  },
 
   // ── сравнение ────────────────────────────────────────────
   {

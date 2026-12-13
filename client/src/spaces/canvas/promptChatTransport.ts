@@ -40,9 +40,9 @@ export function createPromptChatTransport(
     loadPromptChatPage: (key, conversationId, before) => { const t = target(key, local, cloud); return t.api.loadPromptChatPage(t.id, conversationId, before) },
     patchPromptChat: (key, conversationId, requestId, patch) => { const t = target(key, local, cloud); return t.api.patchPromptChat(t.id, conversationId, requestId, patch) },
     activatePromptChat: (key, conversationId, requestId) => { const t = target(key, local, cloud); return t.api.activatePromptChat(t.id, conversationId, requestId) },
-    estimatePromptChatMessage: (key, conversationId, text, attachments, boardMemoryEnabled, projectContextEnabled, projectMemoryEnabled, generationTarget, workspaceAgent, packageRefinement) => {
+    estimatePromptChatMessage: (key, conversationId, text, attachments, boardMemoryEnabled, projectContextEnabled, projectMemoryEnabled, generationTarget, workspaceAgent, packageRefinement, assistantMode, effort, folderContextEnabled) => {
       const t = target(key, local, cloud)
-      return t.api.estimatePromptChatMessage(t.id, conversationId, text, attachments, boardMemoryEnabled, projectContextEnabled, projectMemoryEnabled, generationTarget, workspaceAgent, packageRefinement)
+      return t.api.estimatePromptChatMessage(t.id, conversationId, text, attachments, boardMemoryEnabled, projectContextEnabled, projectMemoryEnabled, generationTarget, workspaceAgent, packageRefinement, assistantMode, effort, folderContextEnabled)
     },
     sendPromptChatMessage: (key, conversationId, input) => { const t = target(key, local, cloud); return t.api.sendPromptChatMessage(t.id, conversationId, input) },
     recordPromptChatMessage: (key, conversationId, input) => { const t = target(key, local, cloud); return t.api.recordPromptChatMessage(t.id, conversationId, input) },

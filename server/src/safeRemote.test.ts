@@ -6,6 +6,7 @@ import test from 'node:test'
 import { config } from './config.js'
 import { MEDIA_SHARED_FOLDER, MEDIA_TYPE_FOLDERS } from './mediaLayout.js'
 import {
+  assertPublicLinkUrlSyntax,
   downloadRemoteMedia,
   openSafeRemote,
   proxyRemoteRange,
@@ -199,4 +200,42 @@ test('внешний https-файл идёт той же дорогой, что 
   assert.equal(remoteProxyFor(new URL('https://192.168.1.50/a.png'), env), null)
   assert.equal(remoteProxyFor(new URL('http://cdn.test/a.png'), { ...env, HTTP_PROXY: 'http://127.0.0.1:10808' }), null)
   assert.equal(remoteProxyFor(new URL('https://cdn.test/a.png'), {}), null, 'прокси нет — напрямую')
+})
+
+test('blocks NAT64, Teredo, documentation, and benchmark IPv6 addresses before fetch', async () => {
+  for (const addr of ['64:ff9b::127.0.0.1', '64:ff9b:1::10.0.0.1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', '2001:db8::1', '2001:2::1']) {
+    let fetched = false
+    await assert.rejects(
+      openSafeRemote('https://ipv6-tunnel.test/media.png', {}, {
+        lookup: async () => [{ address: addr, family: 6 }],
+        fetch: async () => {
+          fetched = true
+          throw new Error('fetch should not run')
+        },
+      }),
+      /internal network/u,
+      `expected ${addr} to be blocked`,
+    )
+    assert.equal(fetched, false)
+  }
+})
+
+test('assertPublicLinkUrlSyntax blocks private/loopback/local URLs and allows public HTTP(S) URLs', () => {
+  for (const blocked of [
+    'http://127.0.0.1/secret',
+    'http://10.0.0.1/admin',
+    'https://169.254.169.254/latest/meta-data',
+    'http://[::1]/secret',
+    'http://[fe80::1]/link',
+    'http://localhost:3000/api',
+    'https://sub.localhost/test',
+    'http://printer.local/status',
+    'https://metadata.internal/token',
+    'https://user:pass@example.com/path',
+    'file:///etc/passwd',
+  ]) {
+    assert.throws(() => assertPublicLinkUrlSyntax(new URL(blocked)), /unsafe|internal network|credentials/u, blocked)
+  }
+  assert.doesNotThrow(() => assertPublicLinkUrlSyntax(new URL('https://example.com/path?q=1')))
+  assert.doesNotThrow(() => assertPublicLinkUrlSyntax(new URL('http://93.184.216.34/media')))
 })

@@ -59,6 +59,11 @@ jobs:
           npm run check
           npm test
           npm run build
+      - name: Audit dependencies (high+)
+        run: |
+          npm audit --audit-level=high
+          npm --prefix server audit --audit-level=high
+          npm --prefix client audit --audit-level=high
       - name: Build the Windows release ZIP
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File .\make-dist.ps1
@@ -139,6 +144,11 @@ jobs:
           npm run check
           npm test
           npm run build
+      - name: Audit dependencies (high+)
+        run: |
+          npm audit --audit-level=high
+          npm --prefix server audit --audit-level=high
+          npm --prefix client audit --audit-level=high
       - name: Restore media tools for these exact build inputs
         id: media-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

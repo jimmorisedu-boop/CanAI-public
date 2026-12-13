@@ -110,3 +110,17 @@ test('канон описывает все роли, о которых дого�
   assert.doesNotMatch(canon, /border-radius:\s*\d+px/)
   assert.doesNotMatch(canon, /font-size:\s*\d+px/)
 })
+
+test('keyboard focus never resizes an action-menu row', () => {
+  for (const name of readdirSync(stylesDir).filter((file) => file.endsWith('.css'))) {
+    const css = read(name).replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const { selector, body } of rules(css)) {
+      if (!selector.split(',').some((part) => /\.(?:project-menu|macro-lib-menu|tl-frame-menu)\s+(?:button|a):focus-visible/.test(part))) continue
+      assert.deepEqual(
+        declares(body, ['width', 'height', 'min-width', 'min-height', 'padding', 'gap', 'font-size', 'line-height', 'transform']),
+        [],
+        `${name}: ${selector} must keep the normal row geometry when focused`,
+      )
+    }
+  }
+})

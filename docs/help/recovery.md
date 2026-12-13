@@ -36,21 +36,14 @@ Seeing Recovered data needs review? Keep a copy of the whole app folder. Compare
 - If both the main state file and its backup are unreadable, CanAI stops with a recovery message instead of replacing your data with an empty state.
 - Desktop and tablet errors use English. Your board names, prompts, and content keep their original language. An unfamiliar server error points to Diagnostics.
 - System labels follow the selected interface language; saved results and task state remain unchanged.
-- Image series retain each completed preview and its provider job across pause and restart. Continue the same task to finish the remaining materials. Material Undo and task Undo reuse saved versions; a changed file or card blocks overwriting your manual work.
-- A one-material revision retains its approved request and preview after restart. Continue the same task; Undo and Redo restore saved versions without new image generation.
+- Cached team settings and advisory prompt guides reload automatically after restart and clear cleanly on sign-out.
+- Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed.
 
 ## Related topics
 
 - [Track pending jobs](./pending-jobs.md)
 - [Retry a failed job](./tasks-retry.md)
 - [Import a .canai board](./project-files.md)
-- [Edit an image series](./assistant-image-series.md)
-- [Revise one series material](./assistant-material-revision.md)
-- [Prepare a content package](./assistant-content-package.md)
-- [Revise a content package](./assistant-package-revision.md)
-- [Revise several package materials](./assistant-package-batch-revision.md)
-- [Choose package materials to apply](./assistant-package-selection.md)
-- [Refine one draft material](./assistant-package-refinement.md)
 
 ---
 

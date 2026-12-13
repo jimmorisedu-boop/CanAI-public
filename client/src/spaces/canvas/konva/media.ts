@@ -4,9 +4,34 @@ import { useEffect, useRef, useState } from 'react'
 // оставался в кэше НАВСЕГДА (кэш модульный, переживает смену досок) — за долгую
 // сессию студии память росла до вылета вкладки. Вытеснение просто отпускает
 // ссылку: браузерный GC заберёт элемент, когда его отпустит и компонент.
-class LruCache<V> {
+export const IMAGE_CACHE_MAX_BYTES = 256 * 1024 * 1024
+
+export function estimateImageBytes(img: {
+  naturalWidth?: number
+  width?: number
+  naturalHeight?: number
+  height?: number
+}): number {
+  return Math.max(4096, (img.naturalWidth || img.width || 0) * (img.naturalHeight || img.height || 0) * 4)
+}
+
+export class LruCache<V> {
   private map = new Map<string, V>()
-  constructor(private max: number) {}
+  private sizes = new Map<string, number>()
+  private totalBytes = 0
+  constructor(
+    private max: number,
+    private maxBytes = Infinity,
+    private sizeOf: (v: V) => number = () => 0,
+  ) {}
+
+  get size(): number {
+    return this.map.size
+  }
+
+  get bytes(): number {
+    return this.totalBytes
+  }
 
   get(key: string): V | undefined {
     const v = this.map.get(key)
@@ -22,18 +47,28 @@ class LruCache<V> {
     return this.map.has(key)
   }
 
-  set(key: string, v: V): void {
+  private evictKey(key: string): void {
     this.map.delete(key)
+    const prevBytes = this.sizes.get(key) ?? 0
+    this.sizes.delete(key)
+    this.totalBytes = Math.max(0, this.totalBytes - prevBytes)
+  }
+
+  set(key: string, v: V): void {
+    if (this.map.has(key)) this.evictKey(key)
+    const itemBytes = Math.max(0, this.sizeOf(v))
     this.map.set(key, v)
-    while (this.map.size > this.max) {
+    this.sizes.set(key, itemBytes)
+    this.totalBytes += itemBytes
+    while (this.map.size > this.max || (this.totalBytes > this.maxBytes && this.map.size > 1)) {
       const oldest = this.map.keys().next().value
       if (oldest === undefined) break
-      this.map.delete(oldest)
+      this.evictKey(oldest)
     }
   }
 }
 
-const imageCache = new LruCache<HTMLImageElement>(300)
+const imageCache = new LruCache<HTMLImageElement>(300, IMAGE_CACHE_MAX_BYTES, estimateImageBytes)
 
 /**
  * Keep a small pool of decoded, paused video elements between culling mounts.
@@ -234,10 +269,8 @@ function focusDistance(point: () => { x: number; y: number } | undefined): numbe
   return dx * dx + dy * dy
 }
 
-function isCloudImageUrl(url: string): boolean {
-  // API responses normally use relative URLs. Keep absolute same-origin URLs
-  // covered as well for hosted/cloud-tablet deployments.
-  return /^(?:https?:\/\/[^/]+)?\/api\/cloud-assets\//u.test(url)
+function isCloudImageUrl(_url: string): boolean {
+  return false
 }
 
 function scheduleImageLoad(
@@ -283,7 +316,7 @@ export function loadImageWithRetry(
   let failures = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let cancelAttempt: (() => void) | undefined
-  const retryable = /^\/(?:api\/cloud-assets\/|media\/)/u.test(src)
+  const retryable = /^\/media\//u.test(src)
 
   // A completed image is delivered synchronously from the LRU. This keeps
   // resolution-step changes from flashing a placeholder and avoids opening a

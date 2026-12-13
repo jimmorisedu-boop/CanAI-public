@@ -1,9 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img" aria-labelledby="title desc">
   <title id="title">Edit the same text card and linked file</title>
-  <desc id="desc">A common draft previews original and revised text for an existing card and brief.md. Apply, Undo task and Redo task share version checks protecting manual edits.</desc>
+  <desc id="desc">The paperclip icon with the tooltip Attach selection adds the selected text card to the message. A common draft previews original and revised text for the same card and brief.md. Apply, Undo task and Redo task share version checks protecting manual edits.</desc>
   <rect width="760" height="420" rx="18" fill="#f5f6f8"/>
   <g font-family="Arial, sans-serif" fill="#202329">
     <text x="28" y="40" font-size="20" font-weight="700">Assistant · Review draft</text>
+    <g transform="translate(694 18)">
+      <title>Attach selection</title>
+      <rect width="32" height="32" rx="6" fill="#edeff2"/>
+      <path d="M12 21l9-9a3 3 0 0 0-4-4L7 18a5 5 0 0 0 7 7l11-11a7 7 0 0 0-10-10L6 13" fill="none" stroke="#555e6c" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
     <text x="28" y="69" font-size="14" fill="#555e6c">1 modified text card + 1 linked file · Originals unchanged</text>
     <rect x="28" y="88" width="338" height="210" rx="12" fill="white" stroke="#d6dbe2"/>
     <rect x="390" y="88" width="342" height="210" rx="12" fill="white" stroke="#d6dbe2"/>

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import {
-  IconArchive, IconDownload, IconAlignLeft, IconAlignCenterX, IconAlignRight,
-  IconAlignTop, IconAlignCenterY, IconAlignBottom, IconArrangeRow, IconArrangeColumn, IconGrid,
+  IconArchive, IconCompare, IconDownload, IconAlignLeft, IconAlignCenterX, IconAlignRight,
+  IconAlignTop, IconAlignCenterY, IconAlignBottom, IconArrangeRow, IconArrangeColumn, IconGrid, IconCombine,
 } from '../../../ui/icons'
+import { openCompareViewer } from '../compare/compareBus'
 import { useDismissOnOutsidePointer } from '../../../ui/dismissOnOutside'
 import { useT } from '../../../i18n/context.js'
 import { hits } from '../../../ui/hotkeys'
 import { showErrorToast, showToast } from '../toastBus'
+import { canAssembleSelection } from '../sequence/sequenceModel'
 import type { CanvasItem } from './types'
 import { downloadItemsAsZip } from './zipExport'
 import type { CanvasStore } from './canvasStore'
@@ -15,6 +17,7 @@ import { archiveSelection } from './archiveSelection'
 import { useCanvasAnchor } from './useCanvasAnchor'
 import { itemAabb } from './geometry'
 import type { SelectionAlignment, SelectionArrangement } from './selectionGeometry'
+import { AssistantSelectionMenu } from './AssistantSelectionMenu'
 
 type SelectionAction = { kind: 'align'; value: SelectionAlignment } | { kind: 'layout'; value: SelectionArrangement }
 const ALIGNMENTS = [
@@ -32,32 +35,50 @@ const ARRANGEMENTS = [
 ] as const
 
 /** All arrangement controls live in the selection toolbar, including pending cards. */
-export function SelectionToolbar({ items, entries = items, store, box }: {
+export function SelectionToolbar({ items, entries = items, store, box, onAssemble }: {
   items: CanvasItem[]
   entries?: CanvasItem[]
   store: CanvasStore
   box: { x: number; y: number; right: number; bottom?: number }
+  onAssemble?: () => void
 }) {
   const t = useT()
   const [busy, setBusy] = useState(false)
+  const [assistantMenuOpen, setAssistantMenuOpen] = useState(false)
   const [action, setAction] = useState<SelectionAction>({ kind: 'layout', value: 'grid' })
   const [columns, setColumns] = useState(String(defaultGridColumns(entries.length)))
   const [gap, setGap] = useState('32')
   const [pinned, setPinned] = useState(false)
+  const canAssemble = Boolean(onAssemble) && canAssembleSelection(items)
+  const assembleVideoCount = items.filter((item) => item.kind === 'video' && Boolean(item.src)).length
+  const visualItems = items.filter((item) => (item.kind === 'image' || item.kind === 'video') && Boolean(item.src))
+  const canCompare = visualItems.length >= 2
+  const archivableItems = items.filter((item) => item.kind !== 'ink')
+  const exportableItems = items.filter((item) => item.kind !== 'link' && item.kind !== 'ink')
   const ids = entries.map(item => item.id)
   const selectionKey = ids.join(',')
   const canEdit = store.canMutateItems(ids)
   const anchorRef = useCanvasAnchor<HTMLDivElement>(store, ids,
-    { x: (box.x + box.right) / 2, y: box.y, screenOffsetY: -44, bounds: entries.map(itemAabb) }, pinned)
+    { x: (box.x + box.right) / 2, y: box.y, screenOffsetY: -44, bounds: entries.map(itemAabb) }, pinned || assistantMenuOpen)
   const finalize = () => { store.finalizeArrangePreview() }
+  const closeMenus = () => { finalize(); setAssistantMenuOpen(false) }
 
   useEffect(() => {
     store.finalizeArrangePreview()
     setColumns(String(defaultGridColumns(entries.length))); setGap('32')
-    setAction({ kind: 'layout', value: 'grid' }); setPinned(false)
+    setAction({ kind: 'layout', value: 'grid' }); setPinned(false); setAssistantMenuOpen(false)
   }, [selectionKey, store])
   useEffect(() => () => { store.finalizeArrangePreview() }, [store])
-  useDismissOnOutsidePointer(true, anchorRef, finalize)
+  useEffect(() => {
+    const onUndoRedo = (event: KeyboardEvent) => {
+      if (hits('canvas.undo', event) || hits('canvas.redo', event)) {
+        setAction({ kind: 'layout', value: 'grid' })
+      }
+    }
+    window.addEventListener('keydown', onUndoRedo, true)
+    return () => window.removeEventListener('keydown', onUndoRedo, true)
+  }, [])
+  useDismissOnOutsidePointer(true, anchorRef, closeMenus)
 
   function preview(next: SelectionAction, nextColumns = columns, nextGap = gap) {
     if (!canEdit) return
@@ -88,7 +109,7 @@ export function SelectionToolbar({ items, entries = items, store, box }: {
       const input = event.target instanceof HTMLInputElement
       if (!input && (hits('canvas.undo', event.nativeEvent) || hits('canvas.redo', event.nativeEvent))) { finalize(); return }
       if (event.key === 'Enter' && input || event.key === 'Escape') {
-        finalize(); event.preventDefault(); event.stopPropagation()
+        finalize(); setAssistantMenuOpen(false); event.preventDefault(); event.stopPropagation()
         if (event.key === 'Escape' && event.target instanceof HTMLElement) event.target.blur()
       }
     }}>
@@ -111,10 +132,43 @@ export function SelectionToolbar({ items, entries = items, store, box }: {
     <label className="selection-number" title={t('Gap')}><span>{t('Gap')}</span><input type="number" aria-label={t('Gap')} min={0} max={160} step={4} value={gap}
       disabled={!canEdit || action.kind !== 'layout'} onChange={event => { setGap(event.target.value); preview(action, columns, event.target.value) }} /></label>
     <span className="selection-toolbar-divider" aria-hidden="true" />
-    <button type="button" className="konva-tool-btn" title={t('Move selection to Archive ({0}) — Shift+Delete', { 0: items.length })}
-      aria-label={t('Move selection to Archive')} disabled={!items.length || !store.canMutateItems(items.map(item => item.id))}
-      onClick={() => { finalize(); archiveSelection(store, items.map(item => item.id)) }}><IconArchive size={16} /></button>
-    <button type="button" className="konva-tool-btn" title={t('Download selection ({0}) as ZIP', { 0: items.length })}
-      aria-label={t('Download selection as ZIP')} disabled={busy || !items.length} onClick={() => void download()}><IconDownload size={16} /></button>
+    <button type="button" className="konva-tool-btn" title={t('Move selection to Archive ({0}) — Shift+Delete', { 0: archivableItems.length })}
+      aria-label={t('Move selection to Archive')} disabled={!archivableItems.length || !store.canMutateItems(archivableItems.map(item => item.id))}
+      onClick={() => { finalize(); setAssistantMenuOpen(false); archiveSelection(store, archivableItems.map(item => item.id)) }}><IconArchive size={16} /></button>
+    <button type="button" className="konva-tool-btn" title={t('Download selection ({0}) as ZIP', { 0: exportableItems.length })}
+      aria-label={t('Download selection as ZIP')} disabled={busy || !exportableItems.length} onClick={() => void download()}><IconDownload size={16} /></button>
+    {canCompare && (
+      <button
+        type="button"
+        className="konva-tool-btn"
+        title={t('Compare selected')}
+        aria-label={t('Compare')}
+        onClick={() => {
+          finalize()
+          setAssistantMenuOpen(false)
+          openCompareViewer(visualItems[0]!.id, visualItems.slice(1).map((item) => item.id))
+        }}
+      >
+        <IconCompare size={16} />
+      </button>
+    )}
+    {canAssemble && (
+      <button
+        type="button"
+        className="konva-tool-btn"
+        title={t('Assemble video ({0} clips)', { 0: assembleVideoCount })}
+        aria-label={t('Assemble video')}
+        onClick={() => { finalize(); setAssistantMenuOpen(false); onAssemble?.() }}
+      >
+        <IconCombine size={16} />
+      </button>
+    )}
+    <span className="selection-toolbar-divider" aria-hidden="true" />
+    <AssistantSelectionMenu
+      items={items}
+      open={assistantMenuOpen}
+      onOpenChange={setAssistantMenuOpen}
+      onBeforeAction={finalize}
+    />
   </div>
 }

@@ -90,10 +90,13 @@ export function extractBoardMemory(items: unknown[]): BoardMemory {
   const seenPrompts = new Set<string>()
   const seenNotes = new Set<string>()
 
+  let nonInkCount = 0
   for (const raw of items) {
     if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
     const kind = String(item.kind ?? 'image')
+    if (kind === 'ink') continue
+    nonInkCount += 1
 
     if (kind === 'image') imageCount += 1
     else if (kind === 'video') videoCount += 1
@@ -195,7 +198,7 @@ export function extractBoardMemory(items: unknown[]): BoardMemory {
   const recentPrompts = rawPrompts.slice(-8)
 
   return {
-    totalItems: items.length,
+    totalItems: nonInkCount,
     imageCount,
     videoCount,
     textCount,

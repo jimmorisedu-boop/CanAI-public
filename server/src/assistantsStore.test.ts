@@ -149,6 +149,7 @@ test('что считается библиотекой: записи без id �
   const broken = [
     '', '   ', 'null', '[]', '{}', '{"presets":{}}', '{"presets":[null]}', '{"presets":[{"name":"без id"}]}',
     '{"presets":[{"id":"a","docs":[{"name":"документ без id"}]}]}',
+    '{"presets":[{"id":"a","docs":[{"id":"../outside"}]}]}',
   ]
   for (const raw of broken) assert.throws(() => parseAssistantsState(raw), `не библиотека: ${JSON.stringify(raw)}`)
 
@@ -158,4 +159,16 @@ test('что считается библиотекой: записи без id �
     presets: [{ id: 'a', name: 'Assistant', instructions: '', modelId: 'gemini', docs: [{ id: 'd', name: 'document', chars: 0 }], slot: 0 }],
     activeId: null,
   })
+})
+
+test('небезопасный id документа не читает и не удаляет файл за пределами assistant-docs', async (t) => {
+  await reset(t)
+  const outside = path.join(dataDir, 'outside.txt')
+  await fs.writeFile(outside, 'private')
+  await fs.writeFile(stateFile, JSON.stringify({
+    presets: [{ id: 'a', name: 'Broken', instructions: '', modelId: 'gemini', docs: [{ id: '../outside', name: 'outside', chars: 7 }], slot: 0 }],
+    activeId: 'a',
+  }))
+  await assert.rejects(() => assistants.listAssistants(), storeRefusal(/cannot be read/u))
+  assert.equal(await text(outside), 'private')
 })

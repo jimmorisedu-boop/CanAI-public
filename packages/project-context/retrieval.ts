@@ -18,7 +18,16 @@ export interface ProjectContextSource {
   start: number
   end: number
 }
-export interface ProjectContext { text: string; sources: ProjectContextSource[]; personalMemoryEnabled?: boolean; folderMedia?: import('./media.js').FolderMedia[]; reusedReports?: import('./media.js').FileReport[]; folderTotalFiles?: number; folderUnprocessedFiles?: number }
+export interface ProjectContext {
+  text: string
+  sources: ProjectContextSource[]
+  personalMemoryEnabled?: boolean
+  folderMedia?: import('./media.js').FolderMedia[]
+  reusedReports?: import('./media.js').FileReport[]
+  folderTotalFiles?: number
+  folderUnprocessedFiles?: number
+  originalSelection?: import('./originals.js').OriginalSelection
+}
 export class ProjectContextError extends Error {
   readonly code = 'PROMPT_CHAT_CONTEXT_LIMIT'
   readonly status = 409

@@ -1,0 +1,229 @@
+/* Seasonal Christmas / New Year WebGPU layer (`shaders/react`).
+   Imported last in styles.css so overlay stacking and theme tokens align
+   without touching canvas pointer/blur guarantees. */
+
+/* ── Gallery hero ambient wash ─────────────────────────────── */
+
+.gallery-scroll {
+  position: relative;
+}
+
+.gallery-inner {
+  position: relative;
+  z-index: 1;
+}
+
+.gallery-shader-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 480px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 50%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 50%, transparent 100%);
+}
+
+/* ── Christmas fairy-light garland ─────────────────────────── */
+
+.christmas-garland {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 34px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+  color: rgba(20, 68, 48, 0.72);
+}
+
+:root[data-theme='light'] .christmas-garland {
+  color: rgba(25, 92, 63, 0.48);
+}
+
+.christmas-garland-wire {
+  display: block;
+  width: 100%;
+  height: 32px;
+}
+
+.christmas-bulb {
+  position: absolute;
+  width: 6px;
+  height: 8px;
+  border-radius: 50% 50% 45% 45%;
+  transform: translate(-50%, 0);
+  background: var(--bulb-color, #ffbe3d);
+  box-shadow:
+    0 0 6px 1px var(--bulb-color, #ffbe3d),
+    0 0 14px 3px color-mix(in srgb, var(--bulb-color, #ffbe3d) 55%, transparent);
+  animation: christmas-bulb-pulse 2.6s ease-in-out infinite;
+}
+
+.christmas-bulb::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  width: 4px;
+  height: 3px;
+  transform: translateX(-50%);
+  background: rgba(18, 42, 32, 0.9);
+}
+
+@keyframes christmas-bulb-pulse {
+  0%,
+  100% {
+    opacity: 0.68;
+    filter: brightness(0.92);
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.25);
+  }
+}
+
+/* ── Shared shader surface containers ──────────────────────── */
+
+.shader-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity 280ms var(--ease-out);
+}
+
+.shader-canvas-host {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ── Canvas ambient backdrop behind Konva stage ────────────── */
+
+.shader-canvas-backdrop {
+  z-index: 0;
+}
+
+.konva-wrap > .konvajs-content {
+  position: relative;
+  z-index: 1;
+}
+
+/* ── Prompt bar luminous top strip ─────────────────────────── */
+
+.shader-prompt-frame {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.shader-prompt-frame.is-focused {
+  bottom: auto;
+  height: 3px;
+}
+
+.shader-prompt-frame.is-active {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    rgba(0, 0, 0, 0.36) 20%,
+    transparent 52%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    rgba(0, 0, 0, 0.36) 20%,
+    transparent 52%
+  );
+}
+
+.prompt-bar > :not(.shader-prompt-frame):not(.prompt-bar-grip):not(.prompt-header-actions) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ── Board loading orb ─────────────────────────────────────── */
+
+.canvas-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.shader-loading-orb {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+/* ── Topbar toggle button ──────────────────────────────────── */
+
+.top-bar .shader-fx-btn,
+.gallery-topbar .shader-fx-btn {
+  position: relative;
+  width: var(--control-h-compact);
+  min-width: var(--control-h-compact);
+  height: var(--control-h-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-3);
+  justify-content: center;
+  flex: none;
+  cursor: pointer;
+  transition: color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.top-bar .shader-fx-btn:hover,
+.gallery-topbar .shader-fx-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.top-bar .shader-fx-btn.is-active,
+.gallery-topbar .shader-fx-btn.is-active {
+  color: var(--text);
+}
+
+.shader-fx-dot {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--topbar-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery-shader-host,
+  .christmas-garland,
+  .shader-canvas-backdrop,
+  .shader-prompt-frame,
+  .shader-loading-orb {
+    display: none;
+  }
+
+  .christmas-bulb {
+    animation: none;
+  }
+}

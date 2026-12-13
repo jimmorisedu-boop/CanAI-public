@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-labelledby="title desc">
+  <title id="title">Review a file conflict</title>
+  <desc id="desc">A manual edit blocks task history without changing the file. After restoring the saved version, reopen task changes and explicitly choose Undo or Redo.</desc>
+  <rect width="720" height="360" rx="20" fill="#f6f7f8"/>
+  <g font-family="Arial,sans-serif" fill="#17181a">
+    <text x="28" y="42" font-size="21" font-weight="700">Task changes · Your edits are preserved</text>
+    <rect x="24" y="64" width="320" height="230" rx="12" fill="#fff" stroke="#d8dce1"/>
+    <text x="44" y="97" font-size="17" font-weight="700">1. A file changed</text>
+    <rect x="44" y="116" width="280" height="70" rx="8" fill="#fbeeea"/>
+    <text x="58" y="144" font-size="15" fill="#9f3d28">Conflict · brief.txt</text>
+    <text x="58" y="167" font-size="13">Your manual changes are preserved.</text>
+    <text x="44" y="215" font-size="14">Undo and Redo stop before writes.</text>
+    <text x="44" y="242" font-size="14">Keep your edits, or restore the saved</text>
+    <text x="44" y="263" font-size="14">file version yourself.</text>
+    <rect x="376" y="64" width="320" height="230" rx="12" fill="#fff" stroke="#d8dce1"/>
+    <text x="396" y="97" font-size="17" font-weight="700">2. Refresh the review</text>
+    <text x="396" y="129" font-size="14">After restoring the saved version:</text>
+    <text x="396" y="156" font-size="14">close and reopen Review task changes.</text>
+    <rect x="396" y="180" width="280" height="42" rx="8" fill="#edf5ef"/>
+    <text x="410" y="207" font-size="15" fill="#30583d">Redo available</text>
+    <rect x="396" y="239" width="126" height="35" rx="8" fill="#de5d42"/>
+    <text x="422" y="262" font-size="14" fill="#fff">Redo task</text>
+    <text x="28" y="330" font-size="14" fill="#59616b">Reviewing does not overwrite a conflicting file.</text>
+  </g>
+</svg>

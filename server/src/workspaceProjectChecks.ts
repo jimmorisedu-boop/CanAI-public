@@ -427,7 +427,11 @@ export class WorkspaceProjectChecks {
     await fs.writeFile(globalConfig, 'offline=true\naudit=false\nfund=false\nupdate-notifier=false\n', 'utf8')
     const nodeDir = path.dirname(executable)
     const runtimeDir = path.dirname(nodeDir)
-    const pathValue = this.platform === 'win32' ? `${nodeDir};${runtimeDir}` : `${nodeDir}:${runtimeDir}`
+    // On POSIX, npm's @npmcli/promise-spawn runs lifecycle scripts via `sh`
+    // resolved from PATH; keep the pinned Node runtime ahead of /bin:/usr/bin.
+    const pathValue = this.platform === 'win32'
+      ? `${nodeDir};${runtimeDir}`
+      : `${nodeDir}:${runtimeDir}:/bin:/usr/bin`
     const baseEnv: NodeJS.ProcessEnv = {}
     for (const key of ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT'] as const) {
       if (process.env[key]) baseEnv[key] = process.env[key]
@@ -519,20 +523,16 @@ export class WorkspaceProjectChecks {
   }
 
   private async stopActive(active: SpawnedRun, reason: 'cancelled' | 'interrupted' | 'timed_out'): Promise<void> {
-    if (active.run.status !== 'running') {
-      // A prior bounded fallback left this own child unresolved. Re-attempt a
-      // best-effort owned kill during close/cancel without changing the honest
-      // terminal receipt or touching any persisted PID.
-      if (active.stopReason) {
-        try { active.child.kill() } catch { /* already exited */ }
-        void this.terminateProcessTree(active.child).catch(() => undefined)
-      }
-      return
-    }
-    active.stopReason = reason
+    active.stopReason ??= reason
     if (!active.stopPromise) {
-      active.stopPromise = this.terminateProcessTree(active.child).catch(() => undefined)
+      // taskkill /T needs the npm parent to stay alive while it locates
+      // descendants. Killing that parent at the UI acknowledgement deadline
+      // strands the actual check and its inherited output pipes on Windows.
+      active.stopPromise = this.terminateProcessTree(active.child)
+        .catch(() => undefined)
+        .finally(() => { active.stopPromise = undefined })
     }
+    if (active.run.status !== 'running') return
     let settled = false
     await Promise.race([
       active.promise.then(() => { settled = true }),
@@ -545,12 +545,6 @@ export class WorkspaceProjectChecks {
     // interrupted/timed-out receipt with an explicit uncertainty note while
     // retaining the child in activeRuns until its eventual close.
     if (active.run.status === 'running') {
-      // terminateProcessTree is the preferred verified tree kill. If a
-      // platform helper or test seam fails to settle, still make a best-effort
-      // direct kill of this child that we spawned; never target persisted or
-      // unrelated PIDs.
-      try { active.child.kill() } catch { /* the child may already have exited */ }
-      void this.terminateProcessTree(active.child).catch(() => undefined)
       active.run.status = reason === 'timed_out' ? 'timed_out' : 'interrupted'
       active.run.error = `${reason === 'timed_out' ? 'Check timed out' : 'Check interruption'}; process termination was not confirmed`
       active.run.finishedAt = this.now()

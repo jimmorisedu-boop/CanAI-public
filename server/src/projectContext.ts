@@ -24,9 +24,10 @@ export async function loadFolderContext(projectId: string, query: string, base: 
 export async function loadProjectContext(projectId: string, query: string,
   load: (id: string) => Promise<WorkspaceManifest> = loadWorkspace,
   loadPersonal: (id: string) => Promise<PersonalMemory> = load === loadWorkspace ? id => personalMemory.get(id) : async () => ({ enabled: false, entries: [] }),
+  options: { includeFolder?: boolean } = {},
 ): Promise<ProjectContext> {
   const [manifest, memory] = await Promise.all([load(projectId), loadPersonal(projectId)])
   const base = { ...buildProjectContext({ materials: [...manifest.materials, ...memoryMaterials(memory)] }, query), personalMemoryEnabled: memory.enabled }
-  if (load !== loadWorkspace) return base // injected repositories are isolated from this device's real folder bindings
+  if (load !== loadWorkspace || options.includeFolder !== true) return base // local folder binding is disabled by default; injected test repositories stay isolated
   return loadFolderContext(projectId, query, base)
 }

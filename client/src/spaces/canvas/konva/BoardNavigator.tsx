@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { IconCollapse, IconMap } from '../../../ui/icons'
+import { IconCollapse, IconFit, IconMap } from '../../../ui/icons'
 import type { CanvasStore } from './canvasStore'
+import { zoomToFit } from './cameraOps'
 import { itemAabb } from './geometry'
 import { boardNavigatorCameraAt, boardNavigatorLayout, boardNavigatorWorldPoint } from './boardNavigatorMath'
 import type { BoardNavigatorLayout } from './boardNavigatorMath'
@@ -15,7 +16,7 @@ function initiallyCollapsed(): boolean {
   try { return window.sessionStorage.getItem(SESSION_KEY) === '1' } catch { return false }
 }
 
-export function BoardNavigator({ store, viewport }: { store: CanvasStore; viewport: { w: number; h: number } }) {
+export function BoardNavigator({ store, viewport, hideInk = false }: { store: CanvasStore; viewport: { w: number; h: number }; hideInk?: boolean }) {
   const t = useT()
   const contentVersion = useContentVersion(store)
   const cameraVersion = useCameraVersion(store)
@@ -25,9 +26,11 @@ export function BoardNavigator({ store, viewport }: { store: CanvasStore; viewpo
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
   const shapes = useMemo(() => [
-    ...store.getRenderableItems().map((item) => ({ bounds: itemAabb(item), selected: store.getSelectedIds().has(item.id) })),
+    ...store.getRenderableItems()
+      .filter((item) => !hideInk || item.kind !== 'ink')
+      .map((item) => ({ bounds: itemAabb(item), selected: store.getSelectedIds().has(item.id) })),
     ...store.getPending().map((item) => ({ bounds: { x: item.x, y: item.y, w: item.w, h: item.h }, selected: false })),
-  ], [store, contentVersion])
+  ], [store, contentVersion, hideInk])
   const camera = store.getCamera()
   const currentLayout = useMemo(
     () => boardNavigatorLayout(shapes.map((shape) => shape.bounds), camera, viewport, MAP),
@@ -108,9 +111,22 @@ export function BoardNavigator({ store, viewport }: { store: CanvasStore; viewpo
         <>
           <div className="board-navigator-header">
             <span><IconMap size={16} />  {t('Board map')}</span>
-            <button type="button" onClick={toggle} aria-label={t('Collapse minimap')} aria-expanded={true} title={t('Collapse minimap')}>
-              <IconCollapse size={16} />
-            </button>
+            <div className="board-navigator-actions">
+              <small className="board-navigator-pct" title={t('Current zoom')}>{Math.round(camera.scale * 100)}%</small>
+              <button
+                type="button"
+                className="board-navigator-fit"
+                disabled={shapes.length === 0}
+                onClick={() => zoomToFit(store, viewport)}
+                aria-label={t('Show all (Shift+1)')}
+                title={t('Show all (Shift+1)')}
+              >
+                <IconFit size={15} />
+              </button>
+              <button type="button" onClick={toggle} aria-label={t('Collapse minimap')} aria-expanded={true} title={t('Collapse minimap')}>
+                <IconCollapse size={16} />
+              </button>
+            </div>
           </div>
           <div
             className="board-navigator-map"

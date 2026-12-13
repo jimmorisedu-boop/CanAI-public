@@ -26,6 +26,9 @@ import {
 export { createGestureAdmission, type GestureAdmission } from './gestureAdmission'
 export { stepTextTransform, type TextTransformState } from './textTransform'
 import { stepTextTransform, type TextTransformState } from './textTransform'
+import { scaleInkSizeForTransform } from './inkEngine'
+export { useThemeColors, useCanvasTheme, resolveThemeColors } from './canvasTheme'
+import { resolveThemeColors } from './canvasTheme'
 
 // Фигуре нужен ТОЛЬКО масштаб — им держат минимальный экранный размер у
 // полоски промпта и метки (см. LeftAccentStrip, MarkBadge).
@@ -50,6 +53,7 @@ export interface ItemProps {
   store: CanvasStore
   draggable: boolean
   selected?: boolean
+  visible?: boolean
 }
 
 export type KEvent = Konva.KonvaEventObject<MouseEvent>
@@ -313,7 +317,7 @@ export function tryPinToAssetBar(
   clientX: number,
   clientY: number,
 ): boolean {
-  if (!canPinCanvasItem(item) || item.kind === 'link') return false
+  if (!canPinCanvasItem(item) || item.kind === 'link' || item.kind === 'ink') return false
   const el = document.elementFromPoint(clientX, clientY)?.closest('[data-asset-slot]')
   if (!el) return false
   const slot = Number((el as HTMLElement).dataset.assetSlot)
@@ -581,9 +585,15 @@ export function onTransformEnd(store: CanvasStore, id: string, node: Konva.Node)
   // Геометрию снимаем СЕЙЧАС — запись бывает отложенной, см. commitGestureWithLease.
   const box = { x: node.x(), y: node.y(), rotation: node.rotation() }
   if (item) {
+    const minSize = item.kind === 'ink' ? 8 : 20
+    const nextW = Math.max(minSize, item.w * scaleX)
+    const nextH = Math.max(minSize, item.h * scaleY)
+    const inkPatch = item.kind === 'ink' && item.ink
+      ? { ink: { ...item.ink, size: scaleInkSizeForTransform(item.ink.size, scaleX, scaleY) } }
+      : {}
     queueTransformCommit(store, {
       id,
-      patch: { ...box, w: Math.max(20, item.w * scaleX), h: Math.max(20, item.h * scaleY) },
+      patch: { ...box, w: nextW, h: nextH, ...inkPatch },
       revert,
     })
     return
@@ -734,63 +744,24 @@ export function commitTextTransform(
     state ??
     stepTextTransform({ w: item.w, h: item.h, fontSize: item.fontSize ?? DEFAULT_FONT_SIZE }, node, item.text)
   const box = { x: node.x(), y: node.y(), rotation: node.rotation() }
-  commitGestureWithLease(
-    store,
-    [id],
-    () => store.updateItem(id, {
+  queueTransformCommit(store, {
+    id,
+    patch: {
       ...box,
       w: final.w,
       h: final.h,
       fontSize: Math.round(final.fontSize * 10) / 10,
-    }),
-    () => {
+    },
+    revert: () => {
       node.position({ x: item.x, y: item.y })
       node.scaleX(1)
       node.scaleY(1)
       node.getLayer()?.batchDraw()
     },
-  )
+  })
 }
 
-// Читаем CSS-переменные из :root — цвета адаптируются к теме
-export function useThemeColors() {
-  const [colors, setColors] = useState(() => resolveThemeColors())
-  useEffect(() => {
-    // пересчитываем при смене атрибута data-theme на :root
-    const observer = new MutationObserver(() => setColors(resolveThemeColors()))
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
-    return () => observer.disconnect()
-  }, [])
-  return colors
-}
-
-export function resolveThemeColors() {
-  const s = getComputedStyle(document.documentElement)
-  const get = (v: string) => s.getPropertyValue(v).trim()
-  return {
-    pendingFill: get('--surface-2') || '#16181d',
-    pendingStroke: get('--border-strong') || 'rgba(255,255,255,0.16)',
-    errorFill: get('--danger-soft') || 'rgba(255,107,80,0.1)',
-    errorStroke: get('--danger') || '#ff6b50',
-    errorText: get('--danger') || '#ff6b50',
-    labelColor: get('--text-2') || '#9ea3ae',
-    timerColor: get('--text-3') || '#626772',
-    spinnerColor: get('--accent') || '#d33f21',
-    // Акцент берём из токенов, а не зашиваем: раньше карточка ссылки жила
-    // на старом оранжевом #ff6038 и выбивалась из палитры всего остального.
-    accent: get('--accent') || '#d33f21',
-    accentHover: get('--accent-hover') || '#bd3518',
-    accentSoft: get('--accent-soft') || 'rgba(211,63,33,0.16)',
-    dismissBg: get('--surface-solid') || '#121316',
-    dismissBorder: get('--border') || 'rgba(255,255,255,0.08)',
-    itemBorder: get('--border-strong') || 'rgba(255,255,255,0.16)',
-    textBg: get('--surface') || '#ffffff',
-    textBorder: get('--border-strong') || '#e7e4de',
-    textColor: get('--text') || '#1a1a1f',
-    textOverflowMuted: get('--text-3') || '#626772',
-    textOverflowAccent: get('--accent') || '#d33f21',
-  }
-}
+// Тема канваса вынесена в canvasTheme.ts, чтобы Node-тесты и tablet-бандл не тянули Konva.
 
 // «Приземление» свежесгенерированного объекта: короткое материализующее появление
 // без декоративного отскока (импульса пользователя здесь нет). Уважает reduced-motion.
@@ -802,7 +773,15 @@ export function useArrival(store: CanvasStore, id: string, node: () => Konva.Nod
     const n = node()
     if (!n) return
     if (!store.takeFresh(id)) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    // В фоновой вкладке rAF заморожен: если спрятать свежепришедшую по MCP
+    // картинку в opacity(0), она рискует остаться невидимой до перезагрузки.
+    const hidden = typeof document !== 'undefined' && document.visibilityState !== 'visible'
+    if (hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      n.opacity(1)
+      n.scale({ x: 1, y: 1 })
+      n.getLayer()?.batchDraw()
+      return
+    }
     n.opacity(0)
     n.scale({ x: 0.96, y: 0.96 })
     const tw = new Konva.Tween({
@@ -812,12 +791,18 @@ export function useArrival(store: CanvasStore, id: string, node: () => Konva.Nod
       scaleY: 1,
       duration: 0.28,
       easing: Konva.Easings.EaseOut,
+      onFinish: () => {
+        n.opacity(1)
+        n.scale({ x: 1, y: 1 })
+        n.getLayer()?.batchDraw()
+      },
     })
     tw.play()
     return () => {
       tw.destroy()
       n.opacity(1)
       n.scale({ x: 1, y: 1 })
+      n.getLayer()?.batchDraw()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready])

@@ -6,6 +6,7 @@ import test from 'node:test'
 import type { AgentLlmBudgetView } from '../../../packages/agent-protocol/index.js'
 import type { CatalogModel } from '../../../packages/model-catalog/catalog.js'
 import { GenerationGate } from '../generationGate.js'
+import type { CancelJobOutcome } from '../runner.js'
 import { createSharedSpendBudget } from './tool-shared.js'
 import type { AgentGenerationJob, AgentGenerationJobRunner, AgentGenerationCatalogSource } from './generation-broker.js'
 import {
@@ -55,7 +56,7 @@ class FakeGenerationRunner implements AgentGenerationJobRunner {
     return job ? structuredClone(job) : undefined
   }
 
-  async cancel(jobId: string): Promise<void> {
+  async cancel(jobId: string): Promise<CancelJobOutcome | void> {
     this.cancels += 1
     assert.ok(this.jobs.has(jobId))
   }
@@ -929,5 +930,48 @@ test('multi-pin task enforces ref eligibility for inputs, generated artifacts an
     () => broker.computeGenerationSpec(task, { kind: 'video', prompt: 'video with derived', refs: [derivedRef] }),
     (err: unknown) => (err as { code?: string }).code === 'REF_NOT_APPROVED',
   )
+})
+
+test('cancelTask releases provably unsubmitted queued internal job and marks missing jobs uncertain', async (t) => {
+  const missingRunner = new FakeGenerationRunner('running')
+  missingRunner.cancel = async () => 'not-found' as const
+  const vMissing = await fixture({ cap: 2_000, runner: missingRunner })
+  t.after(() => cleanup(vMissing.root))
+  const runMissing = vMissing.broker.execute(vMissing.task, args(vMissing.task.spendBudget!.grantId), 'cancel-not-found')
+  await waitFor(() => missingRunner.submits === 1)
+  await vMissing.broker.cancelTask((await vMissing.journal.get(vMissing.task.taskId))!)
+  const afterMissing = (await vMissing.journal.get(vMissing.task.taskId))!
+  assert.equal(afterMissing.generationOperations![0]!.status, 'uncertain')
+  assert.ok(afterMissing.spendBudget!.reservedMicros > 0)
+  missingRunner.finish('job-1')
+  await runMissing
+
+  const unsubmittedRunner = new FakeGenerationRunner('running')
+  unsubmittedRunner.create = async () => {
+    unsubmittedRunner.submits += 1
+    const jobId = `job-${unsubmittedRunner.submits}`
+    unsubmittedRunner.jobs.set(jobId, { id: jobId, status: 'running' })
+    return { jobId }
+  }
+  unsubmittedRunner.cancel = async (jobId) => {
+    const job = unsubmittedRunner.jobs.get(jobId)
+    if (job) {
+      job.status = 'error'
+      job.error = 'Cancelled'
+    }
+    return 'cancelled' as const
+  }
+  const vReleased = await fixture({ cap: 2_000, runner: unsubmittedRunner })
+  t.after(() => cleanup(vReleased.root))
+  const opPromise = vReleased.broker.execute(vReleased.task, args(vReleased.task.spendBudget!.grantId), 'cancel-unsubmitted').catch(() => undefined)
+  await waitFor(() => unsubmittedRunner.submits === 1)
+  await vReleased.broker.cancelTask((await vReleased.journal.get(vReleased.task.taskId))!)
+  await opPromise
+  const released = (await vReleased.journal.get(vReleased.task.taskId))!
+  assert.equal(released.generationOperations![0]!.status, 'cancelled')
+  assert.equal(released.generationOperations![0]!.reservedMicros, 0)
+  assert.equal(released.spendBudget!.reservedMicros, 0)
+  assert.equal(released.spendBudget!.status, 'exhausted')
+  assert.equal(released.generationBudget!.reservedMicros, 0)
 })
 

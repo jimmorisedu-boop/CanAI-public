@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+  <title id="title">Assemble video and export NLE</title>
+  <desc id="desc">Assemble video modal with reordered video clips, audio track settings, Premiere XML, EDL, NLE Package ZIP, and Assemble MP4.</desc>
+  <rect width="960" height="540" rx="24" fill="#f5f6f7"/>
+  <rect x="48" y="34" width="864" height="472" rx="16" fill="#ffffff" stroke="#d8dde1"/>
+
+  <text x="80" y="76" font-family="Onest, Arial, sans-serif" font-size="18" font-weight="600" fill="#17181a">Assemble video</text>
+  <text x="80" y="98" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">2 clips · 12.0s · 1920x1080 · 30 fps</text>
+  <rect x="860" y="56" width="24" height="24" rx="6" fill="#f2f4f5" stroke="#cfd4d8"/>
+  <path d="M867 63l10 10M877 63l-10 10" stroke="#596168" stroke-width="1.6" stroke-linecap="round"/>
+
+  <text x="80" y="136" font-family="Onest, Arial, sans-serif" font-size="12" fill="#687178">Sequence name</text>
+  <rect x="196" y="116" width="688" height="32" rx="8" fill="#f5f6f7" stroke="#cfd4d8"/>
+  <text x="210" y="137" font-family="Onest, Arial, sans-serif" font-size="13" fill="#17181a">Launch teaser cut</text>
+
+  <text x="80" y="176" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="600" fill="#687178">VIDEO CLIPS</text>
+  <rect x="80" y="186" width="804" height="46" rx="8" fill="#fafbfc" stroke="#d8dde1"/>
+  <text x="98" y="214" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">1</text>
+  <text x="126" y="208" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="500" fill="#17181a">Opening studio pan</text>
+  <text x="126" y="224" font-family="JetBrains Mono, monospace" font-size="11" fill="#687178">1920x1080 · 6.0s</text>
+  <rect x="536" y="196" width="66" height="26" rx="6" fill="#ffffff" stroke="#cfd4d8"/>
+  <text x="546" y="213" font-family="JetBrains Mono, monospace" font-size="11" fill="#30363b">In 0.0</text>
+  <rect x="612" y="196" width="74" height="26" rx="6" fill="#ffffff" stroke="#cfd4d8"/>
+  <text x="622" y="213" font-family="JetBrains Mono, monospace" font-size="11" fill="#30363b">Out 6.0</text>
+  <rect x="700" y="196" width="166" height="26" rx="6" fill="#f2f4f5" stroke="#d8dde1"/>
+  <text x="783" y="213" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="11" fill="#596168">Audio · Up · Down · Remove</text>
+
+  <rect x="80" y="240" width="804" height="46" rx="8" fill="#fafbfc" stroke="#d8dde1"/>
+  <text x="98" y="268" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">2</text>
+  <text x="126" y="262" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="500" fill="#17181a">Product close-up</text>
+  <text x="126" y="278" font-family="JetBrains Mono, monospace" font-size="11" fill="#687178">1080x1920 · 6.4s</text>
+  <rect x="536" y="250" width="66" height="26" rx="6" fill="#ffffff" stroke="#cfd4d8"/>
+  <text x="546" y="267" font-family="JetBrains Mono, monospace" font-size="11" fill="#30363b">In 0.0</text>
+  <rect x="612" y="250" width="74" height="26" rx="6" fill="#ffffff" stroke="#cfd4d8"/>
+  <text x="622" y="267" font-family="JetBrains Mono, monospace" font-size="11" fill="#30363b">Out 6.4</text>
+  <rect x="700" y="250" width="166" height="26" rx="6" fill="#f2f4f5" stroke="#d8dde1"/>
+  <text x="783" y="267" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="11" fill="#596168">Muted · Up · Down</text>
+
+  <text x="80" y="314" font-family="Onest, Arial, sans-serif" font-size="11" font-weight="600" fill="#687178">AUDIO TRACKS</text>
+  <rect x="80" y="324" width="804" height="44" rx="8" fill="#fafbfc" stroke="#d8dde1"/>
+  <text x="98" y="350" font-family="JetBrains Mono, monospace" font-size="12" fill="#687178">A1</text>
+  <text x="126" y="350" font-family="Onest, Arial, sans-serif" font-size="13" font-weight="500" fill="#17181a">Background pulse MP3</text>
+  <text x="480" y="350" font-family="JetBrains Mono, monospace" font-size="11" fill="#596168">Offset 0.0 · In 0.0 · Out 12.0 · Vol 85%</text>
+
+  <rect x="80" y="384" width="176" height="32" rx="8" fill="#f5f6f7" stroke="#cfd4d8"/>
+  <text x="94" y="405" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">Fit: Contain</text>
+  <rect x="270" y="384" width="212" height="32" rx="8" fill="#f5f6f7" stroke="#cfd4d8"/>
+  <text x="284" y="405" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">Transition: Crossfade 0.4s</text>
+  <rect x="496" y="384" width="214" height="32" rx="8" fill="#f5f6f7" stroke="#cfd4d8"/>
+  <text x="510" y="405" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">Audio: Mix with tracks</text>
+
+  <line x1="80" y1="432" x2="884" y2="432" stroke="#e1e4e6"/>
+  <rect x="80" y="448" width="128" height="36" rx="8" fill="#f2f4f5" stroke="#cfd4d8"/>
+  <text x="144" y="471" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">Premiere XML</text>
+  <rect x="218" y="448" width="72" height="36" rx="8" fill="#f2f4f5" stroke="#cfd4d8"/>
+  <text x="254" y="471" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">EDL</text>
+  <rect x="300" y="448" width="154" height="36" rx="8" fill="#f2f4f5" stroke="#cfd4d8"/>
+  <text x="377" y="471" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">NLE Package (ZIP)</text>
+
+  <rect x="652" y="448" width="88" height="36" rx="8" fill="#ffffff" stroke="#cfd4d8"/>
+  <text x="696" y="471" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="12" fill="#30363b">Cancel</text>
+  <rect x="750" y="448" width="134" height="36" rx="8" fill="#d33f21"/>
+  <text x="817" y="471" text-anchor="middle" font-family="Onest, Arial, sans-serif" font-size="12" font-weight="600" fill="#ffffff">Assemble MP4</text>
+</svg>

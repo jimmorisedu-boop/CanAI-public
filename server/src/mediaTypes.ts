@@ -23,6 +23,7 @@ const TYPES: MediaType[] = [
   { mime: 'image/png', ext: 'png' },
   { mime: 'image/webp', ext: 'webp' },
   { mime: 'image/gif', ext: 'gif' },
+  { mime: 'image/avif', ext: 'avif' },
   { mime: 'image/svg+xml', ext: 'svg' },
   { mime: 'video/mp4', ext: 'mp4' },
   { mime: 'video/webm', ext: 'webm' },

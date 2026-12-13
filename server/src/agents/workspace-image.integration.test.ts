@@ -36,7 +36,7 @@ async function fixture(t:TestContext) {
   await fs.writeFile(path.join(source,'hero.png'),original);await fs.writeFile(path.join(source,'AGENTS.md'),'Preserve the existing image card and manual files. Use the linked image tool.\n')
   const card={id:'hero-card',kind:'image',src:'/media/'+name,mime:'image/png',name:'Hero',x:30,y:40,w:400,h:320,naturalWidth:100,naturalHeight:80}
   const project=await createProject('Owned image Host verification',{version:1,items:[card],camera:{x:0,y:0,scale:1},archive:[],assets:[]})
-  const folders=new WorkspaceFolderService({dataRoot:path.join(root,'folders'),picker:async()=>source}),selection=await folders.browse(project.id);if(selection.cancelled)throw Error('Cancelled fixture');await folders.bind(project.id,selection.selectionId)
+  const folders=new WorkspaceFolderService({dataRoot:path.join(root,'folders'),platform:'win32',picker:async()=>source}),selection=await folders.browse(project.id);if(selection.cancelled)throw Error('Cancelled fixture');await folders.bind(project.id,selection.selectionId)
   const journal=new AgentTaskJournal(path.join(root,'journal.json'),{workspaceRoot:work,checkpointRoot:path.join(root,'checkpoints')})
   const validator=new AgentProtocolValidator(path.resolve(import.meta.dirname,'../../../docs/agents'))
   const packages=new AgentPackageRegistry(validator,path.join(import.meta.dirname,'bundled'));await packages.loadBundled()

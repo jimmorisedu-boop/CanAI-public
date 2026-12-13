@@ -12,8 +12,27 @@ import { isAllowedRemoteApi, isAllowedRemoteHost } from './remoteAllowlist.js'
 // именно доступно с устройства, стоящего в сети». Ошибка здесь стоит ключа
 // fal или запуска программ на компьютере.
 
+let sharedDataDir: string | null = null
+async function ensureSharedDataDir(): Promise<string> {
+  if (!sharedDataDir) {
+    sharedDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-remote-allowlist-'))
+    process.env.CANAI_DATA_DIR = sharedDataDir
+    process.env.CANAI_ENV_FILE = path.join(sharedDataDir, 'none.env')
+  }
+  return sharedDataDir
+}
+
+test.after(async () => {
+  if (!sharedDataDir) return
+  delete process.env.CANAI_DATA_DIR
+  delete process.env.CANAI_ENV_FILE
+  await fs.rm(sharedDataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
+  sharedDataDir = null
+})
+
 test('планшет умеет всё, ради чего он и нужен', () => {
   assert.equal(isAllowedRemoteApi('GET', '/projects'), true)
+  assert.equal(isAllowedRemoteApi('GET', '/projects/abc123/events'), true)
   assert.equal(isAllowedRemoteApi('GET', '/project'), true)
   assert.equal(isAllowedRemoteApi('POST', '/project'), true)
   assert.equal(isAllowedRemoteApi('POST', '/generate'), true)
@@ -28,7 +47,59 @@ test('планшет умеет всё, ради чего он и нужен', (
   assert.equal(isAllowedRemoteApi('POST', '/board-presence'), true)
   assert.equal(isAllowedRemoteApi('POST', '/prompt-chats/c1/messages'), true)
   assert.equal(isAllowedRemoteApi('PATCH', '/prompt-chats/preferences'), true)
-  assert.equal(isAllowedRemoteApi('PATCH', '/prompt-chats/other-preferences'), false)
+  assert.equal(isAllowedRemoteApi('PATCH', '/prompt-chats/c1'), true)
+  assert.equal(isAllowedRemoteApi('PATCH', '/prompt-chats/c1/messages'), false)
+  assert.equal(isAllowedRemoteApi('PATCH', '/prompt-chats/preferences/extra'), false)
+  assert.equal(isAllowedRemoteApi('PUT', '/prompt-chats/c1'), false)
+})
+
+test('планшет может переключить модель диалога по PATCH /prompt-chats/:id, но посторонние поля игнорируются', async (t) => {
+  await ensureSharedDataDir()
+  t.mock.method(console, 'log', () => {})
+  t.mock.method(console, 'error', () => {})
+  const { projectRouter } = await import('./projectRoutes.js')
+  const { ensureProjects, createProject } = await import('./projects.js')
+  const { promptChatRouter } = await import('./promptChatRoutes.js')
+  await ensureProjects()
+  const board = await createProject('Tablet Chat')
+
+  const app = express()
+  app.use(express.json())
+  app.use('/api', (req, res, next) => {
+    if (isAllowedRemoteApi(req.method, req.path)) {
+      res.locals.remoteTablet = true
+      next()
+    } else {
+      res.status(403).json({ error: 'Это действие доступно только на компьютере' })
+    }
+  }, projectRouter, promptChatRouter)
+  const server = http.createServer(app)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}/api`
+
+  const createdRes = await fetch(`${base}/prompt-chats?project=${encodeURIComponent(board.id)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ requestId: 'tablet-create-1' }),
+  })
+  assert.equal(createdRes.status, 200)
+  const created = await createdRes.json() as { conversation: { id: string } }
+  const chatId = created.conversation.id
+  assert.ok(chatId)
+  const patched = await fetch(`${base}/prompt-chats/${encodeURIComponent(chatId)}?project=${encodeURIComponent(board.id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ requestId: 'tablet-model-1', selectedModelId: 'claude' }),
+  })
+  assert.equal(patched.status, 200)
+  const patchedJson = await patched.json() as { meta: { selectedModelId: string } }
+  assert.equal(patchedJson.meta.selectedModelId, 'claude')
 })
 
 test('ключ fal с планшета недостижим', () => {
@@ -117,9 +188,7 @@ test('помощника на планшете можно включить и в
 // планшета недоступны, и станет на это полагаться. Поэтому сам факт закреплён
 // поведением, а слова в списке сверены с ним.
 test('выбор включённого отвечает тем же списком, что GET /assistants: инструкции есть, текстов документов нет', async (t) => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-remote-assistants-'))
-  process.env.CANAI_DATA_DIR = dataDir
-  process.env.CANAI_ENV_FILE = path.join(dataDir, 'none.env')
+  await ensureSharedDataDir()
   // Строки журнала дублируются в консоль — в отчёте прогона они только шум.
   t.mock.method(console, 'log', () => {})
   t.mock.method(console, 'error', () => {})
@@ -144,9 +213,6 @@ test('выбор включённого отвечает тем же списк�
   t.after(async () => {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
-    delete process.env.CANAI_DATA_DIR
-    delete process.env.CANAI_ENV_FILE
-    await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
   })
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
@@ -278,6 +344,9 @@ test('неизвестная ручка закрыта по умолчанию',
   assert.equal(isAllowedRemoteApi('GET', '/что-то-новое'), false)
   assert.equal(isAllowedRemoteApi('POST', '/face/detect'), false)
   assert.equal(isAllowedRemoteApi('POST', '/media-tools/ffmpeg/prepare'), false)
+  assert.equal(isAllowedRemoteApi('GET', '/mcp/status'), false)
+  assert.equal(isAllowedRemoteApi('PATCH', '/mcp/settings'), false)
+  assert.equal(isAllowedRemoteApi('POST', '/mcp'), false)
 })
 
 test('в планшетную дверь пускают только из своей сети', () => {

@@ -110,9 +110,13 @@ export const PendingItem = memo(function PendingItem({
     return () => window.clearInterval(timer)
   }, [loading, p.startedAt])
 
-  // вращение спиннера — отдельная Konva-анимация слоя (как у видео)
+  // Своя работа видна сразу, пока едет (обрезка, правка из редактора).
+  const preview = useImageEl(loading ? p.previewSrc : undefined)
+  const showSpinner = loading && !preview
+
+  // вращение спиннера — отдельная Konva-анимация слоя (как у видео); когда превью загружено, спиннер не нужен
   useEffect(() => {
-    if (!loading || !arcRef.current) return
+    if (!showSpinner || !arcRef.current) return
     const layer = arcRef.current.getLayer()
     if (!layer) return
     const anim = new Konva.Animation((frame) => {
@@ -122,10 +126,7 @@ export const PendingItem = memo(function PendingItem({
     return () => {
       anim.stop()
     }
-  }, [loading])
-
-  // Своя работа видна сразу, пока едет (обрезка, правка из редактора).
-  const preview = useImageEl(loading ? p.previewSrc : undefined)
+  }, [showSpinner])
   // Номер `local:` снять нельзя: такая работа живёт в этой вкладке, а не у
   // сервера, и «Стоп» на ней ничего бы не сделал.
   const stoppable = Boolean(p.jobId && !p.jobId.startsWith('local:'))

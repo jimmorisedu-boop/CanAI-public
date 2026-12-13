@@ -262,9 +262,14 @@ test('отказ «Авто» называет выбранный набор, а
     assert.ok(!(images.error ?? '').includes(`«${candidate.name}»`), `в отказе названа модель ${candidate.name}`)
   }
 
-  const mixed = local('video', [{ kind: 'video' }, { kind: 'video' }, { kind: 'video' }, { kind: 'video' }, { kind: 'audio' }])
+  // Seedance 2.5 accepts mixed multimodal refs; exceed its ten-video schema
+  // limit so this remains a genuine no-candidate refusal.
+  const mixed = local('video', [
+    ...Array.from({ length: 11 }, () => ({ kind: 'video' as const })),
+    { kind: 'audio' as const },
+  ])
   assert.equal(mixed.model, null)
-  assert.match(mixed.error ?? '', /No model for type “Video” supports this set: 4 video and 1 audio\./u)
+  assert.match(mixed.error ?? '', /No model for type “Video” supports this set: 11 video and 1 audio\./u)
 })
 
 test('при отказе «Авто» на виду остаются параметры модели по умолчанию', () => {

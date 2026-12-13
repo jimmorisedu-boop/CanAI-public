@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { publicFfmpegState, shouldStartFfmpegDownload } from './mediaToolsRoutes.js'
+import express from 'express'
+import http from 'node:http'
+import { createMediaToolsRouter, publicFfmpegState, shouldStartFfmpegDownload } from './mediaToolsRoutes.js'
 
 test('системный ffmpeg не отменяет загрузку своей копии', () => {
   // Найденный в системе ffmpeg — это ещё не портативность: он останется на
@@ -44,4 +46,24 @@ test('состояние говорит, есть ли откуда качать
     publicFfmpegState({ state: 'ready', tools: { ffmpeg: 'a', ffprobe: 'b' }, source: 'runtime' }, false),
     { state: 'ready', source: 'runtime' },
   )
+})
+
+test('rejected async handler forwards error to Express 4 error middleware instead of hanging', async (t) => {
+  const app = express()
+  app.use('/api', createMediaToolsRouter({
+    locate: async () => { throw new Error('disk offline') },
+    getState: () => ({ state: 'missing' }),
+    download: async () => '',
+  } as any))
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Server error' })
+  })
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise<void>((resolve) => server.once('listening', resolve))
+  t.after(() => server.close())
+  const port = (server.address() as { port: number }).port
+  const response = await fetch(`http://127.0.0.1:${port}/api/media-tools/ffmpeg`)
+  assert.equal(response.status, 500)
+  const body = await response.json() as { error?: string }
+  assert.equal(body.error, 'disk offline')
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { recoveryWorthSending, sameSnapshot } from './snapshotIdentity'
+import { recoveryWorthSending, sameSnapshot, sameSnapshotContent } from './snapshotIdentity'
 
 const doc = {
   version: 1,
@@ -46,4 +46,14 @@ test('снимок, который нельзя сравнить, считает
   assert.equal(sameSnapshot(cyclic, { a: 1 }), false)
   assert.equal(sameSnapshot(null, null), true)
   assert.equal(sameSnapshot(null, { a: 1 }), false)
+})
+
+test('sameSnapshotContent игнорирует сдвиг камеры, но ловит правки объектов', () => {
+  const panned = { ...structuredClone(doc), camera: { x: 420, y: -180, scale: 2.25 } }
+  assert.equal(sameSnapshotContent(doc, panned), true)
+
+  const edited = structuredClone(panned)
+  edited.items[0].x = 555
+  assert.equal(sameSnapshotContent(doc, edited), false)
+  assert.equal(sameSnapshotContent(null, panned), false)
 })

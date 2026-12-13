@@ -24,6 +24,7 @@ export function installLogHandle(): void {
   // видит белый экран или замерший интерфейс.
   try {
     window.addEventListener('error', (event) => {
+      if (/^ResizeObserver loop/u.test(event.message || '')) return
       log.error('app', 'page script error', {
         message: event.message,
         file: event.filename,

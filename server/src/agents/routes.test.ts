@@ -69,6 +69,47 @@ test('local generation capture route forwards only board item identities to Host
   assert.equal((await response.json()).receipts[0].artifact.checksum, 'a'.repeat(64))
 })
 
+test('scenario reference handoff resolves only Host-issued local media refs', async t => {
+  const first = { artifactId: 'agent-folder-ref-first', revision: 1, checksum: '1'.repeat(64) }
+  const task = {
+    taskId: 'workspace-scenario-ref-task', taskType: 'workspace-chat', state: 'succeeded',
+    projectRef: { source: 'local', id: 'board-refs' }, workspaceBinding: { projectId: 'board-refs', root: 'C:/folder', bindingId: 'binding-refs' },
+    input: { workspaceScenarioGeneration: { version: 1, kind: 'video', target: { kind: 'video', modelId: 'video-model', params: {} } } },
+    output: { scenarioGeneration: { version: 1, kind: 'video', prompts: [{ title: 'Shot', prompt: 'A shot.' }] } },
+    artifacts: [{ ...first, kind: 'image', caption: 'photo.jpg', mimeType: 'image/jpeg', sizeBytes: 12, mediaSrc: '/media/agent-folder-ref-first.jpg', provenance: 'reference' }],
+    llmBudget: { artifactRefs: [first] },
+  }
+  let bindingChecks = 0
+  const host = {
+    get: async () => task,
+    assertWorkspaceBinding: async () => { bindingChecks += 1 },
+  } as unknown as AgentHost
+  const app = express()
+  app.use(express.json())
+  app.use('/api', createAgentRouter(host, {} as never))
+  const server = http.createServer(app)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const endpoint = `http://127.0.0.1:${address.port}/api/agent-tasks/${task.taskId}/reference-refs`
+  const response = await fetch(endpoint, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refs: [first] }),
+  })
+  assert.equal(response.status, 200)
+  const value = await response.json() as { refs: Array<Record<string, unknown>>; artifactRefs: unknown[] }
+  assert.equal(bindingChecks, 1)
+  assert.deepEqual(value.artifactRefs, [first])
+  assert.deepEqual(value.refs[0], {
+    shapeId: first.artifactId, assetId: first.artifactId, kind: 'image', label: 'photo.jpg', src: '/media/agent-folder-ref-first.jpg', mime: 'image/jpeg',
+    artifactId: first.artifactId, revision: 1, checksum: first.checksum,
+  })
+  const foreign = await fetch(endpoint, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refs: [{ artifactId: 'foreign', revision: 1, checksum: 'f'.repeat(64) }] }),
+  })
+  assert.equal(foreign.status, 409)
+})
+
 test('agent events subscribes before backlog and does not lose a commit at the replay boundary', { timeout: 15_000 }, async (t) => {
   const subscribed = deferred<void>()
   const eventsRead = deferred<void>()
@@ -255,4 +296,62 @@ test('LAN agent routes are local-only and hide Cloud task state/control', async 
   })).status, 404)
   assert.equal(controls, 0)
   assert.equal(decisions, 0)
+})
+
+test('disabled workspaceAssistantEnabled hides canai.workspace-assistant and returns 503 on task/reference endpoints', async (t) => {
+  let creates = 0
+  const host = {
+    create: async () => { creates += 1; return {} },
+  } as unknown as AgentHost
+  const visiblePkg = { id: 'canai.demo', name: 'Demo', version: '1.0.0' }
+  const frozenPkg = { id: 'canai.workspace-assistant', name: 'Workspace Assistant', version: '1.0.0' }
+  const packages = {
+    list: () => [visiblePkg, frozenPkg],
+    summary: (pkg: { id: string; name: string; version: string }) => pkg,
+  } as unknown as import('./packages.js').AgentPackageRegistry
+  const manager = {
+    list: async () => ({ revision: 1, packages: [visiblePkg, frozenPkg] }),
+  } as unknown as AgentPackageManager
+
+  for (const useManager of [true, false]) {
+    const app = express()
+    app.use(express.json())
+    app.use('/api', createAgentRouter(host, packages, useManager ? manager : undefined, { workspaceAssistantEnabled: false }))
+    const server = http.createServer(app)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => new Promise<void>((resolve) => server.close(() => resolve())))
+    const address = server.address()
+    assert.ok(address && typeof address !== 'string')
+    const base = `http://127.0.0.1:${address.port}/api`
+
+    const listRes = await fetch(`${base}/agents/packages`)
+    assert.equal(listRes.status, 200)
+    const listJson = await listRes.json() as { library?: { packages: Array<{ id: string }> }; packages?: Array<{ id: string }> }
+    const pkgList = listJson.library?.packages ?? listJson.packages ?? []
+    assert.deepEqual(pkgList.map((p) => p.id), ['canai.demo'])
+
+    const hiddenRes = await fetch(`${base}/agents/packages/canai.workspace-assistant`)
+    assert.equal(hiddenRes.status, 404)
+    assert.equal((await hiddenRes.json() as { code?: string }).code, 'PACKAGE_NOT_FOUND')
+
+    const visibleRes = await fetch(`${base}/agents/packages/canai.demo`)
+    assert.equal(visibleRes.status, 200)
+
+    const createRes = await fetch(`${base}/agent-tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: 'r1', packageId: 'canai.workspace-assistant', taskType: 'workspace-chat' }),
+    })
+    assert.equal(createRes.status, 503)
+    assert.equal((await createRes.json() as { code?: string }).code, 'WORKSPACE_FOLDER_UNAVAILABLE')
+
+    const refRes = await fetch(`${base}/agent-tasks/task-1/reference-refs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refs: [] }),
+    })
+    assert.equal(refRes.status, 503)
+    assert.equal((await refRes.json() as { code?: string }).code, 'WORKSPACE_FOLDER_UNAVAILABLE')
+  }
+  assert.equal(creates, 0)
 })

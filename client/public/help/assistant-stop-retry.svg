@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img" aria-labelledby="title desc">
+  <title id="title">Wait for Stop before retrying</title>
+  <desc id="desc">After Stop, Retry is disabled while cancellation is in progress. Once stopped, Retry is available. A completed result is retained.</desc>
+  <rect width="720" height="360" rx="20" fill="#f6f7f8"/>
+  <g font-family="Arial,sans-serif" fill="#17181a">
+    <text x="28" y="44" font-size="21" font-weight="700">Assistant · Stop and Retry</text>
+    <rect x="24" y="70" width="320" height="210" rx="12" fill="#fff" stroke="#d8dce1"/>
+    <text x="44" y="108" font-size="17" font-weight="700">Stopping…</text>
+    <text x="44" y="145" font-size="14">Cancellation is still in progress.</text>
+    <rect x="44" y="174" width="116" height="40" rx="8" fill="#eceef0"/>
+    <text x="82" y="200" font-size="15" fill="#9299a0">Retry</text>
+    <text x="44" y="248" font-size="13" fill="#59616b">Wait for the response to stop.</text>
+    <rect x="376" y="70" width="320" height="210" rx="12" fill="#fff" stroke="#d8dce1"/>
+    <text x="396" y="108" font-size="17" font-weight="700">Stopped</text>
+    <text x="396" y="145" font-size="14">Cancellation is confirmed.</text>
+    <rect x="396" y="174" width="116" height="40" rx="8" fill="#de5d42"/>
+    <text x="434" y="200" font-size="15" fill="#fff">Retry</text>
+    <text x="396" y="248" font-size="13" fill="#59616b">Review any new cost confirmation.</text>
+    <text x="28" y="324" font-size="14" fill="#59616b">If the response already completed, its result is kept.</text>
+  </g>
+</svg>

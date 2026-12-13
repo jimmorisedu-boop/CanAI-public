@@ -63,7 +63,7 @@ test('каждый раздел настроек говорит о целях п
   assert.match(generation, /Checking settings…/)
 
   const editor = settingsHtml('editor')
-  assert.match(editor, /Image editor/)
+  assert.match(editor, /id="editor-settings-title">External editor</)
   assert.match(editor, />Choose app<\/button>/)
   assert.match(editor, /Full path to program/)
 
@@ -79,10 +79,10 @@ test('в окне есть список разделов, а не одна дл�
   assert.match(html, /aria-label="Settings sections"/)
   // Открыт «Общие» — соседних разделов на экране нет.
   assert.doesNotMatch(html, /fal\.ai connection/)
-  assert.doesNotMatch(html, /Image editor/)
+  assert.doesNotMatch(html, /id="editor-settings-title"/)
 
   // Подсказка ведёт прямо в нужный раздел.
-  assert.match(settingsHtml('editor'), /Image editor/)
+  assert.match(settingsHtml('editor'), /id="editor-settings-title">External editor</)
 })
 
 test('диагностика отделена от основного блока в каждом разделе', () => {

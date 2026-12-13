@@ -200,7 +200,7 @@
   transition: var(--transition-smooth);
 }
 
-.help-button:hover {
+.help-button:hover:not(:disabled):not([aria-disabled='true']) {
   color: var(--text);
   border-color: var(--border-strong);
   background: var(--surface-3);

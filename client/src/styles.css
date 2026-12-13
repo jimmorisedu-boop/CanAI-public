@@ -40,6 +40,7 @@
 @import './styles/focus.css';
 @import './styles/compare.css';
 @import './styles/timeline.css';
+@import './styles/sequence-assembly.css';
 @import './styles/compact.css';
 @import './styles/share.css';
 @import './styles/media-playback.css';
@@ -49,4 +50,6 @@
 @import './styles/controls.css';
 @import './styles/assistant-reading.css';
 @import './styles/assistant-reading-responsive.css';
+@import './styles/assistant-codex.css';
 @import './styles/stageshow-design.css';
+@import './styles/shader-fx.css';

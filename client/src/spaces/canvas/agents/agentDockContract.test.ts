@@ -24,7 +24,7 @@ test('filled narrow viewport collapses agents instead of using an asset-overlapp
   assert.match(panel, /if \(compactPositionUnavailable && !controller\.collapsed\) controller\.setCollapsed\(true\)/)
   assert.doesNotMatch(panel, /--agent-panel-compact-right[^\n]*8px/)
   assert.match(css, /\.agent-panel\.agent-panel--compact\s*\{[\s\S]*right:\s*var\(--agent-panel-compact-right, auto\)/)
-  assert.match(css, /\.agent-panel-collapsed\.agent-panel-collapsed--compact\s*\{[\s\S]*right:\s*auto[\s\S]*left:\s*var\(--agent-panel-compact-left\)/)
+  assert.match(css, /\.agent-panel-collapsed\.agent-panel-collapsed--compact\s*\{[\s\S]*right:\s*auto[\s\S]*left:\s*var\(--agent-panel-compact-left(?:,\s*auto)?\)/)
 })
 
 test('settings package controller does not open a board task stream', () => {

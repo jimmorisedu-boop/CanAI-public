@@ -7,6 +7,8 @@ import { notify } from './notifications'
 import { exportMacroToFile, importMacroFromFile } from './macroFileActions'
 import { freeMacroSlots } from './macroLibraryModel'
 import type { MacroLibraryData } from './useMacroLibraryData'
+import { askConfirm } from '../../ui/confirmBus'
+import { useT } from '../../i18n/context.js'
 
 /** Итог действия, который остаётся в окне, пока его не закроют. */
 export interface LibraryNotice {
@@ -29,6 +31,7 @@ export function useMacroLibraryActions({
   onClose(): void
   initialNotice?: LibraryNotice | null
 }) {
+  const t = useT()
   const { macros, setMacros, reload, setError } = data
   const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<LibraryNotice | null>(initialNotice)
@@ -50,7 +53,7 @@ export function useMacroLibraryActions({
       notifyMacrosChanged()
       await reload()
     } catch (cause) {
-      const message = errorText(cause, 'Action failed')
+      const message = errorText(cause, t('Action failed'))
       await reload()
       setError(message)
     } finally {
@@ -96,8 +99,8 @@ export function useMacroLibraryActions({
   function exportFile(macro: Macro): void {
     void run(macro.id, async () => {
       const note = await exportMacroToFile(macro, 'local')
-      if (note) setNotice({ tone: 'info', title: `"${macro.name}" saved to file`, lines: [note] })
-      else notify({ kind: 'success', message: `"${macro.name}" saved to file` })
+      if (note) setNotice({ tone: 'info', title: t('"{0}" saved to file', { 0: macro.name }), lines: [note] })
+      else notify({ kind: 'success', message: t('"{0}" saved to file', { 0: macro.name }) })
     })
   }
 
@@ -106,9 +109,9 @@ export function useMacroLibraryActions({
       const imported = await importMacroFromFile('local', scope, free[0])
       if (!imported) return
       if (imported.notes.length > 0) {
-        setNotice({ tone: 'info', title: `Macro “${imported.name}” loaded. Changes:`, lines: imported.notes })
+        setNotice({ tone: 'info', title: t('Macro “{0}” loaded. Changes:', { 0: imported.name }), lines: imported.notes })
       } else {
-        notify({ kind: 'success', message: `Macro "${imported.name}" loaded` })
+        notify({ kind: 'success', message: t('Macro "{0}" loaded', { 0: imported.name }) })
       }
     })
   }
@@ -116,13 +119,13 @@ export function useMacroLibraryActions({
   function offerRestore(name: string, restore: () => Promise<unknown>): void {
     notify({
       kind: 'info',
-      message: `"${name}" deleted`,
+      message: t('"{0}" deleted', { 0: name }),
       action: {
-        label: 'Restore',
+        label: t('Restore'),
         run: () => {
           void restore()
             .then(async () => { notifyMacrosChanged(); await reload() })
-            .catch((cause) => notify({ kind: 'error', message: errorText(cause, 'Failed to return macro') }))
+            .catch((cause) => notify({ kind: 'error', message: errorText(cause, t('Failed to return macro')) }))
         },
       },
     })
@@ -131,19 +134,39 @@ export function useMacroLibraryActions({
   function remove(macro: Macro): void {
     const before = slotted.map((m) => m.id)
     const index = before.indexOf(macro.id)
-    void run(macro.id, async () => {
-      await api.deleteMacro(macro.id, macro.revision)
-      offerRestore(macro.name, async () => {
-        const { macro: restored } = await api.saveMacro(macro.name, macro.graph, undefined, undefined, undefined, scope)
-        const ids = before.filter((id) => id !== macro.id)
-        ids.splice(index < 0 ? ids.length : index, 0, restored.id)
-        await api.reorderMacros(scope, ids).catch(() => {})
+    void (async () => {
+      const confirmed = await askConfirm({
+        title: t('Delete macro “{0}”?', { 0: macro.name }),
+        detail: t('Remove this macro from its slot? You can still undo right after.'),
+        confirmLabel: t('Delete'),
+        cancelLabel: t('Keep'),
+        danger: true,
       })
-    })
+      if (!confirmed) return
+      void run(macro.id, async () => {
+        await api.deleteMacro(macro.id, macro.revision)
+        offerRestore(macro.name, async () => {
+          const { macro: restored } = await api.saveMacro(macro.name, macro.graph, undefined, undefined, undefined, scope)
+          const ids = before.filter((id) => id !== macro.id)
+          ids.splice(index < 0 ? ids.length : index, 0, restored.id)
+          await api.reorderMacros(scope, ids).catch(() => {})
+        })
+      })
+    })()
   }
 
   function removeLegacy(macro: Macro): void {
-    void run(macro.id, () => api.deleteMacro(macro.id, macro.revision))
+    void (async () => {
+      const confirmed = await askConfirm({
+        title: t('Delete macro “{0}”?', { 0: macro.name }),
+        detail: t('Remove this legacy macro permanently?'),
+        confirmLabel: t('Delete'),
+        cancelLabel: t('Keep'),
+        danger: true,
+      })
+      if (!confirmed) return
+      void run(macro.id, () => api.deleteMacro(macro.id, macro.revision))
+    })()
   }
 
   return {

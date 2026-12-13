@@ -181,7 +181,7 @@ export function CanvasOnboardingView({
     ? (activeTopic.steps[1] ?? activeTopic.steps[0])
     : activeTopic.steps[0]
   const activeBody = activeTopic.id === 'assistant-photos'
-    ? 'Drag a photo from Canvas into Assistant. Check the thumbnail in the composer.'
+    ? t('Drag a photo from Canvas into Assistant. Check the thumbnail in the composer.')
     : (activeStep?.body || activeTopic.summary)
   const image = activeStep?.image
 

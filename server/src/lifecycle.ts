@@ -55,7 +55,7 @@ export class LifecycleManager {
     await fs.mkdir(path.dirname(this.controlFile), { recursive: true })
     const tmp = `${this.controlFile}.${this.instanceId}.tmp`
     try {
-      await fs.writeFile(tmp, JSON.stringify(document), 'utf8')
+      await fs.writeFile(tmp, JSON.stringify(document), { encoding: 'utf8', mode: 0o600 })
       await fs.rename(tmp, this.controlFile)
     } finally {
       await fs.rm(tmp, { force: true }).catch(() => {})

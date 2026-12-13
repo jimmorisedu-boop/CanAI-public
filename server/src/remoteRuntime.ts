@@ -1,6 +1,7 @@
 import http from 'node:http'
 import { config } from './config.js'
 import { logError } from './log.js'
+import { closeBoardEventStreams } from './projectEvents.js'
 import { loadRemoteAccess } from './remoteAccess.js'
 import { createRemoteApp } from './remoteApp.js'
 import { localNetworkInterfaces } from './shareLan.js'
@@ -54,8 +55,18 @@ async function close(): Promise<void> {
   const current = server
   server = null
   listening = false
+  closeBoardEventStreams('remote')
   if (!current) return
-  await new Promise<void>((resolve) => current.close(() => resolve()))
+  current.closeIdleConnections?.()
+  current.closeAllConnections?.()
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 2_000)
+    timer.unref?.()
+    current.close(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
 }
 
 export async function startRemoteServer(): Promise<RemoteServerState> {

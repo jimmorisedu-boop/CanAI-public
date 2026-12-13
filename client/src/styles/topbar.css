@@ -119,7 +119,7 @@ span.brand {
   transition: var(--transition-smooth);
 }
 
-.settings-button:hover {
+.settings-button:hover:not(:disabled):not([aria-disabled='true']) {
   color: var(--text);
   border-color: var(--border-strong);
   background: var(--surface-3);
@@ -131,7 +131,7 @@ span.brand {
   color: var(--text-2);
 }
 
-.assistant-button:hover,
+.assistant-button:hover:not(:disabled):not([aria-disabled='true']),
 .assistant-button.active {
   color: var(--text);
   border-color: var(--border-strong);
@@ -180,8 +180,8 @@ span.brand {
   padding: 0;
 }
 
-.theme-toggle-btn:hover,
-.share-topbar-button:hover {
+.theme-toggle-btn:hover:not(:disabled):not([aria-disabled='true']),
+.share-topbar-button:hover:not(:disabled):not([aria-disabled='true']) {
   color: var(--text);
   border-color: var(--border-strong);
   background: var(--surface-3);
