@@ -40,14 +40,15 @@ export function createMcpHttpService(
     now?: () => number
   },
 ): McpHttpService {
+  const resolvePort = deps.port ?? (() => config.port)
   const mcpServer = createCanaiMcpServer({
     mediaImportManager: deps.mediaImportManager,
     isShuttingDown: deps.isShuttingDown,
+    port: resolvePort,
   })
   const sessions = new Map<string, McpSessionRecord>()
   const activeSseClosers = new Set<() => void>()
   const sessionSseClosers = new Map<string, Set<() => void>>()
-  const resolvePort = deps.port ?? (() => config.port)
   const resolveAllowViteDev: () => boolean = typeof deps.allowViteDev === 'function'
     ? deps.allowViteDev
     : () => Boolean(deps.allowViteDev)

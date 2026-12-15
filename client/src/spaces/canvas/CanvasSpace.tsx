@@ -98,6 +98,8 @@ export function CanvasSpace({ projectRef, projectName, canEdit, canComment: _can
   const timelineSession = useTimelineSession(store)
   const [generationFocusTimer, setGenerationFocusTimer] = useState<number | null>(null)
   const boardUsable = loadState === 'ready' && !boardOpening && !handoff && !passive
+  const ownershipStoreRef = useRef(store)
+  ownershipStoreRef.current = store
   const ownershipReady = ownershipKey === projectId
 
   useEffect(() => {
@@ -185,6 +187,8 @@ export function CanvasSpace({ projectRef, projectName, canEdit, canComment: _can
         setSyncHandle(null)
         await handle.dispose()
       },
+      getViewport: () => ownershipStoreRef.current.getViewportWorldBounds(),
+      subscribeViewport: (cb) => ownershipStoreRef.current.subscribeViewport(cb),
     })
     ownershipRef.current = session
     // Доску открывает первое решение о том, чья она; ждать его можно лишь ограниченно — холст не имеет права не появиться.

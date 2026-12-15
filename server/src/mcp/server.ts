@@ -1,4 +1,5 @@
 import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, getMcpPrompt, readMcpResource } from './resources.js'
+import { batchTools } from './toolsBatch.js'
 import { boardTools } from './toolsBoard.js'
 import { canvasTools } from './toolsCanvas.js'
 import { generationTools } from './toolsGenerate.js'
@@ -103,15 +104,28 @@ function validateSchema(schema: Record<string, unknown>, value: unknown, path: s
 const SERVER_INSTRUCTIONS = [
   'You are connected to CanAI, a local infinite-canvas AI content studio.',
   'Coordinates (x, y, w, h) are in world units; positive x is right, positive y is down.',
-  'If boardId is omitted in board tools, CanAI automatically targets the single open board (or single existing board). Call canvas_list_boards if multiple boards exist.',
-  'Always inspect the board with canvas_get_board (checking existing items, pending placeholders, bounds, and freeRegions) before choosing explicit coordinates, or omit x/y (or pass nearItemId) for automatic overlap-free placement.',
+  'boardId accepts either a raw board ID or a CanAI board URL (?project=<boardId>). If boardId is omitted in board tools, CanAI targets the single open or single existing board; call canvas_list_boards if multiple exist. Tools return boardUrl so you can share clickable links.',
+  'Read task guides on demand with canvas_get_guide({ topic }) (topics: core, briefs-media, storyboard-seedance, layout-visual-qc, ffmpeg-macros, motion-external-engines, sequence-export, full) or via resource canai://guide.',
+  'Use canvas_batch for multi-card or multi-step layouts (adds, updates, arrangement, pins) in one atomic transaction with $ref linking and automatic rollback on failure.',
+  'Always inspect the board with canvas_get_board (checking items, pending placeholders, bounds, freeRegions, selectedIds, and viewportBounds) before choosing explicit coordinates, or omit x/y (or pass nearItemId) for automatic overlap-free placement.',
   'Placement, generation, arrangement, duplication, archive restore, and move tools automatically avoid overlapping occupied items and pending placeholders unless allowOverlap=true is explicitly passed.',
-  'Use canvas_get_board(selectedOnly=true) and canvas_render_preview(selectedOnly=true) to read items currently selected on Desktop or iPad (selectedIds).',
-  'Use canvas_render_preview to visually inspect the board layout as an image, and canvas_get_item to inspect individual images in detail.',
-  'Changes you make sync live into any open desktop or iPad canvas via SSE without conflicts.',
+  'Use selectedOnly=true or viewportOnly=true on canvas_get_board and canvas_render_preview to target items currently selected or visible in the open Desktop or iPad UI.',
+  'Use canvas_render_preview (supports png/webp/jpeg and region crops) to visually inspect layout, and canvas_get_item to inspect individual images in detail.',
+  'Changes sync live to open Desktop and iPad canvases via SSE. Use canvas_list_versions and canvas_restore_version for safe board rollback.',
   'Never assume paid AI generation is wanted unless the user asked for it or mock mode is active; check canvas_status first when unsure.',
-  'Use canvas_export_sequence for free local MP4 assembly or Premiere XML / CMX 3600 EDL export. Read resource canai://guide for the CanAI Studio playbook covering briefs, Seedance shotlists, 3x3 nine-grid storyboards, Motion.md / external code-video or 3D engines (HyperFrames, OpenMotion, hand-drawn, procedural-film, Sculta/Forma, Tesseract), and visual verification.',
+  'Use canvas_export_sequence for free local MP4 assembly or Premiere XML / CMX 3600 EDL export.',
 ].join(' ')
+
+function stripLegacyStructuredContent(
+  result: ReturnType<typeof toolErrorResult>,
+  protocolVersion?: string,
+) {
+  if (protocolVersion && protocolVersion !== '2025-06-18' && 'structuredContent' in result) {
+    const { structuredContent: _omitted, ...legacyResult } = result
+    return legacyResult
+  }
+  return result
+}
 
 export interface CanaiMcpServer {
   toolCount: number
@@ -131,6 +145,7 @@ export function createCanaiMcpServer(ctx: McpServerContext): CanaiMcpServer {
   const allTools: RegisteredMcpTool[] = [
     ...boardTools,
     ...canvasTools,
+    ...batchTools,
     ...generationTools,
     ...sequenceTools,
   ]
@@ -245,22 +260,27 @@ export function createCanaiMcpServer(ctx: McpServerContext): CanaiMcpServer {
             const args = (params.arguments as Record<string, unknown> | undefined) ?? {}
             const validationError = validateSchema(tool.definition.inputSchema as Record<string, unknown>, args, 'arguments')
             if (validationError) {
-              return { jsonrpc: '2.0', id, result: toolErrorResult(validationError) }
+              return {
+                jsonrpc: '2.0',
+                id,
+                result: stripLegacyStructuredContent(toolErrorResult(validationError, 'INVALID_ARGS'), session?.protocolVersion),
+              }
             }
             try {
               const result = await tool.handler(args, ctx)
-              if (session?.protocolVersion && session.protocolVersion !== '2025-06-18' && 'structuredContent' in result) {
-                const { structuredContent: _omitted, ...legacyResult } = result
-                return { jsonrpc: '2.0', id, result: legacyResult }
-              }
-              return { jsonrpc: '2.0', id, result }
+              return { jsonrpc: '2.0', id, result: stripLegacyStructuredContent(result, session?.protocolVersion) }
             } catch (error) {
+              const code = error instanceof McpToolError ? error.code : undefined
               const message = error instanceof McpToolError
                 ? error.message
                 : error instanceof Error
                   ? error.message
                   : 'Tool execution failed'
-              return { jsonrpc: '2.0', id, result: toolErrorResult(message) }
+              return {
+                jsonrpc: '2.0',
+                id,
+                result: stripLegacyStructuredContent(toolErrorResult(message, code), session?.protocolVersion),
+              }
             }
           }
 

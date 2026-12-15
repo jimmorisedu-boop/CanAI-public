@@ -1,19 +1,16 @@
-import fs from 'node:fs/promises'
-import path from 'node:path'
-import { listBoardHolders } from '../boardPresence.js'
+import { boardViewport, listBoardHolders } from '../boardPresence.js'
 import { applyRuntimeCatalogOverlay, catalogLibrary } from '../catalogLibrary.js'
-import { config, serverRootDir } from '../config.js'
+import { config } from '../config.js'
 import { isSafeProjectId, listProjects, loadProjectSnapshot } from '../projects.js'
 import { editionCatalogDefaults, syncEditionModelVisibility } from '../routesEditionAdapter.js'
 import { loadSettings } from '../settings.js'
 import { workflowStore } from '../workflows.js'
 import { activeBoardIdSet, computeBounds, computeFreeRegions, normalizeSnapshot, readBoardSelection } from './boardHelpers.js'
+import { GUIDE_TOPICS, isGuideTopic, mcpSkillFilePath, readGuideTopic } from './guides.js'
 import { loadImageAsMcpBlock } from './previewRenderer.js'
 import type { McpPrompt, McpResource, McpResourceTemplate } from './types.js'
 
-export function mcpSkillFilePath(): string {
-  return path.resolve(serverRootDir, '..', 'packages', 'mcp-skill', 'SKILL.md')
-}
+export { mcpSkillFilePath }
 
 export const MCP_RESOURCES: McpResource[] = [
   {
@@ -49,6 +46,12 @@ export const MCP_RESOURCES: McpResource[] = [
 ]
 
 export const MCP_RESOURCE_TEMPLATES: McpResourceTemplate[] = [
+  {
+    uriTemplate: 'canai://guide/{topic}',
+    name: 'CanAI Studio Topic Guide',
+    description: `Focused section of the CanAI Studio playbook by topic (${GUIDE_TOPICS.join(', ')}).`,
+    mimeType: 'text/markdown',
+  },
   {
     uriTemplate: 'canai://boards/{boardId}',
     name: 'CanAI Board Snapshot',
@@ -145,12 +148,28 @@ export async function readMcpResource(uri: string): Promise<{
     }
   }
   if (uri === 'canai://guide') {
-    const text = await fs.readFile(mcpSkillFilePath(), 'utf8')
+    const { markdown } = await readGuideTopic('full')
     return {
       contents: [{
         uri,
         mimeType: 'text/markdown',
-        text,
+        text: markdown,
+      }],
+    }
+  }
+
+  const guideTopicMatch = /^canai:\/\/guide\/([^/]+)$/u.exec(uri)
+  if (guideTopicMatch) {
+    const rawTopic = decodeURIComponent(guideTopicMatch[1]!)
+    if (!isGuideTopic(rawTopic)) {
+      throw new Error(`Unknown guide topic "${rawTopic}". Available: ${GUIDE_TOPICS.join(', ')}`)
+    }
+    const guide = await readGuideTopic(rawTopic)
+    return {
+      contents: [{
+        uri,
+        mimeType: 'text/markdown',
+        text: guide.markdown,
       }],
     }
   }
@@ -204,6 +223,7 @@ export async function readMcpResource(uri: string): Promise<{
     if (!loaded) throw new Error('Board not found')
     const snap = normalizeSnapshot(loaded.snapshot)
     const selection = await readBoardSelection(boardId, snap)
+    const liveViewport = boardViewport(boardId)
     const bounds = computeBounds([...snap.items, ...snap.pending])
     return {
       contents: [{
@@ -213,6 +233,7 @@ export async function readMcpResource(uri: string): Promise<{
           boardId,
           revision: loaded.revision,
           selectedIds: selection.selectedIds,
+          viewportBounds: liveViewport?.bounds ?? null,
           bounds,
           freeRegions: computeFreeRegions(bounds),
           ...snap,

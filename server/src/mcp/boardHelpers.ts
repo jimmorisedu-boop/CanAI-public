@@ -14,7 +14,29 @@ import { listSubscribedBoardIds } from '../projectEvents.js'
 import { isSafeProjectId, listProjects } from '../projects.js'
 import { loadSessionDraft } from '../sessionDraft.js'
 import { dataUrlToBuffer, mediaFilePathAsync, saveBuffer, saveFromUrl, saveStream } from '../storage.js'
+import {
+  boxesOverlap,
+  collectOverlaps,
+  computeBounds,
+  findNearestFreeOffset,
+  itemAabb,
+  toObstacleBox,
+  type CanvasBounds,
+  type FreeOffsetResult,
+  type ObstacleBox,
+} from '../canvasGeometry.js'
 import { McpToolError } from './types.js'
+
+export {
+  boxesOverlap,
+  computeBounds,
+  findNearestFreeOffset,
+  itemAabb,
+  toObstacleBox,
+  type CanvasBounds,
+  type FreeOffsetResult,
+  type ObstacleBox,
+}
 
 const LOCAL_MEDIA_MIME_BY_EXT: Record<string, string> = {
   png: 'image/png',
@@ -130,13 +152,13 @@ function isWithinPath(parentCanonical: string, childCanonical: string): boolean 
 async function assertSafeLocalSourcePath(rawPath: string): Promise<string> {
   const trimmed = rawPath.trim()
   if (!trimmed || trimmed.includes('\0')) {
-    throw new McpToolError('Local file path is empty or invalid')
+    throw new McpToolError('Local file path is empty or invalid', 'INVALID_ARGS')
   }
   if (/^(?:\\\\|\/\/)/u.test(trimmed) || /^(?:\\\\|\/\/)[.?][\\/]/u.test(trimmed)) {
-    throw new McpToolError('Network (UNC) and Windows device paths cannot be imported via filePath')
+    throw new McpToolError('Network (UNC) and Windows device paths cannot be imported via filePath', 'INVALID_ARGS')
   }
   if (!path.isAbsolute(trimmed) || /^[A-Za-z]:(?![\\/])/u.test(trimmed)) {
-    throw new McpToolError('filePath must be an absolute path')
+    throw new McpToolError('filePath must be an absolute path', 'INVALID_ARGS')
   }
   const resolved = path.resolve(trimmed)
   const parsed = path.parse(resolved)
@@ -147,23 +169,23 @@ async function assertSafeLocalSourcePath(rawPath: string): Promise<string> {
     const isLeaf = i === segments.length - 1
     if (segment.startsWith('.')) {
       if (isLeaf) {
-        throw new McpToolError('Hidden files cannot be imported via filePath')
+        throw new McpToolError('Hidden files cannot be imported via filePath', 'MEDIA_ERROR')
       }
       const lower = segment.toLowerCase()
       if (BLOCKED_DOT_DIRECTORIES.has(lower) || lower.startsWith('.env')) {
-        throw new McpToolError('Hidden files and sensitive dot-directories cannot be imported via filePath')
+        throw new McpToolError('Hidden files and sensitive dot-directories cannot be imported via filePath', 'MEDIA_ERROR')
       }
     }
     current = path.join(current, segment)
     const stat = await fs.lstat(current).catch(() => null)
-    if (!stat) throw new McpToolError(`Local file not found: ${rawPath}`)
+    if (!stat) throw new McpToolError(`Local file not found: ${rawPath}`, 'MEDIA_ERROR')
     if (stat.isSymbolicLink()) {
-      throw new McpToolError('Symbolic links cannot be imported via filePath')
+      throw new McpToolError('Symbolic links cannot be imported via filePath', 'MEDIA_ERROR')
     }
   }
   const leafStat = await fs.lstat(resolved).catch(() => null)
   if (!leafStat || !leafStat.isFile()) {
-    throw new McpToolError(`Local file not found or not a regular file: ${rawPath}`)
+    throw new McpToolError(`Local file not found or not a regular file: ${rawPath}`, 'MEDIA_ERROR')
   }
   const baseLower = path.basename(resolved).toLowerCase()
   if (
@@ -172,7 +194,7 @@ async function assertSafeLocalSourcePath(rawPath: string): Promise<string> {
     || /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)(?:\.|$)/u.test(baseLower)
     || RESTRICTED_BASENAMES.has(baseLower)
   ) {
-    throw new McpToolError('Restricted configuration or credential file cannot be imported')
+    throw new McpToolError('Restricted configuration or credential file cannot be imported', 'MEDIA_ERROR')
   }
   const realTarget = await canonicalPath(resolved)
   const restrictedRoots = [
@@ -182,17 +204,10 @@ async function assertSafeLocalSourcePath(rawPath: string): Promise<string> {
   ]
   for (const root of restrictedRoots) {
     if (isWithinPath(root, realTarget)) {
-      throw new McpToolError('Files inside CanAI internal data or env files cannot be imported via filePath; use mediaSrc for /media/... files')
+      throw new McpToolError('Files inside CanAI internal data or env files cannot be imported via filePath; use mediaSrc for /media/... files', 'MEDIA_ERROR')
     }
   }
   return resolved
-}
-
-export interface CanvasBounds {
-  x: number
-  y: number
-  w: number
-  h: number
 }
 
 export interface CanvasSnapshotShape {
@@ -235,7 +250,7 @@ export function normalizeSnapshot(raw: unknown): CanvasSnapshotShape {
 
 export function assertValidSnapshot(snapshot: unknown): void {
   if (!isCanvasSnapshot(snapshot)) {
-    throw new McpToolError('Resulting board snapshot failed CanAI integrity validation')
+    throw new McpToolError('Resulting board snapshot failed CanAI integrity validation', 'INTERNAL_ERROR')
   }
 }
 
@@ -245,6 +260,28 @@ export function activeBoardIdSet(): Set<string> {
   for (const id of listAttachedBoardIds()) ids.add(id)
   for (const id of listSubscribedBoardIds()) ids.add(id)
   return ids
+}
+
+export function formatBoardUrl(boardId: string, port: number = config.port): string {
+  return `http://127.0.0.1:${port}/?project=${encodeURIComponent(boardId)}`
+}
+
+export function extractBoardIdInput(raw: string): string {
+  const trimmed = raw.trim()
+  if (/^(?:https?:\/\/|\?)/iu.test(trimmed)) {
+    let parsed: URL
+    try {
+      parsed = new URL(trimmed, 'http://127.0.0.1')
+    } catch {
+      throw new McpToolError('Invalid board URL: expected ?project=<boardId>', 'INVALID_ARGS')
+    }
+    const projectParam = parsed.searchParams.get('project')?.trim() ?? ''
+    if (!projectParam) {
+      throw new McpToolError('Invalid board URL: expected ?project=<boardId>', 'INVALID_ARGS')
+    }
+    return projectParam.startsWith('local:') ? projectParam.slice(6) : projectParam
+  }
+  return trimmed
 }
 
 export async function resolveBoard(requestedId?: unknown): Promise<{
@@ -260,13 +297,13 @@ export async function resolveBoard(requestedId?: unknown): Promise<{
   const activeIds = activeBoardIdSet()
 
   if (typeof requestedId === 'string' && requestedId.trim()) {
-    const id = requestedId.trim()
+    const id = extractBoardIdInput(requestedId)
     if (!isSafeProjectId(id)) {
-      throw new McpToolError(`Invalid boardId "${id}"`)
+      throw new McpToolError(`Invalid boardId "${id}"`, 'INVALID_ARGS')
     }
     const found = projects.find((project) => project.id === id)
     if (!found) {
-      throw new McpToolError(`Board "${id}" not found`)
+      throw new McpToolError(`Board "${id}" not found`, 'BOARD_NOT_FOUND')
     }
     const holder = boardHolder(found.id) ?? holderById.get(found.id) ?? null
     return {
@@ -315,7 +352,7 @@ export async function resolveBoard(requestedId?: unknown): Promise<{
   }
 
   if (projects.length === 0) {
-    throw new McpToolError('No boards exist yet. Call canvas_create_board first.')
+    throw new McpToolError('No boards exist yet. Call canvas_create_board first.', 'NO_BOARDS')
   }
 
   const summary = projects
@@ -326,18 +363,8 @@ export async function resolveBoard(requestedId?: unknown): Promise<{
     activeBoards.length > 1
       ? `Multiple boards are currently open; pass boardId explicitly: ${summary}`
       : `Multiple boards exist and none is uniquely active; pass boardId explicitly: ${summary}`,
+    activeBoards.length > 1 ? 'AMBIGUOUS_BOARD' : 'NO_ACTIVE_BOARD',
   )
-}
-
-export interface ObstacleBox extends CanvasBounds {
-  id?: string
-}
-
-export interface FreeOffsetResult {
-  dx: number
-  dy: number
-  shifted: boolean
-  overlappedIds: string[]
 }
 
 export interface PlacementAdjustment {
@@ -351,84 +378,6 @@ export interface PlacementResult {
   x: number
   y: number
   adjusted?: PlacementAdjustment
-}
-
-export function itemAabb(item: Record<string, unknown> | CanvasBounds): CanvasBounds {
-  const obj = item as Record<string, unknown>
-  const x = Number(obj.x) || 0
-  const y = Number(obj.y) || 0
-  const w = Math.max(1, Number(obj.w) || 1)
-  const h = Math.max(1, Number(obj.h) || 1)
-  const rotation = Number(obj.rotation) || 0
-  if (rotation === 0) return { x, y, w, h }
-  const angle = (rotation * Math.PI) / 180
-  const cos = Math.cos(angle)
-  const sin = Math.sin(angle)
-  const pts = [
-    [0, 0],
-    [w, 0],
-    [w, h],
-    [0, h],
-  ].map(([dx, dy]) => ({ x: x + dx * cos - dy * sin, y: y + dx * sin + dy * cos }))
-  const minX = Math.min(...pts.map((p) => p.x))
-  const minY = Math.min(...pts.map((p) => p.y))
-  const maxX = Math.max(...pts.map((p) => p.x))
-  const maxY = Math.max(...pts.map((p) => p.y))
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
-}
-
-export function toObstacleBox(item: Record<string, unknown>): ObstacleBox {
-  const bounds = itemAabb(item)
-  return typeof item.id === 'string' && item.id ? { ...bounds, id: item.id } : bounds
-}
-
-export function boxesOverlap(a: CanvasBounds, b: CanvasBounds, padding = 0): boolean {
-  return !(
-    a.x + a.w + padding <= b.x
-    || b.x + b.w + padding <= a.x
-    || a.y + a.h + padding <= b.y
-    || b.y + b.h + padding <= a.y
-  )
-}
-
-function collectOverlaps(
-  rects: readonly CanvasBounds[],
-  obstacles: readonly ObstacleBox[],
-  dx: number,
-  dy: number,
-  padding: number,
-): { hasOverlap: boolean; overlappedIds: string[] } {
-  let hasOverlap = false
-  const overlappedIds: string[] = []
-  const seen = new Set<string>()
-  for (const r of rects) {
-    const shifted = dx === 0 && dy === 0 ? r : { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h }
-    for (const obs of obstacles) {
-      if (!boxesOverlap(shifted, obs, padding)) continue
-      hasOverlap = true
-      if (obs.id && !seen.has(obs.id)) {
-        seen.add(obs.id)
-        overlappedIds.push(obs.id)
-      }
-    }
-  }
-  return { hasOverlap, overlappedIds }
-}
-
-export function computeBounds(items: ReadonlyArray<Record<string, unknown> | CanvasBounds>): CanvasBounds | null {
-  if (items.length === 0) return null
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const item of items) {
-    const b = itemAabb(item)
-    minX = Math.min(minX, b.x)
-    minY = Math.min(minY, b.y)
-    maxX = Math.max(maxX, b.x + b.w)
-    maxY = Math.max(maxY, b.y + b.h)
-  }
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
 }
 
 export function computeFreeRegions(bounds: CanvasBounds | null, gap = 60): {
@@ -447,150 +396,13 @@ export function computeFreeRegions(bounds: CanvasBounds | null, gap = 60): {
   }
 }
 
-export function findNearestFreeOffset(
-  groupRects: readonly CanvasBounds[],
-  obstacles: readonly ObstacleBox[],
-  options: { gap?: number; checkIndividual?: boolean } = {},
-): FreeOffsetResult {
-  if (groupRects.length === 0 || obstacles.length === 0) {
-    return { dx: 0, dy: 0, shifted: false, overlappedIds: [] }
-  }
-  const groupBox = computeBounds(groupRects)!
-  const testRects = options.checkIndividual ? groupRects : [groupBox]
-  const initial = collectOverlaps(testRects, obstacles, 0, 0, 0)
-  if (!initial.hasOverlap) {
-    return { dx: 0, dy: 0, shifted: false, overlappedIds: [] }
-  }
-
-  const gap = Math.max(0, options.gap ?? 40)
-  const isFree = (dx: number, dy: number, pad: number) =>
-    !collectOverlaps(testRects, obstacles, dx, dy, pad).hasOverlap
-  const maxSteps = Math.min(5000, testRects.length * obstacles.length + 4)
-
-  const candidates: Array<{ dx: number; dy: number }> = []
-
-  // Slide Right (dy = 0)
-  {
-    let dx = 0
-    for (let step = 0; step < maxSteps; step += 1) {
-      let maxReq = -Infinity
-      for (const r of testRects) {
-        const sr: CanvasBounds = { x: r.x + dx, y: r.y, w: r.w, h: r.h }
-        for (const obs of obstacles) {
-          if (boxesOverlap(sr, obs, gap)) {
-            maxReq = Math.max(maxReq, obs.x + obs.w + gap - r.x)
-          }
-        }
-      }
-      if (!Number.isFinite(maxReq)) break
-      const nextDx = Math.ceil(maxReq)
-      if (nextDx <= dx) break
-      dx = nextDx
-    }
-    if (dx > 0) candidates.push({ dx, dy: 0 })
-  }
-
-  // Slide Down (dx = 0)
-  {
-    let dy = 0
-    for (let step = 0; step < maxSteps; step += 1) {
-      let maxReq = -Infinity
-      for (const r of testRects) {
-        const sr: CanvasBounds = { x: r.x, y: r.y + dy, w: r.w, h: r.h }
-        for (const obs of obstacles) {
-          if (boxesOverlap(sr, obs, gap)) {
-            maxReq = Math.max(maxReq, obs.y + obs.h + gap - r.y)
-          }
-        }
-      }
-      if (!Number.isFinite(maxReq)) break
-      const nextDy = Math.ceil(maxReq)
-      if (nextDy <= dy) break
-      dy = nextDy
-    }
-    if (dy > 0) candidates.push({ dx: 0, dy })
-  }
-
-  // Slide Left (dy = 0)
-  {
-    let dx = 0
-    for (let step = 0; step < maxSteps; step += 1) {
-      let minReq = Infinity
-      for (const r of testRects) {
-        const sr: CanvasBounds = { x: r.x + dx, y: r.y, w: r.w, h: r.h }
-        for (const obs of obstacles) {
-          if (boxesOverlap(sr, obs, gap)) {
-            minReq = Math.min(minReq, obs.x - r.w - gap - r.x)
-          }
-        }
-      }
-      if (!Number.isFinite(minReq)) break
-      const nextDx = Math.floor(minReq)
-      if (nextDx >= dx) break
-      dx = nextDx
-    }
-    if (dx < 0) candidates.push({ dx, dy: 0 })
-  }
-
-  // Slide Up (dx = 0)
-  {
-    let dy = 0
-    for (let step = 0; step < maxSteps; step += 1) {
-      let minReq = Infinity
-      for (const r of testRects) {
-        const sr: CanvasBounds = { x: r.x, y: r.y + dy, w: r.w, h: r.h }
-        for (const obs of obstacles) {
-          if (boxesOverlap(sr, obs, gap)) {
-            minReq = Math.min(minReq, obs.y - r.h - gap - r.y)
-          }
-        }
-      }
-      if (!Number.isFinite(minReq)) break
-      const nextDy = Math.floor(minReq)
-      if (nextDy >= dy) break
-      dy = nextDy
-    }
-    if (dy < 0) candidates.push({ dx: 0, dy })
-  }
-
-  // Global boundary fallbacks around all obstacles
-  const allObs = computeBounds(obstacles)!
-  candidates.push(
-    { dx: Math.ceil(allObs.x + allObs.w + gap - groupBox.x), dy: 0 },
-    { dx: Math.ceil(allObs.x + allObs.w + gap - groupBox.x), dy: Math.round(allObs.y - groupBox.y) },
-    { dx: 0, dy: Math.ceil(allObs.y + allObs.h + gap - groupBox.y) },
-    { dx: Math.round(allObs.x - groupBox.x), dy: Math.ceil(allObs.y + allObs.h + gap - groupBox.y) },
-  )
-
-  const validWithGap = candidates.filter((c) => isFree(c.dx, c.dy, gap))
-  const pool = validWithGap.length > 0 ? validWithGap : candidates.filter((c) => isFree(c.dx, c.dy, 0))
-  let best = pool[0] ?? { dx: Math.ceil(allObs.x + allObs.w + gap - groupBox.x), dy: 0 }
-  let bestScore = Infinity
-  for (const c of pool) {
-    const dist = Math.hypot(c.dx, c.dy)
-    const negPenalty = c.dx < 0 || c.dy < 0 ? 1.35 : 1.0
-    const diagPenalty = c.dx !== 0 && c.dy !== 0 ? 1.05 : 1.0
-    const score = dist * negPenalty * diagPenalty
-    if (score < bestScore) {
-      bestScore = score
-      best = c
-    }
-  }
-  return {
-    dx: best.dx,
-    dy: best.dy,
-    shifted: true,
-    overlappedIds: initial.overlappedIds,
-  }
-}
-
 export function placeNearOrFree(
   items: ReadonlyArray<Record<string, unknown>>,
   size: { width: number; height: number },
   options: { x?: number; y?: number; nearItemId?: string; gap?: number; allowOverlap?: boolean } = {},
 ): PlacementResult {
   if ((options.x !== undefined) !== (options.y !== undefined)) {
-    throw new McpToolError('Provide both x and y coordinates, or omit both')
+    throw new McpToolError('Provide both x and y coordinates, or omit both', 'INVALID_ARGS')
   }
   const gap = Math.max(0, options.gap ?? 40)
   const obstacles = items.map(toObstacleBox)
@@ -795,28 +607,28 @@ export async function ingestMediaToStorage(source: {
 
   if (typeof source.mediaSrc === 'string' && source.mediaSrc.trim()) {
     const src = source.mediaSrc.trim()
-    if (!isValidMediaSrc(src)) throw new McpToolError('Invalid /media/... path')
+    if (!isValidMediaSrc(src)) throw new McpToolError('Invalid /media/... path', 'MEDIA_ERROR')
     const diskPath = await mediaFilePathAsync(src)
     const stat = await fs.stat(diskPath).catch(() => null)
-    if (!stat?.isFile()) throw new McpToolError(`Media file not found: ${src}`)
+    if (!stat?.isFile()) throw new McpToolError(`Media file not found: ${src}`, 'MEDIA_ERROR')
     const ext = path.extname(diskPath).slice(1).toLowerCase()
     const mime = LOCAL_MEDIA_MIME_BY_EXT[ext]
-    if (!mime) throw new McpToolError(`Unsupported media file extension: .${ext || 'unknown'}`)
+    if (!mime) throw new McpToolError(`Unsupported media file extension: .${ext || 'unknown'}`, 'MEDIA_ERROR')
     saved = { url: src.split('?')[0] ?? src, mime }
   } else if (typeof source.filePath === 'string' && source.filePath.trim()) {
     const resolved = await assertSafeLocalSourcePath(source.filePath)
     const stat = await fs.lstat(resolved)
-    if (stat.size <= 0) throw new McpToolError('Local media file is empty')
-    if (stat.size > MAX_MEDIA_UPLOAD_BYTES) throw new McpToolError('Local media file exceeds 512 MB limit')
+    if (stat.size <= 0) throw new McpToolError('Local media file is empty', 'MEDIA_ERROR')
+    if (stat.size > MAX_MEDIA_UPLOAD_BYTES) throw new McpToolError('Local media file exceeds 512 MB limit', 'MEDIA_ERROR')
     const ext = path.extname(resolved).slice(1).toLowerCase()
     const mime = LOCAL_MEDIA_MIME_BY_EXT[ext]
     if (!mime) {
-      throw new McpToolError(`Unsupported local media file extension: .${ext || 'unknown'}`)
+      throw new McpToolError(`Unsupported local media file extension: .${ext || 'unknown'}`, 'MEDIA_ERROR')
     }
     if (mime.startsWith('image/')) {
       const meta = await sharp(resolved).metadata().catch(() => null)
       if (!isSupportedRasterMeta(meta)) {
-        throw new McpToolError('Local file is not a valid supported raster image (PNG, JPEG, WebP, GIF, AVIF)')
+        throw new McpToolError('Local file is not a valid supported raster image (PNG, JPEG, WebP, GIF, AVIF)', 'MEDIA_ERROR')
       }
       const rotated = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
       preProbedImage = {
@@ -825,7 +637,7 @@ export async function ingestMediaToStorage(source: {
       }
     } else {
       await assertSafeMediaFile(resolved).catch((err) => {
-        throw new McpToolError(err instanceof Error ? err.message : 'Local media contents do not match container format')
+        throw new McpToolError(err instanceof Error ? err.message : 'Local media contents do not match container format', 'MEDIA_ERROR')
       })
     }
     saved = await saveStream(createReadStream(resolved), mime, `mcp-${randomUUID()}`, MAX_MEDIA_UPLOAD_BYTES)
@@ -836,42 +648,42 @@ export async function ingestMediaToStorage(source: {
     if (saved.mime.toLowerCase() === 'image/svg+xml' || saved.url.toLowerCase().endsWith('.svg')) {
       const diskFile = await mediaFilePathAsync(saved.url).catch(() => null)
       if (diskFile) await fs.unlink(diskFile).catch(() => {})
-      throw new McpToolError('SVG cannot be imported directly; use PNG/WebP/JPEG')
+      throw new McpToolError('SVG cannot be imported directly; use PNG/WebP/JPEG', 'MEDIA_ERROR')
     }
   } else if (typeof source.base64 === 'string' && source.base64.trim()) {
     const raw = source.base64.trim()
     let buffer: Buffer
     let mime: string
     if (raw.startsWith('data:')) {
-      if (/^data:image\/svg\+xml/iu.test(raw)) throw new McpToolError('SVG cannot be imported directly; use PNG/WebP/JPEG')
+      if (/^data:image\/svg\+xml/iu.test(raw)) throw new McpToolError('SVG cannot be imported directly; use PNG/WebP/JPEG', 'MEDIA_ERROR')
       let decoded: { buffer: Buffer; mime: string }
       try {
         decoded = dataUrlToBuffer(raw)
       } catch {
-        throw new McpToolError('Invalid data URL media payload')
+        throw new McpToolError('Invalid data URL media payload', 'MEDIA_ERROR')
       }
       buffer = decoded.buffer
       mime = decoded.mime.toLowerCase()
     } else {
       mime = (source.mimeType ?? '').trim().toLowerCase()
-      if (!mime) throw new McpToolError('mimeType is required when passing raw base64 data')
+      if (!mime) throw new McpToolError('mimeType is required when passing raw base64 data', 'INVALID_ARGS')
       const cleaned = raw.replace(/\s+/gu, '')
       if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(cleaned)) {
-        throw new McpToolError('Invalid base64 media payload')
+        throw new McpToolError('Invalid base64 media payload', 'MEDIA_ERROR')
       }
       buffer = Buffer.from(cleaned, 'base64')
     }
-    if (buffer.length === 0) throw new McpToolError('Empty base64 media payload')
+    if (buffer.length === 0) throw new McpToolError('Empty base64 media payload', 'MEDIA_ERROR')
     if (buffer.length > MAX_MCP_BASE64_BYTES) {
-      throw new McpToolError('Base64 media payload exceeds 2.8 MB limit (use filePath or url for larger files)')
+      throw new McpToolError('Base64 media payload exceeds 2.8 MB limit (use filePath or url for larger files)', 'MEDIA_ERROR')
     }
     if (!/^(image|video|audio)\//u.test(mime) || mime === 'image/svg+xml' || extForMime(mime) === 'bin') {
-      throw new McpToolError(`Unsupported media MIME type: ${mime}`)
+      throw new McpToolError(`Unsupported media MIME type: ${mime}`, 'MEDIA_ERROR')
     }
     saved = await saveBuffer(buffer, mime, `mcp-${randomUUID()}`)
     createdOnDisk = true
   } else {
-    throw new McpToolError('Provide one of filePath, url, base64, or mediaSrc')
+    throw new McpToolError('Provide one of filePath, url, base64, or mediaSrc', 'INVALID_ARGS')
   }
 
   const kind: 'image' | 'video' | 'audio' = saved.mime.startsWith('video/')
@@ -890,7 +702,7 @@ export async function ingestMediaToStorage(source: {
       const meta = await sharp(diskFile).metadata().catch(() => null)
       if (!isSupportedRasterMeta(meta)) {
         await fs.unlink(diskFile).catch(() => {})
-        throw new McpToolError('Media payload is not a valid supported raster image (PNG, JPEG, WebP, GIF, AVIF)')
+        throw new McpToolError('Media payload is not a valid supported raster image (PNG, JPEG, WebP, GIF, AVIF)', 'MEDIA_ERROR')
       }
       const rotated = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
       naturalWidth = rotated ? meta.height : meta.width
@@ -914,7 +726,7 @@ export async function ingestMediaToStorage(source: {
         await assertSafeMediaFile(diskFile)
       } catch (err) {
         await fs.unlink(diskFile).catch(() => {})
-        throw new McpToolError(err instanceof Error ? err.message : 'Media contents do not match container format')
+        throw new McpToolError(err instanceof Error ? err.message : 'Media contents do not match container format', 'MEDIA_ERROR')
       }
     }
     if (kind === 'video') {

@@ -155,6 +155,8 @@ export interface BoardOwnershipDeps {
   beforeRelease?(reason: 'hidden' | 'taken'): Promise<unknown>
   /** Ожидание по таймеру; подменяется в тестах. */
   sleep?(ms: number): Promise<void>
+  getViewport?(): { x: number; y: number; w: number; h: number } | null
+  subscribeViewport?(callback: () => void): () => void
 }
 
 export function startBoardOwnership(
@@ -217,6 +219,10 @@ export function startBoardOwnership(
   // Чья доска, по нашим сведениям, — чтобы не отнимать её силой у планшета.
   let passiveFor: BoardHolder | null = null
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  let viewportDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  let lastSentViewportKey = ''
+  const viewportKey = (vp: { x: number; y: number; w: number; h: number }): string =>
+    `${Math.round(vp.x)},${Math.round(vp.y)},${Math.round(vp.w)},${Math.round(vp.h)}`
 
   const publish = (next: BoardOwnership, again = false) => {
     // Слово сервера или соседней вкладки — уже решение, каким бы оно ни было.
@@ -403,7 +409,11 @@ export function startBoardOwnership(
     const sent = epoch
     try {
       const who = me ?? await identity
-      const answer = await action(projectId, who, deviceName(), kind, visible, claimFree)
+      const vp = (kind === 'claim' || kind === 'heartbeat') && visible ? (deps.getViewport?.() ?? null) : null
+      if (vp) lastSentViewportKey = viewportKey(vp)
+      const answer = vp
+        ? await action(projectId, who, deviceName(), kind, visible, claimFree, vp)
+        : await action(projectId, who, deviceName(), kind, visible, claimFree)
       if (kind === 'release') return state
       if (stopped) return state
       if (sent !== epoch) return state
@@ -510,6 +520,23 @@ export function startBoardOwnership(
   // Уходящая страница обязана сказать «меня больше нет».
   const unsubscribeUnload = listenBoardUnloadRelease(projectId, () => me)
 
+  const unsubscribeViewport = deps.subscribeViewport && deps.getViewport
+    ? deps.subscribeViewport(() => {
+        if (stopped || (state.status !== 'mine' && !holder) || !isVisible() || !me) return
+        if (viewportDebounceTimer) clearTimeout(viewportDebounceTimer)
+        viewportDebounceTimer = setTimeout(() => {
+          viewportDebounceTimer = null
+          if (stopped || (state.status !== 'mine' && !holder) || !isVisible() || !me) return
+          const vp = deps.getViewport?.() ?? null
+          if (!vp) return
+          const key = viewportKey(vp)
+          if (key === lastSentViewportKey) return
+          lastSentViewportKey = key
+          void action(projectId, me, deviceName(), 'viewport', true, true, vp).catch(() => {})
+        }, 600)
+      })
+    : () => {}
+
   const timer = schedule(beat, HEARTBEAT_MS)
   const unsubscribeVisibility = subscribeVisibility(beat)
   beat()
@@ -522,6 +549,11 @@ export function startBoardOwnership(
     stop: () => {
       if (stopped) return
       stopped = true
+      if (viewportDebounceTimer) {
+        clearTimeout(viewportDebounceTimer)
+        viewportDebounceTimer = null
+      }
+      unsubscribeViewport()
       unschedule(timer)
       unsubscribeVisibility()
       unsubscribeUnload()

@@ -28,6 +28,20 @@ export interface BoardPresenceAnswer {
   mine: boolean
 }
 
+export interface BoardViewportBounds {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface BoardViewportState {
+  bounds: BoardViewportBounds
+  clientId: string
+  device: string
+  updatedAt: number
+}
+
 // Планшет засыпает, вкладку сворачивают, сеть моргает — держатель обязан
 // протухать сам, иначе доска останется занятой навсегда. Пятнадцать секунд на
 // heartbeat, три пропуска подряд — освобождение.
@@ -65,6 +79,56 @@ export function presenceWarmingUp(now: number = Date.now()): boolean {
 
 const holders = new Map<string, BoardHolder>()
 const attached = new Map<string, Map<string, number>>()
+const viewports = new Map<string, BoardViewportState>()
+
+export function sanitizeViewportBounds(raw: unknown): BoardViewportBounds | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+  const x = obj.x
+  const y = obj.y
+  const w = obj.w
+  const h = obj.h
+  if (
+    typeof x !== 'number' || !Number.isFinite(x)
+    || typeof y !== 'number' || !Number.isFinite(y)
+    || typeof w !== 'number' || !Number.isFinite(w) || w <= 0 || w > 1_000_000
+    || typeof h !== 'number' || !Number.isFinite(h) || h <= 0 || h > 1_000_000
+  ) {
+    return null
+  }
+  return { x, y, w, h }
+}
+
+export function updateBoardViewport(
+  projectId: string,
+  clientId: string,
+  device: string,
+  bounds: BoardViewportBounds,
+  now: number = Date.now(),
+): BoardViewportState | null {
+  const safe = sanitizeViewportBounds(bounds)
+  if (!safe) return null
+  const holder = boardHolder(projectId, now)
+  if (holder && holder.clientId !== clientId) return null
+  const entry: BoardViewportState = {
+    bounds: safe,
+    clientId,
+    device,
+    updatedAt: now,
+  }
+  viewports.set(projectId, entry)
+  return entry
+}
+
+export function boardViewport(projectId: string, now: number = Date.now()): BoardViewportState | null {
+  const entry = viewports.get(projectId)
+  if (!entry) return null
+  if (now - entry.updatedAt > BOARD_HOLD_TTL_MS) {
+    viewports.delete(projectId)
+    return null
+  }
+  return entry
+}
 
 function noteAttached(projectId: string, clientId: string, now: number): void {
   const byClient = attached.get(projectId) ?? new Map<string, number>()
@@ -168,6 +232,7 @@ export function heartbeatBoard(
     // устройству не пришлось ничего перехватывать.
     const current = boardHolder(projectId, now)
     if (current?.clientId === clientId) holders.delete(projectId)
+    if (viewports.get(projectId)?.clientId === clientId) viewports.delete(projectId)
     return { holder: boardHolder(projectId, now), mine: false }
   }
   const holder = boardHolder(projectId, now)
@@ -192,6 +257,7 @@ export function releaseBoard(
 ): BoardPresenceAnswer {
   // Уходя, клиент перестаёт быть и держателем, и открытым: доска свободна.
   forgetAttached(projectId, clientId)
+  if (viewports.get(projectId)?.clientId === clientId) viewports.delete(projectId)
   const holder = boardHolder(projectId, now)
   if (holder && holder.clientId === clientId) {
     holders.delete(projectId)
@@ -240,11 +306,13 @@ export function boardPresenceSummary(
 export function clearBoardPresence(projectId: string): void {
   holders.delete(projectId)
   attached.delete(projectId)
+  viewports.delete(projectId)
 }
 
 /** Только для тестов: между проверками память не должна протекать. */
 export function resetBoardPresence(): void {
   holders.clear()
   attached.clear()
+  viewports.clear()
   warmupUntil = 0
 }

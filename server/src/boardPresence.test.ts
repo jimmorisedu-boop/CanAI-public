@@ -6,14 +6,18 @@ import {
   boardAttached,
   boardBusy,
   boardHolder,
+  boardViewport,
   claimBoard,
+  clearBoardPresence,
   heartbeatBoard,
   listBoardHolders,
   releaseBoard,
   resetBoardPresence,
+  sanitizeViewportBounds,
   PRESENCE_WARMUP_MS,
   presenceWarmingUp,
   startPresenceWarmup,
+  updateBoardViewport,
 } from './boardPresence.js'
 
 const WIN = 'client-windows-1'
@@ -175,5 +179,41 @@ test('claimBoard and heartbeatBoard preserve and update local holder flag', () =
 
   const flippedLocal = heartbeatBoard('доска', PAD, 'Windows', 4000, true, true)
   assert.equal(flippedLocal.holder?.local, true)
+  resetBoardPresence()
+})
+
+test('viewport tracking respects holder ownership, TTL expiry, and cleanup on hide/release/clear', () => {
+  resetBoardPresence()
+  assert.equal(sanitizeViewportBounds({ x: 0, y: 0, w: 0, h: 100 }), null)
+  assert.equal(sanitizeViewportBounds({ x: 0, y: 0, w: 1200, h: 800 })?.w, 1200)
+
+  heartbeatBoard('доска', WIN, 'Windows', 1000, true, true)
+  const stored = updateBoardViewport('доска', WIN, 'Windows', { x: 10, y: 20, w: 800, h: 600 }, 1500)
+  assert.deepEqual(stored?.bounds, { x: 10, y: 20, w: 800, h: 600 })
+  assert.deepEqual(boardViewport('доска', 1500)?.bounds, { x: 10, y: 20, w: 800, h: 600 })
+
+  // Non-holder cannot overwrite active holder's viewport
+  const ignored = updateBoardViewport('доска', PAD, 'iPad', { x: 99, y: 99, w: 400, h: 300 }, 2000)
+  assert.equal(ignored, null)
+  assert.deepEqual(boardViewport('доска', 2000)?.bounds, { x: 10, y: 20, w: 800, h: 600 })
+
+  // Expires after BOARD_HOLD_TTL_MS
+  assert.equal(boardViewport('доска', 1500 + BOARD_HOLD_TTL_MS + 1), null)
+
+  // Cleared when holder hides tab, releases, or board presence is cleared
+  heartbeatBoard('доска', WIN, 'Windows', 50_000, true, true)
+  updateBoardViewport('доска', WIN, 'Windows', { x: 1, y: 2, w: 300, h: 200 }, 50_000)
+  heartbeatBoard('доска', WIN, 'Windows', 51_000, false, true)
+  assert.equal(boardViewport('доска', 51_000), null)
+
+  heartbeatBoard('доска', WIN, 'Windows', 52_000, true, true)
+  updateBoardViewport('доска', WIN, 'Windows', { x: 3, y: 4, w: 300, h: 200 }, 52_000)
+  releaseBoard('доска', WIN, 53_000)
+  assert.equal(boardViewport('доска', 53_000), null)
+
+  heartbeatBoard('доска', WIN, 'Windows', 54_000, true, true)
+  updateBoardViewport('доска', WIN, 'Windows', { x: 5, y: 6, w: 300, h: 200 }, 54_000)
+  clearBoardPresence('доска')
+  assert.equal(boardViewport('доска', 54_000), null)
   resetBoardPresence()
 })

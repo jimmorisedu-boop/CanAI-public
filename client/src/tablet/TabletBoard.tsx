@@ -300,7 +300,9 @@ export function TabletBoard({
   // Local tablet uses the same selection/lease controller as desktop. Attach it
   // only after the board session exists; loading a document must remain a pure
   // snapshot operation and must not make a stale local selection authoritative.
-    const ownershipReady = (runtime.kind !== 'lan' ? false : true)
+    const ownershipStoreRef = useRef(store)
+  ownershipStoreRef.current = store
+  const ownershipReady = (runtime.kind !== 'lan' ? false : true)
     && ownershipKey === `${runtime.kind}:${projectId}`
   useEffect(() => {
     if (!ownershipReady) return
@@ -323,6 +325,9 @@ export function TabletBoard({
         setHandoff(null)
         setLoadAttempt((attempt) => attempt + 1)
       }
+    }, {
+      getViewport: () => ownershipStoreRef.current.getViewportWorldBounds(),
+      subscribeViewport: (cb) => ownershipStoreRef.current.subscribeViewport(cb),
     })
     ownershipRef.current = session
     return () => {

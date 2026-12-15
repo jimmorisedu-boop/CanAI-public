@@ -553,13 +553,6 @@ function transformCanvasDelivery(text) {
   return text.replace(/source\?: 'local' \| 'cloud'/gu, "source?: 'local'")
 }
 
-function transformContinuityRoutes(text) {
-  let output = removeImport(text, 'boardPresence')
-  output = removeCallStatement(output, /continuityRouter\.get\('\/board-presence'/u)
-  output = removeCallStatement(output, /continuityRouter\.post\('\/board-presence'/u)
-  return output
-}
-
 function transformIdempotency(text) {
   return text
     .replace(/\r?\n[ \t]*\?\? \(generationRoute === 'account-cloud' \? candidate\.accountCloudQuote\?\.idempotencyKey : undefined\)/u, '')
@@ -763,7 +756,6 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/idempotency.test.ts') return transformIdempotencyTest(text)
   if (relativePath === 'server/src/remoteAccess.test.ts') return transformRemoteAccessTest(text)
   if (relativePath === 'server/src/diagnosticReport.test.ts') return transformDiagnosticReportTest(text)
-  if (relativePath === 'server/src/continuityRoutes.ts') return transformContinuityRoutes(text)
   if (relativePath === 'server/src/idempotency.ts') return transformIdempotency(text)
   if (relativePath === 'server/src/generationQueue.test.ts') return removeImport(removeImport(text, 'accountCloudRun'), 'cloudAccount')
     .replace(/\r?\ntest\('a batch submits all team jobs[\s\S]*?(?=\r?\ntest\()/u, '\n')

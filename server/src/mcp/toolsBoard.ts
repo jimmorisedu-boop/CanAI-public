@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises'
-import { listBoardHolders } from '../boardPresence.js'
+import { boardViewport, listBoardHolders } from '../boardPresence.js'
 import { isValidMediaSrc } from '../canvasSnapshot.js'
 import { config } from '../config.js'
 import { boardEventSubscriberCount, emitBoardViewport } from '../projectEvents.js'
@@ -12,21 +12,24 @@ import {
   updateProject,
 } from '../projects.js'
 import { trashProject } from '../projectTrash.js'
+import { listProjectVersions, restoreProjectVersion } from '../projectVersions.js'
 import { loadSettings } from '../settings.js'
 import { mediaFilePathAsync } from '../storage.js'
+import { GUIDE_TOPICS, isGuideTopic, readGuideTopic } from './guides.js'
 import {
   activeBoardIdSet,
   assertValidSnapshot,
   computeBounds,
   computeFreeRegions,
   finiteNumber,
+  formatBoardUrl,
   isRecord,
   itemAabb,
   normalizeSnapshot,
   readBoardSelection,
   resolveBoard,
 } from './boardHelpers.js'
-import { loadImageAsMcpBlock, renderCanvasPreview } from './previewRenderer.js'
+import { loadImageAsMcpBlock, renderCanvasPreview, type PreviewImageFormat } from './previewRenderer.js'
 import { jsonTextResult, McpToolError, type McpContentBlock, type RegisteredMcpTool } from './types.js'
 
 const LIST_BOARDS_CONCURRENCY = 8
@@ -51,13 +54,46 @@ async function mapWithConcurrency<T, R>(
 export const boardTools: RegisteredMcpTool[] = [
   {
     definition: {
+      name: 'canvas_get_guide',
+      title: 'Read CanAI Playbook Guide',
+      description: 'Read the CanAI Studio MCP playbook or a focused topic guide before running specialized workflows.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          topic: {
+            type: 'string',
+            enum: [...GUIDE_TOPICS],
+            description: 'Topic to load (default "core"). Use "full" for the complete playbook.',
+          },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    handler: async (args) => {
+      const topic = args.topic === undefined ? 'core' : args.topic
+      if (!isGuideTopic(topic)) {
+        throw new McpToolError(`Invalid guide topic. Must be one of: ${GUIDE_TOPICS.join(', ')}`, 'INVALID_ARGS')
+      }
+      const guide = await readGuideTopic(topic)
+      return jsonTextResult({
+        topic: guide.topic,
+        uri: guide.uri,
+        availableTopics: [...GUIDE_TOPICS],
+        markdown: guide.markdown,
+      })
+    },
+  },
+  {
+    definition: {
       name: 'canvas_status',
       title: 'CanAI Studio Status',
       description: 'Check CanAI server mode (mock/live fal.ai), MCP permissions, currently open boards, and total board count.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
     },
-    handler: async () => {
+    handler: async (_args, ctx) => {
+      const port = ctx.port?.() ?? config.port
       const [settings, projects] = await Promise.all([loadSettings(), listProjects()])
       const existingBoardIds = new Set(projects.map((project) => project.id))
       const holderById = new Map(listBoardHolders().map((entry) => [entry.projectId, entry.holder]))
@@ -72,6 +108,7 @@ export const boardTools: RegisteredMcpTool[] = [
           const holder = holderById.get(boardId) ?? null
           return {
             boardId,
+            boardUrl: formatBoardUrl(boardId, port),
             device: holder?.device ?? 'browser',
             lastSeen: holder?.lastSeen ?? null,
           }
@@ -87,7 +124,8 @@ export const boardTools: RegisteredMcpTool[] = [
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
     },
-    handler: async () => {
+    handler: async (_args, ctx) => {
+      const port = ctx.port?.() ?? config.port
       const projects = await listProjects()
       const holders = new Map(listBoardHolders().map((entry) => [entry.projectId, entry.holder]))
       const activeIds = activeBoardIdSet()
@@ -101,6 +139,7 @@ export const boardTools: RegisteredMcpTool[] = [
           const holder = holders.get(project.id) ?? null
           return {
             boardId: project.id,
+            boardUrl: formatBoardUrl(project.id, port),
             name: project.name,
             pinned: project.pinned,
             revision: project.revision,
@@ -131,11 +170,13 @@ export const boardTools: RegisteredMcpTool[] = [
       },
       annotations: { destructiveHint: false },
     },
-    handler: async (args) => {
+    handler: async (args, ctx) => {
+      const port = ctx.port?.() ?? config.port
       const name = typeof args.name === 'string' ? args.name.trim() : ''
       const project = await createProject(name)
       return jsonTextResult({
         boardId: project.id,
+        boardUrl: formatBoardUrl(project.id, port),
         name: project.name,
         revision: project.revision,
         createdAt: project.createdAt,
@@ -159,18 +200,24 @@ export const boardTools: RegisteredMcpTool[] = [
       },
       annotations: { idempotentHint: true },
     },
-    handler: async (args) => {
+    handler: async (args, ctx) => {
+      const port = ctx.port?.() ?? config.port
       if (typeof args.boardId !== 'string' || !args.boardId.trim()) {
-        throw new McpToolError('boardId is required')
+        throw new McpToolError('boardId is required', 'INVALID_ARGS')
       }
       const { projectId } = await resolveBoard(args.boardId)
       const patch: { name?: string; pinned?: boolean } = {}
       if (typeof args.name === 'string' && args.name.trim()) patch.name = args.name.trim()
       if (typeof args.pinned === 'boolean') patch.pinned = args.pinned
-      if (Object.keys(patch).length === 0) throw new McpToolError('Provide name and/or pinned')
+      if (Object.keys(patch).length === 0) throw new McpToolError('Provide name and/or pinned', 'INVALID_ARGS')
       const updated = await updateProject(projectId, patch)
-      if (!updated) throw new McpToolError('Board not found')
-      return jsonTextResult({ boardId: updated.id, name: updated.name, pinned: updated.pinned })
+      if (!updated) throw new McpToolError('Board not found', 'BOARD_NOT_FOUND')
+      return jsonTextResult({
+        boardId: updated.id,
+        boardUrl: formatBoardUrl(updated.id, port),
+        name: updated.name,
+        pinned: updated.pinned,
+      })
     },
   },
   {
@@ -190,11 +237,11 @@ export const boardTools: RegisteredMcpTool[] = [
     },
     handler: async (args) => {
       if (typeof args.boardId !== 'string' || !args.boardId.trim()) {
-        throw new McpToolError('boardId is required')
+        throw new McpToolError('boardId is required', 'INVALID_ARGS')
       }
       const { projectId } = await resolveBoard(args.boardId)
       const trashed = await trashProject(projectId)
-      if (!trashed) throw new McpToolError('Board not found')
+      if (!trashed) throw new McpToolError('Board not found', 'BOARD_NOT_FOUND')
       return jsonTextResult({ trashed: true, boardId: projectId, name: trashed.name })
     },
   },
@@ -206,10 +253,11 @@ export const boardTools: RegisteredMcpTool[] = [
       inputSchema: {
         type: 'object',
         properties: {
-          boardId: { type: 'string', description: 'Board ID (optional if one board is open or exists).' },
-          kind: { type: 'string', enum: ['image', 'video', 'text', 'link', 'audio'] },
+          boardId: { type: 'string', description: 'Board ID or CanAI board URL (optional if one board is open or exists).' },
+          kind: { type: 'string', enum: ['image', 'video', 'text', 'link', 'audio', 'ink'] },
           mark: { type: 'number', description: 'Filter items by export group mark number.' },
           selectedOnly: { type: 'boolean', description: 'Return only items currently selected in the open desktop or tablet UI.' },
+          viewportOnly: { type: 'boolean', description: 'Return only items intersecting the currently active UI viewport (ignored if region is provided).' },
           search: { type: 'string', description: 'Case-insensitive substring match against text, name, prompt, or link title/url.' },
           region: {
             type: 'object',
@@ -227,25 +275,33 @@ export const boardTools: RegisteredMcpTool[] = [
       },
       annotations: { readOnlyHint: true },
     },
-    handler: async (args) => {
+    handler: async (args, ctx) => {
+      const port = ctx.port?.() ?? config.port
       const board = await resolveBoard(args.boardId)
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board snapshot not found')
+      if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
       const snap = normalizeSnapshot(loaded.snapshot)
       const selection = await readBoardSelection(board.projectId, snap)
       const selectedSet = new Set(selection.selectedIds)
       const selectedOnly = args.selectedOnly === true
+      const liveViewport = boardViewport(board.projectId)
       const kind = typeof args.kind === 'string' ? args.kind : null
       const mark = finiteNumber(args.mark)
       const search = typeof args.search === 'string' ? args.search.trim().toLowerCase() : ''
       const rawRegion = isRecord(args.region) ? args.region : null
-      const region = rawRegion
+      let region = rawRegion
         && finiteNumber(rawRegion.x) !== undefined
         && finiteNumber(rawRegion.y) !== undefined
         && (finiteNumber(rawRegion.w) ?? 0) > 0
         && (finiteNumber(rawRegion.h) ?? 0) > 0
         ? { x: Number(rawRegion.x), y: Number(rawRegion.y), w: Number(rawRegion.w), h: Number(rawRegion.h) }
         : null
+      if (!region && args.viewportOnly === true) {
+        if (!liveViewport) {
+          throw new McpToolError('No active UI viewport is available for this board', 'NO_VIEWPORT')
+        }
+        region = liveViewport.bounds
+      }
 
       const filtered = snap.items.filter((item) => {
         if (selectedOnly && !selectedSet.has(String(item.id))) return false
@@ -271,6 +327,7 @@ export const boardTools: RegisteredMcpTool[] = [
       const bounds = computeBounds([...snap.items, ...snap.pending])
       return jsonTextResult({
         boardId: board.projectId,
+        boardUrl: formatBoardUrl(board.projectId, port),
         name: board.name,
         revision: loaded.revision,
         isOpen: board.isOpen,
@@ -279,6 +336,8 @@ export const boardTools: RegisteredMcpTool[] = [
         ...(selection.selectionDevice ? { selectionDevice: selection.selectionDevice } : {}),
         ...(selection.selectionUpdatedAt !== null ? { selectionUpdatedAt: selection.selectionUpdatedAt } : {}),
         camera: snap.camera,
+        viewportBounds: liveViewport?.bounds ?? null,
+        ...(liveViewport ? { viewportDevice: liveViewport.device, viewportUpdatedAt: liveViewport.updatedAt } : {}),
         bounds,
         freeRegions: computeFreeRegions(bounds),
         totalItems: snap.items.length,
@@ -311,13 +370,13 @@ export const boardTools: RegisteredMcpTool[] = [
     handler: async (args) => {
       const board = await resolveBoard(args.boardId)
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board snapshot not found')
+      if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
       const snap = normalizeSnapshot(loaded.snapshot)
       const itemId = typeof args.itemId === 'string' ? args.itemId.trim() : ''
-      if (!itemId) throw new McpToolError('itemId is required')
+      if (!itemId) throw new McpToolError('itemId is required', 'INVALID_ARGS')
       const item = snap.items.find((entry) => entry.id === itemId)
         ?? snap.archive.find((entry) => entry.id === itemId)
-      if (!item) throw new McpToolError(`Item "${itemId}" not found on board "${board.projectId}"`)
+      if (!item) throw new McpToolError(`Item "${itemId}" not found on board "${board.projectId}"`, 'ITEM_NOT_FOUND')
 
       const extra: McpContentBlock[] = []
       const wantImage = args.includeImage !== false
@@ -349,6 +408,7 @@ export const boardTools: RegisteredMcpTool[] = [
           boardId: { type: 'string' },
           itemIds: { type: 'array', items: { type: 'string' } },
           selectedOnly: { type: 'boolean', description: 'Render only currently selected items on the board (ignored if itemIds is provided).' },
+          viewportOnly: { type: 'boolean', description: 'Render only the currently active UI viewport region (ignored if itemIds or region is provided).' },
           region: {
             type: 'object',
             properties: {
@@ -361,6 +421,8 @@ export const boardTools: RegisteredMcpTool[] = [
           },
           maxSize: { type: 'number', description: 'Output image max dimension (256..2048, default 1280).' },
           showIds: { type: 'boolean', description: 'Draw subtle ID/mark labels on items (default true).' },
+          format: { type: 'string', enum: ['png', 'webp', 'jpeg'], description: 'Output image format (default "png"). Use "webp" or "jpeg" for smaller overview payloads.' },
+          quality: { type: 'number', minimum: 50, maximum: 95, description: 'Compression quality for webp/jpeg (50..95, default 82).' },
         },
         additionalProperties: false,
       },
@@ -369,7 +431,7 @@ export const boardTools: RegisteredMcpTool[] = [
     handler: async (args) => {
       const board = await resolveBoard(args.boardId)
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board snapshot not found')
+      if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
       const snap = normalizeSnapshot(loaded.snapshot)
       const selection = await readBoardSelection(board.projectId, snap)
       const itemIds = Array.isArray(args.itemIds)
@@ -378,23 +440,34 @@ export const boardTools: RegisteredMcpTool[] = [
       let effectiveItemIds = itemIds
       if (args.selectedOnly === true && itemIds === undefined) {
         if (selection.selectedIds.length === 0) {
-          throw new McpToolError('No items are currently selected on this board')
+          throw new McpToolError('No items are currently selected on this board', 'NO_SELECTION')
         }
         effectiveItemIds = selection.selectedIds
       }
       const rawRegion = isRecord(args.region) ? args.region : null
-      const region = rawRegion
+      let region = rawRegion
         && finiteNumber(rawRegion.x) !== undefined
         && finiteNumber(rawRegion.y) !== undefined
         && (finiteNumber(rawRegion.w) ?? 0) > 0
         && (finiteNumber(rawRegion.h) ?? 0) > 0
         ? { x: Number(rawRegion.x), y: Number(rawRegion.y), w: Number(rawRegion.w), h: Number(rawRegion.h) }
         : undefined
+      if (!region && effectiveItemIds === undefined && args.viewportOnly === true) {
+        const liveViewport = boardViewport(board.projectId)
+        if (!liveViewport) {
+          throw new McpToolError('No active UI viewport is available for this board', 'NO_VIEWPORT')
+        }
+        region = liveViewport.bounds
+      }
+      const format: PreviewImageFormat = args.format === 'webp' || args.format === 'jpeg' ? args.format : 'png'
+      const quality = finiteNumber(args.quality)
       const rendered = await renderCanvasPreview(snap, {
         itemIds: effectiveItemIds,
         region,
         maxSize: finiteNumber(args.maxSize),
         showIds: args.showIds !== false,
+        format,
+        quality,
       })
       return jsonTextResult(
         {
@@ -402,12 +475,13 @@ export const boardTools: RegisteredMcpTool[] = [
           selectedIds: selection.selectedIds,
           width: rendered.width,
           height: rendered.height,
+          mimeType: rendered.mimeType,
           worldBounds: rendered.worldBounds,
           renderedItems: rendered.renderedItems,
           renderedPending: rendered.renderedPending,
           truncatedImages: rendered.truncatedImages,
         },
-        [{ type: 'image', data: rendered.pngBase64, mimeType: 'image/png' }],
+        [{ type: 'image', data: rendered.imageBase64, mimeType: rendered.mimeType }],
       )
     },
   },
@@ -444,7 +518,7 @@ export const boardTools: RegisteredMcpTool[] = [
         const itemIds = Array.isArray(args.itemIds)
           ? args.itemIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
           : []
-        if (itemIds.length === 0) throw new McpToolError('itemIds is required when mode is "reveal"')
+        if (itemIds.length === 0) throw new McpToolError('itemIds is required when mode is "reveal"', 'INVALID_ARGS')
         const openClientCount = boardEventSubscriberCount(board.projectId)
         emitBoardViewport(board.projectId, { kind: 'reveal', itemIds })
         return jsonTextResult({
@@ -471,7 +545,7 @@ export const boardTools: RegisteredMcpTool[] = [
         const y = finiteNumber(cam?.y)
         const scale = finiteNumber(cam?.scale)
         if (x === undefined || y === undefined || scale === undefined || scale <= 0 || scale > 100) {
-          throw new McpToolError('Valid camera { x, y, scale (0..100] } is required')
+          throw new McpToolError('Valid camera { x, y, scale (0..100] } is required', 'INVALID_ARGS')
         }
         let savedRevision: number | undefined
         await mutateProjectSnapshot(board.projectId, (raw) => {
@@ -498,7 +572,75 @@ export const boardTools: RegisteredMcpTool[] = [
           openClientCount,
         })
       }
-      throw new McpToolError('mode must be reveal, fit, or camera')
+      throw new McpToolError('mode must be reveal, fit, or camera', 'INVALID_ARGS')
+    },
+  },
+  {
+    definition: {
+      name: 'canvas_list_versions',
+      title: 'List Board Version Backups',
+      description: 'List automatic snapshot backups saved for a CanAI board (newest first) so you can inspect or restore an earlier state.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string', description: 'Board ID or CanAI board URL (optional if one board is open or exists).' },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    },
+    handler: async (args, ctx) => {
+      const port = ctx.port?.() ?? config.port
+      const board = await resolveBoard(args.boardId)
+      const versions = await listProjectVersions(board.projectId)
+      return jsonTextResult({
+        boardId: board.projectId,
+        boardUrl: formatBoardUrl(board.projectId, port),
+        versions: versions ?? [],
+      })
+    },
+  },
+  {
+    definition: {
+      name: 'canvas_restore_version',
+      title: 'Restore Board Version Backup',
+      description: 'Restore a saved board backup version into a new board copy (non-destructive; keeps the current board intact) and return its restoredBoardId and boardUrl.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string', description: 'Source board ID or CanAI board URL (optional if one board is open or exists).' },
+          versionId: { type: 'string', description: 'Version backup ID returned by canvas_list_versions.' },
+        },
+        required: ['versionId'],
+        additionalProperties: false,
+      },
+      annotations: { destructiveHint: false },
+    },
+    handler: async (args, ctx) => {
+      const port = ctx.port?.() ?? config.port
+      const versionId = typeof args.versionId === 'string' ? args.versionId.trim() : ''
+      if (!versionId) throw new McpToolError('versionId is required', 'INVALID_ARGS')
+      const board = await resolveBoard(args.boardId)
+      let restored
+      try {
+        restored = await restoreProjectVersion(board.projectId, versionId)
+      } catch (error) {
+        if ((error as { code?: unknown })?.code === 'ENOENT') {
+          throw new McpToolError(`Version "${versionId}" not found for board "${board.projectId}"`, 'VERSION_NOT_FOUND')
+        }
+        throw error
+      }
+      if (!restored) {
+        throw new McpToolError(`Version "${versionId}" not found for board "${board.projectId}"`, 'VERSION_NOT_FOUND')
+      }
+      return jsonTextResult({
+        sourceBoardId: board.projectId,
+        restoredBoardId: restored.id,
+        boardUrl: formatBoardUrl(restored.id, port),
+        name: restored.name,
+        revision: restored.revision,
+        createdAt: restored.createdAt,
+      })
     },
   },
 ]

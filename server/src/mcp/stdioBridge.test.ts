@@ -136,6 +136,17 @@ test('stdio bridge re-initializes on subsequent read call after 404 plus failed 
   assert.equal(recovered.id, 3)
   assert.equal((recovered.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text, 'recovered-after-reinit')
 
+  // Safe read tools canvas_get_guide and canvas_list_versions also recover on stale session
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'canvas_get_guide', arguments: { topic: 'core' } } })}\n`)
+  const guideOut = await next()
+  assert.equal(guideOut.id, 4)
+  assert.equal((guideOut.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text, 'recovered-after-reinit')
+
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'canvas_list_versions', arguments: {} } })}\n`)
+  const versionsOut = await next()
+  assert.equal(versionsOut.id, 5)
+  assert.equal((versionsOut.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text, 'recovered-after-reinit')
+
   child.stdin.end()
   const code = await new Promise<number | null>((resolve) => child.once('exit', resolve))
   rl.close()

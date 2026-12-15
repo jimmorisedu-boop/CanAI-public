@@ -23,8 +23,10 @@ const SAFE_READ_METHODS = new Set([
 ])
 
 const SAFE_READ_TOOLS = new Set([
+  'canvas_get_guide',
   'canvas_status',
   'canvas_list_boards',
+  'canvas_list_versions',
   'canvas_get_board',
   'canvas_get_item',
   'canvas_render_preview',

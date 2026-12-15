@@ -1,10 +1,13 @@
 import express, { Router } from 'express'
 import {
   boardHolder,
+  boardViewport,
   claimBoard,
   heartbeatBoard,
   listBoardHolders,
   releaseBoard,
+  sanitizeViewportBounds,
+  updateBoardViewport,
 } from './boardPresence.js'
 import { isSafeProjectId } from './projects.js'
 import {
@@ -101,6 +104,7 @@ continuityRouter.post('/board-presence', (req, res) => {
     action?: unknown
     visible?: unknown
     claimFree?: unknown
+    viewport?: unknown
   }
   const id = typeof body.project === 'string' && isSafeProjectId(body.project.trim())
     ? body.project.trim()
@@ -112,22 +116,35 @@ continuityRouter.post('/board-presence', (req, res) => {
   if (!clientId) return res.status(400).json({ error: 'Missing device' })
   const device = normalizeDeviceName(body.device)
   const local = res.locals.remoteTablet !== true
-  if (body.action === 'claim') return res.json(claimBoard(id, clientId, device, Date.now(), local))
+  const viewport = sanitizeViewportBounds(body.viewport)
+  if (body.action === 'viewport') {
+    if (!viewport) return res.status(400).json({ error: 'Invalid viewport' })
+    updateBoardViewport(id, clientId, device, viewport)
+    return res.json({ ok: true, viewport: boardViewport(id) })
+  }
+  if (body.action === 'claim') {
+    const answer = claimBoard(id, clientId, device, Date.now(), local)
+    if (viewport) updateBoardViewport(id, clientId, device, viewport)
+    return res.json(answer)
+  }
   if (body.action === 'release') return res.json(releaseBoard(id, clientId))
   if (body.action === 'heartbeat' || body.action === undefined) {
     // Спрятанная вкладка отмечается тоже: держателем она быть перестаёт, но
     // доска у неё ОТКРЫТА — и серверная доставка не должна писать под ней.
     // Вкладка того же браузера без замка доски (клиентский boardTabLease)
     // свободную доску не занимает — только отмечается.
-    return res.json(heartbeatBoard(
+    const visible = body.visible !== false
+    const answer = heartbeatBoard(
       id,
       clientId,
       device,
       Date.now(),
-      body.visible !== false,
+      visible,
       local,
       body.claimFree !== false,
-    ))
+    )
+    if (visible && viewport) updateBoardViewport(id, clientId, device, viewport)
+    return res.json(answer)
   }
   res.status(400).json({ error: 'Unknown action' })
 })

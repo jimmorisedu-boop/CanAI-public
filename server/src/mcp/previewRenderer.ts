@@ -1,9 +1,80 @@
+import fs from 'node:fs/promises'
 import sharp, { type OverlayOptions } from 'sharp'
 import { isValidMediaSrc } from '../canvasSnapshot.js'
+import { runTool } from '../ffmpegRun.js'
+import { ffmpegBinary } from '../ffmpegTools.js'
+import { assertSafeMediaFile, FFMPEG_INPUT_GUARDS } from '../mediaOps.js'
 import { mediaFilePathAsync } from '../storage.js'
 import { computeBounds, itemAabb, type CanvasBounds, type CanvasSnapshotShape } from './boardHelpers.js'
 
 const MAX_RENDERED_IMAGES = 48
+const MAX_VIDEO_POSTER_CACHE = 64
+const MAX_FRESH_VIDEO_POSTERS = 12
+
+export type PreviewImageFormat = 'png' | 'webp' | 'jpeg'
+export type PreviewImageMimeType = 'image/png' | 'image/webp' | 'image/jpeg'
+
+const videoPosterCache = new Map<string, Buffer | null>()
+
+function setVideoPosterCache(key: string, png: Buffer | null): void {
+  if (videoPosterCache.has(key)) videoPosterCache.delete(key)
+  while (videoPosterCache.size >= MAX_VIDEO_POSTER_CACHE) {
+    const oldest = videoPosterCache.keys().next().value
+    if (oldest === undefined) break
+    videoPosterCache.delete(oldest)
+  }
+  videoPosterCache.set(key, png)
+}
+
+async function extractVideoPosterPng(
+  diskPath: string,
+  budget: { remaining: number; ffmpegPath: string | null | undefined },
+): Promise<Buffer | null> {
+  let stat
+  try {
+    stat = await fs.stat(diskPath)
+    if (!stat.isFile()) return null
+  } catch {
+    return null
+  }
+  const cacheKey = `${diskPath}:${stat.mtimeMs}:${stat.size}`
+  if (videoPosterCache.has(cacheKey)) {
+    const cached = videoPosterCache.get(cacheKey) ?? null
+    videoPosterCache.delete(cacheKey)
+    videoPosterCache.set(cacheKey, cached)
+    return cached
+  }
+  if (budget.remaining <= 0) return null
+  if (budget.ffmpegPath === undefined) {
+    const tools = await ffmpegBinary.locate().catch(() => null)
+    budget.ffmpegPath = tools?.ffmpeg ?? null
+  }
+  if (!budget.ffmpegPath) return null
+  budget.remaining -= 1
+  try {
+    await assertSafeMediaFile(diskPath)
+    const { stdout } = await runTool(
+      budget.ffmpegPath,
+      [
+        '-v', 'error',
+        ...FFMPEG_INPUT_GUARDS,
+        '-i', diskPath,
+        '-frames:v', '1',
+        '-vf', 'scale=512:512:force_original_aspect_ratio=decrease',
+        '-f', 'image2pipe',
+        '-vcodec', 'png',
+        '-',
+      ],
+      { timeoutMs: 8_000, maxStdoutBytes: 4 * 1024 * 1024 },
+    )
+    const png = stdout.length > 0 ? stdout : null
+    setVideoPosterCache(cacheKey, png)
+    return png
+  } catch {
+    setVideoPosterCache(cacheKey, null)
+    return null
+  }
+}
 
 function escapeXml(value: string): string {
   return value
@@ -55,6 +126,142 @@ function wrapText(text: string, maxCols: number, maxLines: number): string[] {
   return lines
 }
 
+async function encodePreviewImage(
+  image: ReturnType<typeof sharp>,
+  format: PreviewImageFormat,
+  quality: number,
+): Promise<{ buffer: Buffer; mimeType: PreviewImageMimeType }> {
+  const clampedQuality = Math.max(50, Math.min(95, Math.round(quality)))
+  if (format === 'webp') {
+    return {
+      buffer: await image.webp({ quality: clampedQuality }).toBuffer(),
+      mimeType: 'image/webp',
+    }
+  }
+  if (format === 'jpeg') {
+    return {
+      buffer: await image
+        .flatten({ background: { r: 238, g: 241, b: 243 } })
+        .jpeg({ quality: clampedQuality, mozjpeg: true })
+        .toBuffer(),
+      mimeType: 'image/jpeg',
+    }
+  }
+  return {
+    buffer: await image.png({ compressionLevel: 7 }).toBuffer(),
+    mimeType: 'image/png',
+  }
+}
+
+async function renderPlacedRasterRect(
+  source: string | Buffer,
+  geom: { itemX: number; itemY: number; itemW: number; itemH: number; rot: number; aabb: CanvasBounds },
+  viewport: { worldBounds: CanvasBounds; width: number; height: number; scale: number },
+  fit: 'fill' | 'cover' = 'fill',
+): Promise<OverlayOptions | null> {
+  const { itemX, itemY, itemW, itemH, rot, aabb } = geom
+  const { worldBounds, width, height, scale } = viewport
+
+  if (rot === 0) {
+    const ipx = Math.round((itemX - worldBounds.x) * scale)
+    const ipy = Math.round((itemY - worldBounds.y) * scale)
+    const ipw = Math.max(2, Math.round(itemW * scale))
+    const iph = Math.max(2, Math.round(itemH * scale))
+    const cx0 = Math.max(0, ipx)
+    const cy0 = Math.max(0, ipy)
+    const cx1 = Math.min(width, ipx + ipw)
+    const cy1 = Math.min(height, ipy + iph)
+    if (cx1 <= cx0 || cy1 <= cy0) return null
+
+    const targetW = cx1 - cx0
+    const targetH = cy1 - cy0
+    const clipped = cx0 > ipx || cy0 > ipy || cx1 < ipx + ipw || cy1 < ipy + iph
+    let imgBuf: Buffer
+    if (!clipped && ipw <= width * 2 && iph <= height * 2) {
+      imgBuf = await sharp(source)
+        .rotate()
+        .resize(targetW, targetH, { fit })
+        .png()
+        .toBuffer()
+    } else if (fit === 'cover') {
+      const maxCoverEdge = Math.min(4096, Math.max(width, height) * 2)
+      const coverScale = Math.min(1, maxCoverEdge / Math.max(ipw, iph))
+      const coverW = Math.max(2, Math.round(ipw * coverScale))
+      const coverH = Math.max(2, Math.round(iph * coverScale))
+      const fullBuf = await sharp(source)
+        .rotate()
+        .resize(coverW, coverH, { fit: 'cover' })
+        .png()
+        .toBuffer()
+      const exLeft = Math.max(0, Math.min(coverW - 1, Math.floor(((cx0 - ipx) / ipw) * coverW)))
+      const exTop = Math.max(0, Math.min(coverH - 1, Math.floor(((cy0 - ipy) / iph) * coverH)))
+      const exW = Math.max(1, Math.min(coverW - exLeft, Math.ceil((targetW / ipw) * coverW)))
+      const exH = Math.max(1, Math.min(coverH - exTop, Math.ceil((targetH / iph) * coverH)))
+      imgBuf = (exLeft === 0 && exTop === 0 && exW === coverW && exH === coverH && coverW === targetW && coverH === targetH)
+        ? fullBuf
+        : await sharp(fullBuf).extract({ left: exLeft, top: exTop, width: exW, height: exH }).resize(targetW, targetH, { fit: 'fill' }).png().toBuffer()
+    } else {
+      const meta = await sharp(source).metadata()
+      const rotatedExif = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
+      const sw = meta.autoOrient?.width ?? (rotatedExif ? meta.height : meta.width) ?? 0
+      const sh = meta.autoOrient?.height ?? (rotatedExif ? meta.width : meta.height) ?? 0
+      if (!sw || !sh) throw new Error('Image dimensions unavailable')
+      const fx0 = (cx0 - ipx) / ipw
+      const fy0 = (cy0 - ipy) / iph
+      const fx1 = (cx1 - ipx) / ipw
+      const fy1 = (cy1 - ipy) / iph
+      const left = Math.max(0, Math.min(sw - 1, Math.floor(fx0 * sw)))
+      const top = Math.max(0, Math.min(sh - 1, Math.floor(fy0 * sh)))
+      const cw = Math.max(1, Math.min(sw - left, Math.ceil((fx1 - fx0) * sw)))
+      const ch = Math.max(1, Math.min(sh - top, Math.ceil((fy1 - fy0) * sh)))
+      imgBuf = await sharp(source)
+        .rotate()
+        .extract({ left, top, width: cw, height: ch })
+        .resize(targetW, targetH, { fit: 'fill' })
+        .png()
+        .toBuffer()
+    }
+    return { input: imgBuf, left: cx0, top: cy0 }
+  }
+
+  const ipw = Math.max(2, Math.round(itemW * scale))
+  const iph = Math.max(2, Math.round(itemH * scale))
+  const maxRotEdge = Math.min(4096, Math.max(width, height) * 2)
+  const clampScale = Math.min(1, maxRotEdge / Math.max(ipw, iph))
+  const rpw = Math.max(2, Math.round(ipw * clampScale))
+  const rph = Math.max(2, Math.round(iph * clampScale))
+  const { data, info } = await sharp(source)
+    .rotate()
+    .resize(rpw, rph, { fit })
+    .rotate(rot, { background: { r: 238, g: 241, b: 243, alpha: 0 } })
+    .png()
+    .toBuffer({ resolveWithObject: true })
+  const px = Math.round((aabb.x - worldBounds.x) * scale)
+  const py = Math.round((aabb.y - worldBounds.y) * scale)
+  const bpw = Math.max(2, Math.round(aabb.w * scale))
+  const bph = Math.max(2, Math.round(aabb.h * scale))
+  const cx0 = Math.max(0, px)
+  const cy0 = Math.max(0, py)
+  const cx1 = Math.min(width, px + bpw)
+  const cy1 = Math.min(height, py + bph)
+  if (cx1 <= cx0 || cy1 <= cy0) return null
+
+  const targetW = cx1 - cx0
+  const targetH = cy1 - cy0
+  const fx0 = (cx0 - px) / bpw
+  const fy0 = (cy0 - py) / bph
+  const fx1 = (cx1 - px) / bpw
+  const fy1 = (cy1 - py) / bph
+  const exLeft = Math.max(0, Math.min(info.width - 1, Math.floor(fx0 * info.width)))
+  const exTop = Math.max(0, Math.min(info.height - 1, Math.floor(fy0 * info.height)))
+  const exW = Math.max(1, Math.min(info.width - exLeft, Math.ceil((fx1 - fx0) * info.width)))
+  const exH = Math.max(1, Math.min(info.height - exTop, Math.ceil((fy1 - fy0) * info.height)))
+  const imgBuf = (exLeft === 0 && exTop === 0 && exW === info.width && exH === info.height && info.width === targetW && info.height === targetH)
+    ? data
+    : await sharp(data).extract({ left: exLeft, top: exTop, width: exW, height: exH }).resize(targetW, targetH, { fit: 'fill' }).png().toBuffer()
+  return { input: imgBuf, left: cx0, top: cy0 }
+}
+
 export async function loadImageAsMcpBlock(
   src: string,
   maxDimension = 1024,
@@ -79,7 +286,8 @@ export async function loadImageAsMcpBlock(
 }
 
 export interface CanvasPreviewRenderResult {
-  pngBase64: string
+  imageBase64: string
+  mimeType: PreviewImageMimeType
   width: number
   height: number
   worldBounds: CanvasBounds
@@ -95,10 +303,14 @@ export async function renderCanvasPreview(
     region?: CanvasBounds
     maxSize?: number
     showIds?: boolean
+    format?: PreviewImageFormat
+    quality?: number
   } = {},
 ): Promise<CanvasPreviewRenderResult> {
   const maxSize = Math.max(256, Math.min(2048, Math.round(options.maxSize ?? 1280)))
   const showIds = options.showIds !== false
+  const format: PreviewImageFormat = options.format === 'webp' || options.format === 'jpeg' ? options.format : 'png'
+  const quality = options.quality ?? 82
   const idFilter = options.itemIds?.length ? new Set(options.itemIds) : null
 
   const items = snapshot.items.filter((item) => !idFilter || idFilter.has(String(item.id)))
@@ -111,9 +323,10 @@ export async function renderCanvasPreview(
       <rect x="24" y="24" width="592" height="312" rx="14" fill="#ffffff" stroke="#d5dbe0" stroke-dasharray="8 6"/>
       <text x="320" y="185" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" fill="#52606d">Empty CanAI Canvas</text>
     </svg>`
-    const png = await sharp(Buffer.from(emptySvg)).png().toBuffer()
+    const encoded = await encodePreviewImage(sharp(Buffer.from(emptySvg)), format, quality)
     return {
-      pngBase64: png.toString('base64'),
+      imageBase64: encoded.buffer.toString('base64'),
+      mimeType: encoded.mimeType,
       width: 640,
       height: 360,
       worldBounds: { x: 0, y: 0, w: 640, h: 360 },
@@ -152,6 +365,7 @@ export async function renderCanvasPreview(
   const composites: OverlayOptions[] = []
   const pendingSvgShapes: string[] = []
   const badgeSvgShapes: string[] = []
+  const posterBudget = { remaining: MAX_FRESH_VIDEO_POSTERS, ffmpegPath: undefined as string | null | undefined }
   let renderedImages = 0
   let truncatedImages = 0
 
@@ -187,88 +401,16 @@ export async function renderCanvasPreview(
         const rot = Number(item.rotation) || 0
         try {
           const diskPath = await mediaFilePathAsync(item.src)
-          if (rot === 0) {
-            const ipx = Math.round((itemX - worldBounds!.x) * scale)
-            const ipy = Math.round((itemY - worldBounds!.y) * scale)
-            const ipw = Math.max(2, Math.round(itemW * scale))
-            const iph = Math.max(2, Math.round(itemH * scale))
-            const cx0 = Math.max(0, ipx)
-            const cy0 = Math.max(0, ipy)
-            const cx1 = Math.min(width, ipx + ipw)
-            const cy1 = Math.min(height, ipy + iph)
-            if (cx1 > cx0 && cy1 > cy0) {
-              const targetW = cx1 - cx0
-              const targetH = cy1 - cy0
-              const clipped = cx0 > ipx || cy0 > ipy || cx1 < ipx + ipw || cy1 < ipy + iph
-              let imgBuf: Buffer
-              if (!clipped && ipw <= width * 2 && iph <= height * 2) {
-                imgBuf = await sharp(diskPath)
-                  .rotate()
-                  .resize(targetW, targetH, { fit: 'fill' })
-                  .png()
-                  .toBuffer()
-              } else {
-                const meta = await sharp(diskPath).metadata()
-                const rotatedExif = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
-                const sw = meta.autoOrient?.width ?? (rotatedExif ? meta.height : meta.width) ?? 0
-                const sh = meta.autoOrient?.height ?? (rotatedExif ? meta.width : meta.height) ?? 0
-                if (!sw || !sh) throw new Error('Image dimensions unavailable')
-                const fx0 = (cx0 - ipx) / ipw
-                const fy0 = (cy0 - ipy) / iph
-                const fx1 = (cx1 - ipx) / ipw
-                const fy1 = (cy1 - ipy) / iph
-                const left = Math.max(0, Math.min(sw - 1, Math.floor(fx0 * sw)))
-                const top = Math.max(0, Math.min(sh - 1, Math.floor(fy0 * sh)))
-                const cw = Math.max(1, Math.min(sw - left, Math.ceil((fx1 - fx0) * sw)))
-                const ch = Math.max(1, Math.min(sh - top, Math.ceil((fy1 - fy0) * sh)))
-                imgBuf = await sharp(diskPath)
-                  .rotate()
-                  .extract({ left, top, width: cw, height: ch })
-                  .resize(targetW, targetH, { fit: 'fill' })
-                  .png()
-                  .toBuffer()
-              }
-              flushSvgShapes()
-              composites.push({ input: imgBuf, left: cx0, top: cy0 })
-              renderedImages += 1
-            }
-          } else {
-            const ipw = Math.max(2, Math.round(itemW * scale))
-            const iph = Math.max(2, Math.round(itemH * scale))
-            const maxRotEdge = Math.min(4096, Math.max(width, height) * 2)
-            const clampScale = Math.min(1, maxRotEdge / Math.max(ipw, iph))
-            const rpw = Math.max(2, Math.round(ipw * clampScale))
-            const rph = Math.max(2, Math.round(iph * clampScale))
-            const { data, info } = await sharp(diskPath)
-              .rotate()
-              .resize(rpw, rph, { fit: 'fill' })
-              .rotate(rot, { background: { r: 238, g: 241, b: 243, alpha: 0 } })
-              .png()
-              .toBuffer({ resolveWithObject: true })
-            const bpw = Math.max(2, Math.round(b.w * scale))
-            const bph = Math.max(2, Math.round(b.h * scale))
-            const cx0 = Math.max(0, px)
-            const cy0 = Math.max(0, py)
-            const cx1 = Math.min(width, px + bpw)
-            const cy1 = Math.min(height, py + bph)
-            if (cx1 > cx0 && cy1 > cy0) {
-              const targetW = cx1 - cx0
-              const targetH = cy1 - cy0
-              const fx0 = (cx0 - px) / bpw
-              const fy0 = (cy0 - py) / bph
-              const fx1 = (cx1 - px) / bpw
-              const fy1 = (cy1 - py) / bph
-              const exLeft = Math.max(0, Math.min(info.width - 1, Math.floor(fx0 * info.width)))
-              const exTop = Math.max(0, Math.min(info.height - 1, Math.floor(fy0 * info.height)))
-              const exW = Math.max(1, Math.min(info.width - exLeft, Math.ceil((fx1 - fx0) * info.width)))
-              const exH = Math.max(1, Math.min(info.height - exTop, Math.ceil((fy1 - fy0) * info.height)))
-              const imgBuf = (exLeft === 0 && exTop === 0 && exW === info.width && exH === info.height && info.width === targetW && info.height === targetH)
-                ? data
-                : await sharp(data).extract({ left: exLeft, top: exTop, width: exW, height: exH }).resize(targetW, targetH, { fit: 'fill' }).png().toBuffer()
-              flushSvgShapes()
-              composites.push({ input: imgBuf, left: cx0, top: cy0 })
-              renderedImages += 1
-            }
+          const overlay = await renderPlacedRasterRect(
+            diskPath,
+            { itemX, itemY, itemW, itemH, rot, aabb: b },
+            { worldBounds, width, height, scale },
+            'fill',
+          )
+          if (overlay) {
+            flushSvgShapes()
+            composites.push(overlay)
+            renderedImages += 1
           }
         } catch {
           imageFailed = true
@@ -303,10 +445,54 @@ export async function renderCanvasPreview(
       )
     } else if (kind === 'video') {
       const label = escapeXml(String(item.name || 'Video').slice(0, 32))
-      pendingSvgShapes.push(
-        `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="6" fill="#1c2730" stroke="#475569" stroke-width="1.5"/>`
-        + `<text x="${px + Math.round(pw / 2)}" y="${py + Math.round(ph / 2)}" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#ffffff">VIDEO: ${label}</text>`,
-      )
+      let renderedPoster = false
+      if (typeof item.src === 'string' && isValidMediaSrc(item.src)) {
+        if (renderedImages >= MAX_RENDERED_IMAGES) {
+          truncatedImages += 1
+        } else {
+          try {
+            const diskPath = await mediaFilePathAsync(item.src)
+            const posterPng = await extractVideoPosterPng(diskPath, posterBudget)
+            if (posterPng) {
+              const itemX = Number(item.x) || 0
+              const itemY = Number(item.y) || 0
+              const itemW = Math.max(1, Number(item.w) || 1)
+              const itemH = Math.max(1, Number(item.h) || 1)
+              const rot = Number(item.rotation) || 0
+              const overlay = await renderPlacedRasterRect(
+                posterPng,
+                { itemX, itemY, itemW, itemH, rot, aabb: b },
+                { worldBounds, width, height, scale },
+                'fill',
+              )
+              if (overlay) {
+                flushSvgShapes()
+                composites.push(overlay)
+                renderedImages += 1
+                renderedPoster = true
+              }
+            }
+          } catch {
+            // Fall back to dark VIDEO placeholder below
+          }
+        }
+      }
+      if (renderedPoster) {
+        pendingSvgShapes.push(`<rect x="${px}" y="${py}" width="${pw}" height="${ph}" fill="none" stroke="#475569" stroke-width="1.5"/>`)
+        if (pw >= 56 && ph >= 32) {
+          const barH = 20
+          const barY = py + ph - barH
+          badgeSvgShapes.push(
+            `<rect x="${px}" y="${barY}" width="${pw}" height="${barH}" fill="rgba(28,39,48,0.82)"/>`
+            + `<text x="${px + 8}" y="${barY + 14}" font-family="Arial,sans-serif" font-size="11" fill="#ffffff">▶ ${label}</text>`,
+          )
+        }
+      } else {
+        pendingSvgShapes.push(
+          `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="6" fill="#1c2730" stroke="#475569" stroke-width="1.5"/>`
+          + `<text x="${px + Math.round(pw / 2)}" y="${py + Math.round(ph / 2)}" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" fill="#ffffff">VIDEO: ${label}</text>`,
+        )
+      }
     } else if (kind === 'audio') {
       const label = escapeXml(String(item.name || 'Audio').slice(0, 32))
       pendingSvgShapes.push(
@@ -316,10 +502,53 @@ export async function renderCanvasPreview(
     } else if (kind === 'link') {
       const link = (item.link ?? {}) as Record<string, unknown>
       const title = escapeXml(String(link.title || link.url || 'Link').slice(0, 42))
-      pendingSvgShapes.push(
-        `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>`
-        + `<text x="${px + 10}" y="${py + 24}" font-family="Arial,sans-serif" font-size="12" fill="#1c2730">${title}</text>`,
-      )
+      let renderedThumb = false
+      if (typeof link.previewSrc === 'string' && isValidMediaSrc(link.previewSrc)) {
+        if (renderedImages >= MAX_RENDERED_IMAGES) {
+          truncatedImages += 1
+        } else {
+          try {
+            const diskPath = await mediaFilePathAsync(link.previewSrc)
+            const itemX = Number(item.x) || 0
+            const itemY = Number(item.y) || 0
+            const itemW = Math.max(1, Number(item.w) || 1)
+            const itemH = Math.max(1, Number(item.h) || 1)
+            const rot = Number(item.rotation) || 0
+            const thumbWorldH = Math.max(1, itemH * 0.68)
+            const thumbAabb: CanvasBounds = rot === 0
+              ? { x: itemX, y: itemY, w: itemW, h: thumbWorldH }
+              : b
+            const overlay = await renderPlacedRasterRect(
+              diskPath,
+              { itemX, itemY, itemW, itemH: thumbWorldH, rot, aabb: thumbAabb },
+              { worldBounds, width, height, scale },
+              'cover',
+            )
+            if (overlay) {
+              flushSvgShapes()
+              composites.push(overlay)
+              renderedImages += 1
+              renderedThumb = true
+            }
+          } catch {
+            // Fall back to text-only link card below
+          }
+        }
+      }
+      if (renderedThumb) {
+        const footerY = py + Math.round(ph * 0.68)
+        const footerH = Math.max(18, ph - Math.round(ph * 0.68))
+        pendingSvgShapes.push(
+          `<rect x="${px}" y="${footerY}" width="${pw}" height="${footerH}" fill="#ffffff"/>`
+          + `<text x="${px + 10}" y="${footerY + 20}" font-family="Arial,sans-serif" font-size="12" fill="#1c2730">${title}</text>`
+          + `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8" fill="none" stroke="#64748b" stroke-width="1.5"/>`,
+        )
+      } else {
+        pendingSvgShapes.push(
+          `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>`
+          + `<text x="${px + 10}" y="${py + 24}" font-family="Arial,sans-serif" font-size="12" fill="#1c2730">${title}</text>`,
+        )
+      }
     } else if (kind === 'ink' && item.ink && typeof item.ink === 'object') {
       const ink = item.ink as { color?: unknown; size?: unknown; opacity?: unknown; points?: unknown }
       const pts = Array.isArray(ink.points) ? ink.points : []
@@ -368,20 +597,19 @@ export async function renderCanvasPreview(
     composites.push({ input: Buffer.from(badgeSvg), left: 0, top: 0 })
   }
 
-  const png = await sharp({
+  const base = sharp({
     create: {
       width,
       height,
       channels: 4,
       background: { r: 238, g: 241, b: 243, alpha: 1 },
     },
-  })
-    .composite(composites)
-    .png({ compressionLevel: 7 })
-    .toBuffer()
+  }).composite(composites)
+  const encoded = await encodePreviewImage(base, format, quality)
 
   return {
-    pngBase64: png.toString('base64'),
+    imageBase64: encoded.buffer.toString('base64'),
+    mimeType: encoded.mimeType,
     width,
     height,
     worldBounds,

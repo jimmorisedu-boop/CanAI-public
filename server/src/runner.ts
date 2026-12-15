@@ -18,7 +18,7 @@ import {
   usesImageParamAdapter,
 } from './imageParams.js'
 import { appendProgressStep, extractStreamingPreview } from '../../packages/prompt-chat/streaming.js'
-import { deliverCanvasJob, isCanvasTarget } from './canvasDelivery.js'
+import { deliverCanvasJob, isCanvasTarget, markMcpCanvasJobFailed } from './canvasDelivery.js'
 import { jobs, type Job } from './jobs.js'
 import { logError } from './log.js'
 
@@ -953,9 +953,16 @@ async function deliverJobResultInScope(job:Job):Promise<void>{
   if (!job.target || job.deliveredAt !== undefined) return
   try {
     if (isCanvasTarget(job.target)) {
+      if (job.status === 'error' && job.target.origin === 'mcp') {
+        await markMcpCanvasJobFailed(job, job.target)
+        const recoverable = !job.cancelled
+          && Boolean(job.paidResult || (job.falEndpoint && job.falRequestId))
+        if (recoverable) return
+      }
       // Ошибка не является доставкой на холст: paidResult/requestId ещё нужны
       // restoreJobs для получения уже оплаченного результата.
-      if (job.status !== 'done' || (!job.result?.url && !job.result?.text)) return
+      if (job.status !== 'done' && job.target.origin !== 'mcp') return
+      if (job.status === 'done' && (!job.result?.url && !job.result?.text)) return
       await deliverCanvasJob(job, job.target)
     } else if (job.target.kind === 'canvas-action') {
       // Preparation is review-only. There is intentionally no board delivery,

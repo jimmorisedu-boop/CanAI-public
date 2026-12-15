@@ -187,6 +187,7 @@ export class CanvasStore implements CanvasMutationPort {
   private contentListeners = new Set<() => void>()
   private documentListeners = new Set<() => void>()
   private cameraListeners = new Set<() => void>()
+  private viewportListeners = new Set<() => void>()
   private decorationScaleListeners = new Set<() => void>()
   private manualCameraListeners = new Set<() => void>()
   private guidesListeners = new Set<() => void>()
@@ -273,6 +274,10 @@ export class CanvasStore implements CanvasMutationPort {
   subscribeCamera = (l: () => void): (() => void) => {
     this.cameraListeners.add(l)
     return () => this.cameraListeners.delete(l)
+  }
+  subscribeViewport = (l: () => void): (() => void) => {
+    this.viewportListeners.add(l)
+    return () => this.viewportListeners.delete(l)
   }
   subscribeDecorationScale = (l: () => void): (() => void) => {
     this.decorationScaleListeners.add(l)
@@ -365,9 +370,13 @@ export class CanvasStore implements CanvasMutationPort {
     this.contentListeners.forEach((l) => l())
     if (documentChanged) this.documentListeners.forEach((l) => l())
   }
+  private notifyViewport(): void {
+    this.viewportListeners.forEach((l) => l())
+  }
   private notifyCamera(): void {
     this.cameraVersion++
     this.cameraListeners.forEach((l) => l())
+    this.notifyViewport()
     const decorationScale = quantizeScale(this.camera.scale)
     if (decorationScale !== this.decorationScale) {
       this.decorationScale = decorationScale
@@ -610,10 +619,12 @@ export class CanvasStore implements CanvasMutationPort {
 
   setContainerSize(w: number, h: number): void {
     if (w <= 0 || h <= 0) return
+    const changed = this.container.w !== w || this.container.h !== h
     this.container = { w, h }
     if (!this.hasExplicitGenerationSafeViewport) {
       this.generationSafeViewport = { x: 0, y: 0, w, h }
     }
+    if (changed) this.notifyViewport()
   }
 
   setGenerationSafeViewport(viewport: Rect): void {
@@ -719,6 +730,18 @@ export class CanvasStore implements CanvasMutationPort {
     return {
       x: (this.container.w / 2 - x) / scale,
       y: (this.container.h / 2 - y) / scale,
+    }
+  }
+
+  getViewportWorldBounds(): { x: number; y: number; w: number; h: number } | null {
+    const { w, h } = this.container
+    const { x, y, scale } = this.camera
+    if (w < 2 || h < 2 || !Number.isFinite(scale) || scale <= 0) return null
+    return {
+      x: x === 0 ? 0 : -x / scale,
+      y: y === 0 ? 0 : -y / scale,
+      w: w / scale,
+      h: h / scale,
     }
   }
 

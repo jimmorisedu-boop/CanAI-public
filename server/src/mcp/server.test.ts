@@ -26,10 +26,11 @@ const [
   { mediaWritePath },
   { ensureProjects, loadProjectSnapshot, mutateProjectSnapshot, saveProjectSnapshot },
   { loadSettings, saveSettings },
-  { heartbeatBoard, resetBoardPresence },
+  { heartbeatBoard, resetBoardPresence, updateBoardViewport },
   { resetMacroRuns },
   { parseEncoders, pickEncoder },
   { deleteSessionDraft, saveSessionDraft },
+  { subscribeBoardEvents },
   { workflowStore },
   { createCanaiMcpServer },
 ] = await Promise.all([
@@ -45,6 +46,7 @@ const [
   import('../macroRuns.js'),
   import('../videoEncoder.js'),
   import('../sessionDraft.js'),
+  import('../projectEvents.js'),
   import('../workflows.js'),
   import('./server.js'),
 ])
@@ -141,9 +143,10 @@ test('MCP protocol, board CRUD, canvas items, preview render, and mock generatio
     const tools = (listTools.result as { tools: Array<{ name: string }> }).tools
     assert.ok(tools.length >= 27)
     for (const expected of [
-      'canvas_status', 'canvas_list_boards', 'canvas_create_board', 'canvas_get_board',
+      'canvas_get_guide', 'canvas_status', 'canvas_list_boards', 'canvas_create_board', 'canvas_get_board',
       'canvas_get_item', 'canvas_render_preview', 'canvas_focus_viewport',
-      'canvas_add_text', 'canvas_add_media', 'canvas_update_items', 'canvas_arrange_items',
+      'canvas_list_versions', 'canvas_restore_version',
+      'canvas_add_text', 'canvas_add_media', 'canvas_batch', 'canvas_update_items', 'canvas_arrange_items',
       'canvas_reorder_items', 'canvas_duplicate_items', 'canvas_delete_items',
       'canvas_restore_archived', 'canvas_manage_pins', 'canvas_generate', 'canvas_export_sequence',
       'canvas_get_macro_run', 'canvas_cancel_macro_run',
@@ -169,7 +172,8 @@ test('MCP protocol, board CRUD, canvas items, preview render, and mock generatio
 
     const tplList = await rpc('resources/templates/list')
     const resourceTemplates = (tplList.result as { resourceTemplates: Array<{ uriTemplate: string }> }).resourceTemplates
-    assert.ok(resourceTemplates.length >= 3)
+    assert.ok(resourceTemplates.length >= 4)
+    assert.ok(resourceTemplates.some((tpl) => tpl.uriTemplate === 'canai://guide/{topic}'))
     assert.ok(resourceTemplates.some((tpl) => tpl.uriTemplate === 'canai://boards/{boardId}/items/{itemId}/preview'))
 
     const statusRes = await rpc('resources/read', { uri: 'canai://status' })
@@ -1857,5 +1861,488 @@ test('MCP protocol, board CRUD, canvas items, preview render, and mock generatio
       h: 80,
     })).structuredContent?.item as BoxItem
     assert.equal(overlaps(rotUpdated, avoidRot), false)
+  })
+
+  await t.test('routed guides, boardUrl/URL parsing, structured error codes, and ink filter', async () => {
+    const coreGuide = await callTool('canvas_get_guide')
+    assert.equal(coreGuide.isError, undefined)
+    assert.equal(coreGuide.structuredContent?.topic, 'core')
+    assert.equal(coreGuide.structuredContent?.uri, 'canai://guide/core')
+    assert.match(String(coreGuide.structuredContent?.markdown), /Session Bootstrap/u)
+
+    const seqGuide = await callTool('canvas_get_guide', { topic: 'sequence-export' })
+    assert.match(String(seqGuide.structuredContent?.markdown), /canvas_export_sequence/u)
+    assert.doesNotMatch(String(seqGuide.structuredContent?.markdown), /3×3 Nine-Grid/u)
+
+    const motionGuide = await callTool('canvas_get_guide', { topic: 'motion-external-engines' })
+    assert.match(String(motionGuide.structuredContent?.markdown), /Motion\.md/u)
+
+    const fullGuide = await callTool('canvas_get_guide', { topic: 'full' })
+    assert.match(String(fullGuide.structuredContent?.markdown), /canai-studio-mcp/u)
+
+    const badTopic = await callTool('canvas_get_guide', { topic: 'nope' })
+    assert.equal(badTopic.isError, true)
+    assert.equal(badTopic.structuredContent?.code, 'INVALID_ARGS')
+
+    const topicRes = await rpc('resources/read', { uri: 'canai://guide/layout-visual-qc' })
+    const topicText = (topicRes.result as { contents: Array<{ text: string }> }).contents[0]!.text
+    assert.match(topicText, /canvas_batch/u)
+
+    // boardUrl on create/list/get/status and passing ?project=<id> URL into boardId
+    const created = await callTool('canvas_create_board', { name: 'URL & Ink Board' })
+    const urlBoardId = String(created.structuredContent?.boardId)
+    const boardUrl = String(created.structuredContent?.boardUrl)
+    assert.ok(boardUrl.includes(`?project=${encodeURIComponent(urlBoardId)}`))
+
+    const listed = await callTool('canvas_list_boards')
+    const boards = listed.structuredContent?.boards as Array<{ boardId: string; boardUrl?: string }>
+    assert.ok(boards.some((b) => b.boardId === urlBoardId && b.boardUrl === boardUrl))
+
+    // Add an ink stroke directly and query with CanAI URL + kind="ink"
+    await mutateProjectSnapshot(urlBoardId, (raw) => {
+      const snap = (raw ?? { version: 1, items: [], camera: { x: 0, y: 0, scale: 1 } }) as { items: Array<Record<string, unknown>> }
+      snap.items.push({
+        id: 'ink-stroke-1',
+        kind: 'ink',
+        x: 10,
+        y: 20,
+        w: 120,
+        h: 60,
+        ink: { tool: 'pen', color: '#1c1d22', size: 3, opacity: 1, points: [0, 0, 0.5, 1, 1, 0.5] },
+      })
+      return snap
+    })
+    const viaUrl = await callTool('canvas_get_board', { boardId: boardUrl, kind: 'ink' })
+    assert.equal(viaUrl.isError, undefined)
+    assert.equal(viaUrl.structuredContent?.boardId, urlBoardId)
+    assert.equal(viaUrl.structuredContent?.boardUrl, boardUrl)
+    assert.equal((viaUrl.structuredContent?.items as Array<{ id: string }>).length, 1)
+    assert.equal((viaUrl.structuredContent?.items as Array<{ id: string }>)[0]!.id, 'ink-stroke-1')
+
+    // status openBoards include boardUrl
+    heartbeatBoard(urlBoardId, 'win-url-test~tab1', 'Windows')
+    const statusRes = await callTool('canvas_status')
+    const openBoards = statusRes.structuredContent?.openBoards as Array<{ boardId: string; boardUrl?: string }>
+    assert.ok(openBoards.some((b) => b.boardId === urlBoardId && b.boardUrl === boardUrl))
+    resetBoardPresence()
+
+    // Error codes (2025-06-18) vs legacy (2024-11-05)
+    const badUrlErr = await callTool('canvas_get_board', { boardId: 'http://127.0.0.1:8787/' })
+    assert.equal(badUrlErr.isError, true)
+    assert.equal(badUrlErr.structuredContent?.code, 'INVALID_ARGS')
+
+    const missingBoardErr = await callTool('canvas_get_board', { boardId: 'missing-board-id-xyz' })
+    assert.equal(missingBoardErr.isError, true)
+    assert.equal(missingBoardErr.structuredContent?.code, 'BOARD_NOT_FOUND')
+
+    const noActiveErr = await callTool('canvas_get_board')
+    assert.equal(noActiveErr.isError, true)
+    assert.equal(noActiveErr.structuredContent?.code, 'NO_ACTIVE_BOARD')
+
+    const legacyErrCall = await mcp.handleRpcMessage(
+      { jsonrpc: '2.0', id: 'legacy-err-1', method: 'tools/call', params: { name: 'canvas_get_board', arguments: { boardId: 'missing-board-id-xyz' } } },
+      { protocolVersion: '2024-11-05' },
+    )
+    const legacyErrRes = legacyErrCall?.result as { isError?: boolean; structuredContent?: unknown }
+    assert.equal(legacyErrRes.isError, true)
+    assert.equal(legacyErrRes.structuredContent, undefined)
+  })
+
+  await t.test('canvas_batch atomic commits, $ref linking, rollback + disk cleanup, and preflight checks', async () => {
+    const batchBoardId = String((await callTool('canvas_create_board', { name: 'Batch Atomic Board' })).structuredContent?.boardId)
+    const pngBuf = await sharp({
+      create: { width: 48, height: 32, channels: 4, background: { r: 24, g: 130, b: 196, alpha: 1 } },
+    }).png().toBuffer()
+    const pngDataUrl = `data:image/png;base64,${pngBuf.toString('base64')}`
+
+    const okBatch = await callTool('canvas_batch', {
+      boardId: batchBoardId,
+      operations: [
+        { op: 'add_text', ref: 't1', text: 'Scene 1: Opening', name: 'Shot 1', x: 0, y: 0 },
+        { op: 'add_text', ref: 't2', text: 'Scene 2: Reveal', name: 'Shot 2', nearItemId: '$t1' },
+        { op: 'add_media', ref: 'img1', base64: pngDataUrl, name: 'Keyframe 1', nearItemId: '$t2' },
+        { op: 'arrange_items', itemIds: ['$t1', '$t2', '$img1'], mode: 'row', gap: 32 },
+        { op: 'manage_pins', action: 'pin', slot: 0, itemId: '$img1' },
+      ],
+      focusViewport: { mode: 'reveal', itemIds: ['$t1'] },
+      includePreview: true,
+      previewFormat: 'webp',
+    })
+    assert.equal(okBatch.isError, undefined)
+    const refs = okBatch.structuredContent?.refs as Record<string, string>
+    assert.ok(refs.t1 && refs.t2 && refs.img1)
+    assert.equal((okBatch.structuredContent?.createdIds as string[]).length, 3)
+    assert.ok(String(okBatch.structuredContent?.boardUrl).includes(batchBoardId))
+    const previewImg = okBatch.content.find((c) => c.type === 'image')
+    assert.ok(previewImg && previewImg.mimeType === 'image/webp' && previewImg.data)
+
+    const boardAfterOk = await callTool('canvas_get_board', { boardId: batchBoardId })
+    assert.equal((boardAfterOk.structuredContent?.items as unknown[]).length, 3)
+    assert.equal((boardAfterOk.structuredContent?.assets as Array<{ slot: number }>).some((a) => a.slot === 0), true)
+
+    // Rollback + disk cleanup when a later op in the batch fails
+    const mediaDir = path.dirname(await mediaWritePath('probe-check.txt'))
+    const filesBeforeRollback = new Set(await fs.readdir(mediaDir))
+
+    const failBatch = await callTool('canvas_batch', {
+      boardId: batchBoardId,
+      operations: [
+        { op: 'add_text', ref: 'orphan', text: 'Should be rolled back' },
+        { op: 'add_media', ref: 'orphanImg', base64: pngDataUrl, name: 'Should be unlinked' },
+        { op: 'delete_items', itemIds: ['nonexistent-id-for-rollback'] },
+      ],
+    })
+    assert.equal(failBatch.isError, true)
+    assert.equal(failBatch.structuredContent?.code, 'ITEM_NOT_FOUND')
+
+    const filesAfterRollback = await fs.readdir(mediaDir)
+    const leaked = filesAfterRollback.filter((f) => !filesBeforeRollback.has(f))
+    assert.deepEqual(leaked, [], 'Rolled-back batch must unlink pre-ingested media files from disk')
+
+    const boardAfterFail = await callTool('canvas_get_board', { boardId: batchBoardId })
+    assert.equal((boardAfterFail.structuredContent?.items as unknown[]).length, 3)
+
+    // Preflight errors for unknown $ref, duplicate ref, and unknown field inside update_items
+    const unknownRefErr = await callTool('canvas_batch', {
+      boardId: batchBoardId,
+      operations: [{ op: 'add_text', text: 'Bad ref', nearItemId: '$missing_ref' }],
+    })
+    assert.equal(unknownRefErr.isError, true)
+    assert.equal(unknownRefErr.structuredContent?.code, 'INVALID_ARGS')
+
+    const dupRefErr = await callTool('canvas_batch', {
+      boardId: batchBoardId,
+      operations: [
+        { op: 'add_text', ref: 'dup', text: 'One' },
+        { op: 'add_text', ref: 'dup', text: 'Two' },
+      ],
+    })
+    assert.equal(dupRefErr.isError, true)
+    assert.equal(dupRefErr.structuredContent?.code, 'INVALID_ARGS')
+
+    const badUpdateKeyErr = await callTool('canvas_batch', {
+      boardId: batchBoardId,
+      operations: [{ op: 'update_items', updates: [{ itemId: refs.t1, unknownProp: 123 }] }],
+    })
+    assert.equal(badUpdateKeyErr.isError, true)
+    assert.equal(badUpdateKeyErr.structuredContent?.code, 'INVALID_ARGS')
+  })
+
+  await t.test('live UI viewportOnly filtering, preview formats (webp/jpeg), link/video thumbnails, and versions', async () => {
+    const vpBoardId = String((await callTool('canvas_create_board', { name: 'Viewport & Media Preview Board' })).structuredContent?.boardId)
+    const insideCard = (await callTool('canvas_add_text', {
+      boardId: vpBoardId,
+      text: 'Inside viewport',
+      x: 40,
+      y: 40,
+      w: 180,
+      h: 90,
+    })).structuredContent?.item as { id: string }
+    const outsideCard = (await callTool('canvas_add_text', {
+      boardId: vpBoardId,
+      text: 'Far outside viewport',
+      x: 2000,
+      y: 2000,
+      w: 180,
+      h: 90,
+    })).structuredContent?.item as { id: string }
+
+    // Without viewport -> NO_VIEWPORT
+    const noVpBoard = await callTool('canvas_get_board', { boardId: vpBoardId, viewportOnly: true })
+    assert.equal(noVpBoard.isError, true)
+    assert.equal(noVpBoard.structuredContent?.code, 'NO_VIEWPORT')
+
+    const noVpPreview = await callTool('canvas_render_preview', { boardId: vpBoardId, viewportOnly: true })
+    assert.equal(noVpPreview.isError, true)
+    assert.equal(noVpPreview.structuredContent?.code, 'NO_VIEWPORT')
+
+    // Register active UI viewport covering 0..300 x 0..300
+    updateBoardViewport(vpBoardId, 'win-vp~tab1', 'Windows', { x: 0, y: 0, w: 300, h: 300 })
+
+    const vpBoard = await callTool('canvas_get_board', { boardId: vpBoardId, viewportOnly: true })
+    assert.equal(vpBoard.isError, undefined)
+    assert.deepEqual(vpBoard.structuredContent?.viewportBounds, { x: 0, y: 0, w: 300, h: 300 })
+    const vpItems = vpBoard.structuredContent?.items as Array<{ id: string }>
+    assert.deepEqual(vpItems.map((i) => i.id), [insideCard.id])
+    assert.ok(outsideCard.id)
+
+    const vpPreview = await callTool('canvas_render_preview', {
+      boardId: vpBoardId,
+      viewportOnly: true,
+      format: 'webp',
+      quality: 80,
+    })
+    assert.equal(vpPreview.isError, undefined)
+    assert.equal(vpPreview.structuredContent?.renderedItems, 1)
+    assert.deepEqual(vpPreview.structuredContent?.worldBounds, { x: 0, y: 0, w: 300, h: 300 })
+    const webpBlock = vpPreview.content.find((c) => c.type === 'image')
+    assert.equal(webpBlock?.mimeType, 'image/webp')
+    const webpMeta = await sharp(Buffer.from(webpBlock!.data!, 'base64')).metadata()
+    assert.equal(webpMeta.format, 'webp')
+
+    const jpegPreview = await callTool('canvas_render_preview', {
+      boardId: vpBoardId,
+      format: 'jpeg',
+      quality: 75,
+    })
+    const jpegBlock = jpegPreview.content.find((c) => c.type === 'image')
+    assert.equal(jpegBlock?.mimeType, 'image/jpeg')
+    const jpegMeta = await sharp(Buffer.from(jpegBlock!.data!, 'base64')).metadata()
+    assert.equal(jpegMeta.format, 'jpeg')
+
+    // Link card with previewSrc renders thumbnail pixels inside the preview
+    const linkThumbPath = await mediaWritePath('mcp-link-thumb.png')
+    await sharp({
+      create: { width: 120, height: 80, channels: 4, background: { r: 220, g: 40, b: 40, alpha: 1 } },
+    }).png().toFile(linkThumbPath)
+    await mutateProjectSnapshot(vpBoardId, (raw) => {
+      const snap = raw as { items: Array<Record<string, unknown>> }
+      snap.items.push({
+        id: 'link-with-thumb',
+        kind: 'link',
+        x: 500,
+        y: 0,
+        w: 320,
+        h: 240,
+        link: {
+          url: 'https://example.com/demo',
+          normalizedUrl: 'https://example.com/demo',
+          provider: 'direct',
+          sourceLabel: 'example.com',
+          title: 'Red Thumb Link',
+          state: 'ready',
+          previewSrc: '/media/mcp-link-thumb.png',
+          entries: [],
+        },
+      })
+      return snap
+    })
+    const linkPreview = await callTool('canvas_render_preview', {
+      boardId: vpBoardId,
+      itemIds: ['link-with-thumb'],
+      showIds: false,
+      maxSize: 320,
+    })
+    const linkImg = linkPreview.content.find((c) => c.type === 'image')!
+    const { data: linkPx, info: linkInfo } = await sharp(Buffer.from(linkImg.data!, 'base64'))
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    const sampleY = Math.floor(linkInfo.height * 0.35)
+    const sampleX = Math.floor(linkInfo.width * 0.5)
+    const offset = (sampleY * linkInfo.width + sampleX) * linkInfo.channels
+    assert.ok(linkPx[offset]! > 180 && linkPx[offset + 1]! < 80, 'Expected red thumbnail pixel inside link preview region')
+
+    // Video poster rendering via ffmpeg when installed
+    const ffTools = await ffmpegBinary.locate()
+    if (ffTools) {
+      const { stdout } = await exec(ffTools.ffmpeg, ['-hide_banner', '-encoders'], { windowsHide: true })
+      const available = parseEncoders(stdout)
+      const h264 = available.has('libopenh264') ? 'libopenh264' : pickEncoder(available)
+      if (h264) {
+        const greenClipPath = await mediaWritePath('mcp-green-poster.mp4')
+        await exec(ffTools.ffmpeg, [
+          '-v', 'error', '-y',
+          '-f', 'lavfi', '-i', 'color=c=0x22cc44:s=160x120:r=24:d=0.5',
+          '-an', '-c:v', h264, '-pix_fmt', 'yuv420p', greenClipPath,
+        ], { windowsHide: true })
+        await mutateProjectSnapshot(vpBoardId, (raw) => {
+          const snap = raw as { items: Array<Record<string, unknown>> }
+          snap.items.push({
+            id: 'video-poster-1',
+            kind: 'video',
+            x: 1000,
+            y: 0,
+            w: 320,
+            h: 240,
+            src: '/media/mcp-green-poster.mp4',
+            mime: 'video/mp4',
+            name: 'Green Clip',
+            duration: 0.5,
+          })
+          return snap
+        })
+        const vidPreview = await callTool('canvas_render_preview', {
+          boardId: vpBoardId,
+          itemIds: ['video-poster-1'],
+          showIds: false,
+          maxSize: 320,
+        })
+        const vidImg = vidPreview.content.find((c) => c.type === 'image')!
+        const { data: vidPx, info: vidInfo } = await sharp(Buffer.from(vidImg.data!, 'base64'))
+          .raw()
+          .toBuffer({ resolveWithObject: true })
+        const vY = Math.floor(vidInfo.height * 0.4)
+        const vX = Math.floor(vidInfo.width * 0.5)
+        const vOff = (vY * vidInfo.width + vX) * vidInfo.channels
+        assert.ok(vidPx[vOff + 1]! > 150 && vidPx[vOff]! < 80, 'Expected green video poster frame in preview')
+      }
+    }
+
+    // Version listing and non-destructive restore
+    const backupDir = path.join(dataDir, 'projects', vpBoardId, 'backups')
+    await fs.mkdir(backupDir, { recursive: true })
+    const versionFile = 'project-2026-08-01T12-00-00-000Z.json'
+    await fs.writeFile(
+      path.join(backupDir, versionFile),
+      JSON.stringify({
+        version: 1,
+        items: [{ id: 'v-card-1', kind: 'text', x: 0, y: 0, w: 200, h: 100, text: 'From backup' }],
+        camera: { x: 0, y: 0, scale: 1 },
+      }),
+    )
+
+    const versionsRes = await callTool('canvas_list_versions', { boardId: vpBoardId })
+    assert.equal(versionsRes.isError, undefined)
+    const versions = versionsRes.structuredContent?.versions as Array<{ id: string }>
+    assert.ok(versions.some((v) => v.id === versionFile))
+
+    const restoreRes = await callTool('canvas_restore_version', { boardId: vpBoardId, versionId: versionFile })
+    assert.equal(restoreRes.isError, undefined)
+    const restoredBoardId = String(restoreRes.structuredContent?.restoredBoardId)
+    assert.notEqual(restoredBoardId, vpBoardId)
+    assert.ok(String(restoreRes.structuredContent?.boardUrl).includes(restoredBoardId))
+
+    const restoredBoard = await callTool('canvas_get_board', { boardId: restoredBoardId })
+    const restoredItems = restoredBoard.structuredContent?.items as Array<{ id: string }>
+    assert.deepEqual(restoredItems.map((i) => i.id), ['v-card-1'])
+
+    const badVerRes = await callTool('canvas_restore_version', { boardId: vpBoardId, versionId: 'project-missing.json' })
+    assert.equal(badVerRes.isError, true)
+    assert.equal(badVerRes.structuredContent?.code, 'VERSION_NOT_FOUND')
+
+    resetBoardPresence()
+  })
+
+  await t.test('audit regressions: ink archive/pin, batch hints/refs/no-op/camera SSE, cancel URL/default, error codes, rename boardUrl', async () => {
+    // 1. canvas_batch advertises destructiveHint: true
+    const toolsListRes = await rpc('tools/list')
+    const listedTools = (toolsListRes.result as { tools: Array<{ name: string; annotations?: { destructiveHint?: boolean } }> }).tools
+    const batchDef = listedTools.find((tool) => tool.name === 'canvas_batch')
+    assert.equal(batchDef?.annotations?.destructiveHint, true)
+
+    // 2. Archiving ink removes it cleanly with nonArchivableDeletedIds; pinning ink returns INVALID_ARGS
+    const inkBoardId = String((await callTool('canvas_create_board', { name: 'Audit Ink Board' })).structuredContent?.boardId)
+    await mutateProjectSnapshot(inkBoardId, (raw) => {
+      const base = (raw as { items?: Array<Record<string, unknown>> } | null) ?? {}
+      const items = Array.isArray(base.items) ? [...base.items] : []
+      items.push({
+        id: 'ink-audit-1',
+        kind: 'ink',
+        x: 10,
+        y: 20,
+        w: 120,
+        h: 80,
+        ink: { tool: 'pen', color: '#1c1d22', size: 3, opacity: 1, points: [0, 0, 0.5, 1, 1, 0.5] },
+      })
+      return { version: 1, camera: { x: 0, y: 0, scale: 1 }, ...base, items }
+    })
+    const pinInkRes = await callTool('canvas_manage_pins', { boardId: inkBoardId, action: 'pin', slot: 0, itemId: 'ink-audit-1' })
+    assert.equal(pinInkRes.isError, true)
+    assert.equal(pinInkRes.structuredContent?.code, 'INVALID_ARGS')
+
+    const delInkRes = await callTool('canvas_delete_items', { boardId: inkBoardId, itemIds: ['ink-audit-1'], mode: 'archive' })
+    assert.equal(delInkRes.isError, undefined)
+    assert.deepEqual(delInkRes.structuredContent?.removedIds, ['ink-audit-1'])
+    assert.deepEqual(delInkRes.structuredContent?.nonArchivableDeletedIds, ['ink-audit-1'])
+    const boardAfterInk = await callTool('canvas_get_board', { boardId: inkBoardId, includeArchive: true })
+    assert.equal((boardAfterInk.structuredContent?.items as unknown[]).length, 0)
+    assert.equal((boardAfterInk.structuredContent?.archive as unknown[]).length, 0)
+
+    // 3. canvas_restore_archived missing item returns ITEM_NOT_FOUND
+    const restoreMissRes = await callTool('canvas_restore_archived', { boardId: inkBoardId, itemIds: ['does-not-exist'] })
+    assert.equal(restoreMissRes.isError, true)
+    assert.equal(restoreMissRes.structuredContent?.code, 'ITEM_NOT_FOUND')
+
+    // 4. Invalid SVG media payload returns MEDIA_ERROR
+    const svgErrRes = await callTool('canvas_add_media', {
+      boardId: inkBoardId,
+      base64: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+    })
+    assert.equal(svgErrRes.isError, true)
+    assert.equal(svgErrRes.structuredContent?.code, 'MEDIA_ERROR')
+
+    // 5. canvas_rename_board returns boardUrl
+    const renameRes = await callTool('canvas_rename_board', { boardId: inkBoardId, name: 'Renamed Audit Board' })
+    assert.equal(renameRes.isError, undefined)
+    assert.equal(renameRes.structuredContent?.name, 'Renamed Audit Board')
+    assert.ok(String(renameRes.structuredContent?.boardUrl).includes(inkBoardId))
+
+    // 6. canvas_batch duplicate_items with refs fails atomically on missing or duplicate itemIds
+    const text1 = (await callTool('canvas_add_text', { boardId: inkBoardId, text: 'Source One', x: 0, y: 0, w: 200, h: 80 })).structuredContent?.item as { id: string }
+    const revBeforeBatch = (await loadProjectSnapshot(inkBoardId))!.revision
+
+    const dupMissingRef = await callTool('canvas_batch', {
+      boardId: inkBoardId,
+      operations: [
+        { op: 'add_text', ref: 'temp', text: 'Rollback me' },
+        { op: 'duplicate_items', itemIds: ['missing-id', text1.id], refs: ['c1', 'c2'] },
+      ],
+    })
+    assert.equal(dupMissingRef.isError, true)
+    assert.equal(dupMissingRef.structuredContent?.code, 'ITEM_NOT_FOUND')
+    assert.equal((await loadProjectSnapshot(inkBoardId))!.revision, revBeforeBatch)
+
+    const dupDupRef = await callTool('canvas_batch', {
+      boardId: inkBoardId,
+      operations: [{ op: 'duplicate_items', itemIds: [text1.id, text1.id], refs: ['c1', 'c2'] }],
+    })
+    assert.equal(dupDupRef.isError, true)
+    assert.equal(dupDupRef.structuredContent?.code, 'INVALID_ARGS')
+
+    // 7. canvas_batch no-op arrange_items does not bump revision; camera-only focusViewport suppresses board.updated
+    const events: string[] = []
+    const unsubEvents = subscribeBoardEvents(inkBoardId, (ev) => { events.push(ev.type) })
+    try {
+      const revBeforeNoop = (await loadProjectSnapshot(inkBoardId))!.revision
+      const noopBatch = await callTool('canvas_batch', {
+        boardId: inkBoardId,
+        operations: [{ op: 'arrange_items', itemIds: [text1.id], mode: 'row' }],
+      })
+      assert.equal(noopBatch.isError, undefined)
+      assert.equal((await loadProjectSnapshot(inkBoardId))!.revision, revBeforeNoop)
+
+      const camBatch = await callTool('canvas_batch', {
+        boardId: inkBoardId,
+        operations: [{ op: 'arrange_items', itemIds: [text1.id], mode: 'row' }],
+        focusViewport: { mode: 'camera', camera: { x: 123, y: 45, scale: 1.5 } },
+      })
+      assert.equal(camBatch.isError, undefined)
+      assert.equal((await loadProjectSnapshot(inkBoardId))!.revision, revBeforeNoop + 1)
+      assert.deepEqual(events, ['board.viewport'])
+    } finally {
+      unsubEvents()
+    }
+
+    // 8. canvas_cancel_job accepts board URL and removes placeholder by default
+    const genBoardId = String((await callTool('canvas_create_board', { name: 'Cancel URL Board' })).structuredContent?.boardId)
+    const fakeJob = jobs.create('image', 'Cancel test', [], undefined, undefined, {
+      kind: 'canvas',
+      projectId: genBoardId,
+      placeholderId: 'cancel-slot-1',
+      source: 'local',
+      origin: 'mcp',
+    })
+    await mutateProjectSnapshot(genBoardId, (raw) => {
+      const base = (raw as Record<string, unknown> | null) ?? {}
+      return {
+        version: 1,
+        items: [],
+        camera: { x: 0, y: 0, scale: 1 },
+        ...base,
+        pending: [{ id: 'cancel-slot-1', jobId: fakeJob.id, kind: 'image', x: 0, y: 0, w: 300, h: 300, status: 'loading' }],
+      }
+    })
+    try {
+      const cancelUrlRes = await callTool('canvas_cancel_job', {
+        jobId: fakeJob.id,
+        boardId: `http://127.0.0.1:8787/?project=${genBoardId}`,
+      })
+      assert.equal(cancelUrlRes.isError, undefined)
+      assert.equal(cancelUrlRes.structuredContent?.cancelled, true)
+      const afterCancel = await callTool('canvas_get_board', { boardId: genBoardId })
+      assert.equal((afterCancel.structuredContent?.pending as unknown[]).length, 0)
+    } finally {
+      jobs.remove(fakeJob.id)
+    }
   })
 })

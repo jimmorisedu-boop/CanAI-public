@@ -987,3 +987,46 @@ test('retries external sync automatically after a transient loadProject error on
 
   await handle.dispose()
 })
+
+test('board.viewport fit waits for in-flight board.updated loadProject before fitting items', async () => {
+  const f = liveFixture()
+  f.store.setContainerSize(1000, 800)
+  let releaseSecondLoad!: () => void
+  let loadCount = 0
+  const baseLoad = f.deps.loadProject
+  f.deps.loadProject = async (id) => {
+    loadCount += 1
+    if (loadCount === 2) {
+      await new Promise<void>((resolve) => { releaseSecondLoad = resolve })
+    }
+    return baseLoad(id)
+  }
+
+  const handle = await initProjectSync(f.store, 'board-fit-race', undefined, undefined, f.deps)
+  assert.equal(loadCount, 1)
+
+  f.setServerState({
+    version: 1,
+    items: [
+      { id: 'existing-1', kind: 'text', text: 'Initial', x: 10, y: 20, w: 120, h: 60 },
+      { id: 'far-new-item', kind: 'text', text: 'Far away', x: 3000, y: 2000, w: 400, h: 300 },
+    ],
+    camera: { x: 0, y: 0, scale: 1 },
+  }, 4)
+
+  f.emit({ type: 'board.updated', revision: 4, writer: 'mcp' })
+  f.emit({ type: 'board.viewport', action: { kind: 'fit' } })
+  await new Promise((resolve) => setTimeout(resolve, 15))
+
+  // Camera must not have already settled onto stale single item while revision 4 is still loading
+  const camBeforeLoad = f.store.getCamera()
+  assert.deepEqual(camBeforeLoad, { x: 150, y: 250, scale: 1.5 })
+
+  releaseSecondLoad()
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  assert.equal(f.store.getItems().length, 2)
+  const camAfterLoad = f.store.getCamera()
+  assert.ok(camAfterLoad.scale < 0.5, `Expected zoomToFit to frame far-new-item, got scale=${camAfterLoad.scale}`)
+  await handle.dispose()
+})

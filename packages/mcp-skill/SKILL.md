@@ -5,22 +5,25 @@ description: Operate CanAI infinite-canvas boards over MCP — read local folder
 
 # CanAI Studio Playbook (External AI over MCP)
 
-Use this playbook whenever you connect to CanAI over MCP to handle local project folders, briefs, multi-shot production, visual curation, or batch board edits.
+Use this playbook whenever you connect to CanAI over MCP to handle local project folders, briefs, multi-shot production, visual curation, or batch board edits. You can also load focused sections via `canvas_get_guide({ topic })` (`core`, `briefs-media`, `storyboard-seedance`, `layout-visual-qc`, `ffmpeg-macros`, `motion-external-engines`, `sequence-export`, `full`) or resource `canai://guide/{topic}`.
 
 ## 1. Session Bootstrap & Spending Safety
 
 1. Always call `canvas_status` first to check `mockMode`, `falConfigured`, `mcpEnabled`, `mcpAllowGeneration`, and `openBoards`. (`mcpAllowGeneration` defaults to `false` until enabled in `Settings → MCP`.)
-2. Call `canvas_list_boards` and `canvas_get_board` to inspect existing boards, cards, and current UI selection (`selectedIds`).
-   - If `boardId` is omitted in board tools, CanAI targets the single open board (or single existing board). Pass an explicit `boardId` when multiple boards exist.
+2. Call `canvas_list_boards` and `canvas_get_board` to inspect existing boards, cards, current UI selection (`selectedIds`), and current UI viewport (`viewportBounds`).
+   - `boardId` accepts either a raw board ID or a CanAI board URL (`?project=<boardId>`). If `boardId` is omitted in board tools, CanAI targets the single open board (or single existing board). Pass an explicit `boardId` when multiple boards exist.
+   - Board tools return `boardUrl` — share it as a clickable link when presenting a created or updated board.
    - Whenever the user refers to **"this" / "these" / "selected" / «выделенное»**, call `canvas_get_board(selectedOnly=true)` (and optionally `canvas_render_preview(selectedOnly=true)`) to target the exact items selected on Desktop or iPad; fall back to `mark` group numbers or pinned `assets` if `selectedIds` is empty.
+   - Whenever the user refers to **"what's on screen" / "this view" / «то, что на экране»**, pass `viewportOnly=true` to `canvas_get_board` or `canvas_render_preview`.
 3. **Never start paid AI generations (`canvas_generate`) or paid macros (`canvas_run_macro`) without explicit user confirmation** unless `mockMode` is `true`.
 4. Before any `canvas_generate` call, inspect `canvas_list_models` for exact `id`, parameter schema (`params`), `englishPromptOnly`, and reference limits (`maxImageRefs`, `maxVideoRefs`, `maxAudioRefs`, `maxTotalRefs`).
 
-## 2. Visual Perception Honesty
+## 2. Visual Perception Honesty & Screenshot Discipline
 
 - Metadata fields (`name`, `prompt`, `text`, filenames, dimensions) are **not** visual perception.
 - Call `canvas_get_item(itemId=..., includeImage=true)` to inspect individual images in detail before critiquing or editing them.
-- Call `canvas_render_preview` to inspect board composition, spacing, overlaps, and visual hierarchy as a composite PNG.
+- Call `canvas_render_preview` to inspect board composition, spacing, overlaps, and visual hierarchy as a composite overview image (supports `format="webp"` or `"jpeg"` for lighter token usage on photo-heavy boards, and `region` crops for fine detail).
+- **Milestone screenshot discipline**: inspect at the first meaningful composition milestone and at the final result — do not take redundant full-board screenshots after every repetitive card addition. Confirm clear visual hierarchy, no clipping, no unintended overlaps, and no missing/truncated images before reporting completion.
 - Never claim to have seen an image, video frame, or slide layout unless you actually inspected it via MCP or your own multimodal tools.
 
 ## 3. Local Project Folders, Briefs & Originals
@@ -44,15 +47,17 @@ CanAI delegates local filesystem exploration, document parsing, and multi-step p
    - Pass exact `referenceItemIds` in `canvas_generate` and cite them in `prompt` using `@1`, `@2` matching the exact order of `referenceItemIds`. Keep confirmed product/packshot references in the shots that need them.
 3. Place and group generated frames cleanly with `canvas_arrange_items` (`mode="row"` or `"grid"`, `gap=32..48`) and verify the final board with `canvas_render_preview`.
 
-## 5. Board Organization, Coordinates & Live UI Sync
+## 5. Board Organization, Atomic Batches, Coordinates & Versions
 
 - World coordinates `(x, y, w, h)` use world units where `+x` goes right and `+y` goes down.
-- Always call `canvas_get_board` to inspect existing `items`, `pending` placeholders, `bounds`, and `freeRegions` (`rightOfBoard`, `belowBoard`) before choosing explicit coordinates.
+- Always call `canvas_get_board` to inspect existing `items`, `pending` placeholders, `bounds`, `freeRegions` (`rightOfBoard`, `belowBoard`), and `viewportBounds` before choosing explicit coordinates (or pass `viewportOnly=true` to inspect the active screen).
+- Prefer **`canvas_batch`** whenever adding or editing multiple cards, media items, arrangements, and pins together: all operations run inside a single atomic board transaction with `$ref` cross-references (`ref: "hero"`, `nearItemId: "$hero"`), optional `focusViewport` + `includePreview`, and full rollback + disk cleanup on failure.
 - Omit `x` and `y` (or pass `nearItemId`) in `canvas_add_text`, `canvas_add_media`, `canvas_add_link`, and `canvas_generate` to let CanAI pick an overlap-free spot automatically.
-- All placement, generation, arrangement, duplication, archive-restore, and move tools (`canvas_add_*`, `canvas_generate`, `canvas_arrange_items`, `canvas_duplicate_items`, `canvas_restore_archived`, `canvas_update_items`) prevent overlapping occupied items and pending placeholders by default, returning `adjustedPosition`, `adjustedOffset`, or `adjustedItems` if coordinates were shifted. Pass `allowOverlap=true` only when intentional stacking/layering is desired.
+- All placement, generation, arrangement, duplication, archive-restore, and move tools (`canvas_add_*`, `canvas_batch`, `canvas_generate`, `canvas_arrange_items`, `canvas_duplicate_items`, `canvas_restore_archived`, `canvas_update_items`) prevent overlapping occupied items and pending placeholders by default, returning `adjustedPosition`, `adjustedOffset`, or `adjustedItems` if coordinates were shifted. Pass `allowOverlap=true` only when intentional stacking/layering is desired.
 - Use `canvas_update_items` for atomic batch moves, resizes, rotations, text edits, `fontSize`, `name`, `mark` (export group numbers `1..999`), or `muted`.
 - Use `canvas_arrange_items` for clean `grid`, `row`, `column`, or edge/center alignment, and `canvas_reorder_items` for z-order (`front`, `back`, `forward`, `backward`).
 - Prefer `canvas_delete_items(mode="archive")` over permanent deletion so items remain recoverable in CanAI's Archive (or restore them via `canvas_restore_archived`).
+- For whole-board checkpoints or rollback after major edits, use `canvas_list_versions` and `canvas_restore_version` (creates a restored board copy without overwriting the active board).
 - Every mutation syncs live to open Desktop and LAN iPad canvases via SSE. Finish major layout changes with `canvas_focus_viewport(mode="fit" | "reveal")` and `canvas_render_preview` so the user immediately sees the result.
 
 ## 6. Free Local FFmpeg Media Tools & Macros

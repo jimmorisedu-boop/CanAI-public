@@ -5,31 +5,33 @@ import { loadProjectSnapshot, mutateProjectSnapshot } from '../projects.js'
 import { assertPublicLinkUrlSyntax } from '../safeRemote.js'
 import {
   assertValidSnapshot,
-  boxesOverlap,
-  computeArrangement,
-  computeBounds,
-  estimateTextBox,
-  findNearestFreeOffset,
   finiteNumber,
   ingestMediaToStorage,
   isRecord,
-  itemAabb,
   normalizeSnapshot,
   placeNearOrFree,
   resolveBoard,
-  toObstacleBox,
   unlinkMediaUrls,
-  type ArrangeMode,
-  type ObstacleBox,
   type PlacementAdjustment,
 } from './boardHelpers.js'
+import {
+  mutateAddPreparedLink,
+  mutateAddPreparedMedia,
+  mutateAddText,
+  mutateArrangeItems,
+  mutateDeleteItems,
+  mutateDuplicateItems,
+  mutateManagePins,
+  mutateReorderItems,
+  mutateRestoreArchived,
+  mutateUpdateItems,
+  validateAddMediaGeometry,
+  validateAddTextInput,
+  validateManagePinsInput,
+  validateUpdateItemsInput,
+  type AdjustedItemPosition,
+} from './canvasMutations.js'
 import { jsonTextResult, McpToolError, type RegisteredMcpTool } from './types.js'
-
-const ARRANGE_MODES = new Set<ArrangeMode>([
-  'grid', 'row', 'column',
-  'align-left', 'align-center-x', 'align-right',
-  'align-top', 'align-center-y', 'align-bottom',
-])
 
 function derivedItemName(rawName: unknown, suffix: string): string {
   const base = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : 'clip'
@@ -63,21 +65,19 @@ export const canvasTools: RegisteredMcpTool[] = [
       },
     },
     handler: async (args) => {
-      if (typeof args.text !== 'string' || !args.text.trim()) throw new McpToolError('text must be non-empty')
-      if (args.text.length > 50_000) throw new McpToolError('text exceeds 50000 characters limit')
-      if (args.w !== undefined) {
-        const rawW = finiteNumber(args.w)
-        if (rawW === undefined || rawW <= 0 || rawW > 50_000) throw new McpToolError('w must be between 0 and 50000')
-      }
-      if (args.h !== undefined) {
-        const rawH = finiteNumber(args.h)
-        if (rawH === undefined || rawH <= 0 || rawH > 50_000) throw new McpToolError('h must be between 0 and 50000')
-      }
+      validateAddTextInput({
+        text: args.text,
+        x: args.x,
+        y: args.y,
+        w: args.w,
+        h: args.h,
+        fontSize: args.fontSize,
+        name: args.name,
+        mark: args.mark,
+        nearItemId: args.nearItemId,
+        allowOverlap: args.allowOverlap,
+      })
       const board = await resolveBoard(args.boardId)
-      const fontSize = Math.max(8, Math.min(200, finiteNumber(args.fontSize) ?? 15))
-      const box = estimateTextBox(args.text, finiteNumber(args.w) ?? 280, fontSize)
-      const w = finiteNumber(args.w) ? Math.max(40, Number(args.w)) : box.w
-      const h = finiteNumber(args.h) ? Math.max(30, Number(args.h)) : box.h
       const id = randomUUID()
       let created: Record<string, unknown> | null = null
       let adjustedPosition: PlacementAdjustment | undefined
@@ -86,31 +86,25 @@ export const canvasTools: RegisteredMcpTool[] = [
         created = null
         adjustedPosition = undefined
         const snap = normalizeSnapshot(raw)
-        const pos = placeNearOrFree([...snap.items, ...snap.pending], { width: w, height: h }, {
-          x: finiteNumber(args.x),
-          y: finiteNumber(args.y),
-          nearItemId: typeof args.nearItemId === 'string' ? args.nearItemId : undefined,
-          allowOverlap: args.allowOverlap === true,
-        })
-        adjustedPosition = pos.adjusted
-        created = {
+        const res = mutateAddText(snap, {
           id,
-          kind: 'text',
-          x: pos.x,
-          y: pos.y,
-          w,
-          h,
           text: args.text,
-          fontSize,
-          name: typeof args.name === 'string' && args.name.trim() ? args.name.trim().slice(0, 200) : 'text',
-          ...(finiteNumber(args.mark) !== undefined ? { mark: Math.max(1, Math.min(999, Math.round(Number(args.mark)))) } : {}),
-        }
-        snap.items.push(created)
-        assertValidSnapshot(snap)
+          x: args.x,
+          y: args.y,
+          w: args.w,
+          h: args.h,
+          fontSize: args.fontSize,
+          name: args.name,
+          mark: args.mark,
+          nearItemId: args.nearItemId,
+          allowOverlap: args.allowOverlap,
+        })
+        created = res.item
+        adjustedPosition = res.adjustedPosition
         return snap
       }, 'mcp')
 
-      if (outcome !== 'saved' || !created) throw new McpToolError('Could not save text card to board')
+      if (outcome !== 'saved' || !created) throw new McpToolError('Could not save text card to board', 'INTERNAL_ERROR')
       return jsonTextResult({ boardId: board.projectId, item: created, ...(adjustedPosition ? { adjustedPosition } : {}) })
     },
   },
@@ -141,17 +135,12 @@ export const canvasTools: RegisteredMcpTool[] = [
       },
     },
     handler: async (args) => {
-      if (args.w !== undefined) {
-        const rawW = finiteNumber(args.w)
-        if (rawW === undefined || rawW <= 0 || rawW > 50_000) throw new McpToolError('w must be between 0 and 50000')
-      }
-      if (args.h !== undefined) {
-        const rawH = finiteNumber(args.h)
-        if (rawH === undefined || rawH <= 0 || rawH > 50_000) throw new McpToolError('h must be between 0 and 50000')
-      }
-      if ((finiteNumber(args.x) !== undefined) !== (finiteNumber(args.y) !== undefined)) {
-        throw new McpToolError('Provide both x and y coordinates, or omit both')
-      }
+      validateAddMediaGeometry({
+        x: args.x,
+        y: args.y,
+        w: args.w,
+        h: args.h,
+      })
       const board = await resolveBoard(args.boardId)
       const media = await ingestMediaToStorage({
         filePath: typeof args.filePath === 'string' ? args.filePath : undefined,
@@ -160,15 +149,6 @@ export const canvasTools: RegisteredMcpTool[] = [
         mimeType: typeof args.mimeType === 'string' ? args.mimeType : undefined,
         mediaSrc: typeof args.mediaSrc === 'string' ? args.mediaSrc : undefined,
       })
-
-      const defaultW = media.kind === 'audio' ? 320 : 440
-      const ratio = media.naturalWidth && media.naturalHeight && media.naturalWidth > 0
-        ? media.naturalHeight / media.naturalWidth
-        : (media.kind === 'audio' ? 96 / 320 : 1)
-      const w = finiteNumber(args.w) ? Math.max(40, Number(args.w)) : defaultW
-      const h = finiteNumber(args.h)
-        ? Math.max(30, Number(args.h))
-        : (media.kind === 'audio' ? 96 : Math.max(40, Math.round(w * ratio)))
 
       const id = randomUUID()
       let created: Record<string, unknown> | null = null
@@ -179,30 +159,19 @@ export const canvasTools: RegisteredMcpTool[] = [
           created = null
           adjustedPosition = undefined
           const snap = normalizeSnapshot(raw)
-          const pos = placeNearOrFree([...snap.items, ...snap.pending], { width: w, height: h }, {
-            x: finiteNumber(args.x),
-            y: finiteNumber(args.y),
-            nearItemId: typeof args.nearItemId === 'string' ? args.nearItemId : undefined,
-            allowOverlap: args.allowOverlap === true,
-          })
-          adjustedPosition = pos.adjusted
-          created = {
+          const res = mutateAddPreparedMedia(snap, media, {
             id,
-            kind: media.kind,
-            x: pos.x,
-            y: pos.y,
-            w,
-            h,
-            src: media.src,
-            mime: media.mime,
-            name: typeof args.name === 'string' && args.name.trim() ? args.name.trim().slice(0, 200) : media.kind,
-            ...(media.naturalWidth ? { naturalWidth: media.naturalWidth } : {}),
-            ...(media.naturalHeight ? { naturalHeight: media.naturalHeight } : {}),
-            ...(media.duration !== undefined ? { duration: media.duration } : {}),
-            ...(finiteNumber(args.mark) !== undefined ? { mark: Math.max(1, Math.min(999, Math.round(Number(args.mark)))) } : {}),
-          }
-          snap.items.push(created)
-          assertValidSnapshot(snap)
+            x: args.x,
+            y: args.y,
+            w: args.w,
+            h: args.h,
+            name: args.name,
+            mark: args.mark,
+            nearItemId: args.nearItemId,
+            allowOverlap: args.allowOverlap,
+          })
+          created = res.item
+          adjustedPosition = res.adjustedPosition
           return snap
         }, 'mcp')
       } catch (error) {
@@ -212,7 +181,7 @@ export const canvasTools: RegisteredMcpTool[] = [
 
       if (outcome !== 'saved' || !created) {
         if (media.createdOnDisk) await unlinkMediaUrls([media.src])
-        throw new McpToolError('Could not place media onto board')
+        throw new McpToolError('Could not place media onto board', 'INTERNAL_ERROR')
       }
       scheduleMediaSort()
       return jsonTextResult({ boardId: board.projectId, item: created, ...(adjustedPosition ? { adjustedPosition } : {}) })
@@ -239,20 +208,20 @@ export const canvasTools: RegisteredMcpTool[] = [
       },
     },
     handler: async (args, ctx) => {
-      if (typeof args.url !== 'string' || !args.url.trim()) throw new McpToolError('url is required')
+      if (typeof args.url !== 'string' || !args.url.trim()) throw new McpToolError('url is required', 'INVALID_ARGS')
       let parsed: URL
       try {
         parsed = new URL(args.url.trim())
       } catch {
-        throw new McpToolError('Invalid URL')
+        throw new McpToolError('Invalid URL', 'INVALID_ARGS')
       }
       try {
         assertPublicLinkUrlSyntax(parsed)
       } catch (error) {
-        throw new McpToolError(error instanceof Error ? error.message : 'Only public http/https URLs without embedded credentials are allowed')
+        throw new McpToolError(error instanceof Error ? error.message : 'Only public http/https URLs without embedded credentials are allowed', 'INVALID_ARGS')
       }
       if ((finiteNumber(args.x) !== undefined) !== (finiteNumber(args.y) !== undefined)) {
-        throw new McpToolError('Provide both x and y coordinates, or omit both')
+        throw new McpToolError('Provide both x and y coordinates, or omit both', 'INVALID_ARGS')
       }
       const board = await resolveBoard(args.boardId)
       let linkPayload: Record<string, unknown> = {
@@ -277,27 +246,24 @@ export const canvasTools: RegisteredMcpTool[] = [
         }
       }
       const id = randomUUID()
-      const w = 320
-      const h = 240
       let created: Record<string, unknown> | null = null
       let adjustedPosition: PlacementAdjustment | undefined
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
         created = null
         adjustedPosition = undefined
         const snap = normalizeSnapshot(raw)
-        const pos = placeNearOrFree([...snap.items, ...snap.pending], { width: w, height: h }, {
-          x: finiteNumber(args.x),
-          y: finiteNumber(args.y),
-          nearItemId: typeof args.nearItemId === 'string' ? args.nearItemId : undefined,
-          allowOverlap: args.allowOverlap === true,
+        const res = mutateAddPreparedLink(snap, linkPayload, {
+          id,
+          x: args.x,
+          y: args.y,
+          nearItemId: args.nearItemId,
+          allowOverlap: args.allowOverlap,
         })
-        adjustedPosition = pos.adjusted
-        created = { id, kind: 'link', x: pos.x, y: pos.y, w, h, link: linkPayload }
-        snap.items.push(created)
-        assertValidSnapshot(snap)
+        created = res.item
+        adjustedPosition = res.adjustedPosition
         return snap
       }, 'mcp')
-      if (outcome !== 'saved' || !created) throw new McpToolError('Could not save link card to board')
+      if (outcome !== 'saved' || !created) throw new McpToolError('Could not save link card to board', 'INTERNAL_ERROR')
       return jsonTextResult({ boardId: board.projectId, item: created, ...(adjustedPosition ? { adjustedPosition } : {}) })
     },
   },
@@ -339,266 +305,26 @@ export const canvasTools: RegisteredMcpTool[] = [
       annotations: { idempotentHint: true },
     },
     handler: async (args) => {
-      if (!Array.isArray(args.updates) || args.updates.length === 0) throw new McpToolError('updates array must be non-empty')
-      for (const rawPatch of args.updates as unknown[]) {
-        if (!isRecord(rawPatch)) continue
-        if (rawPatch.w !== undefined) {
-          const wVal = finiteNumber(rawPatch.w)
-          if (wVal === undefined || wVal < 1 || wVal > 50_000) throw new McpToolError('w must be between 1 and 50000')
-        }
-        if (rawPatch.h !== undefined) {
-          const hVal = finiteNumber(rawPatch.h)
-          if (hVal === undefined || hVal < 1 || hVal > 50_000) throw new McpToolError('h must be between 1 and 50000')
-        }
-        if (rawPatch.fontSize !== undefined) {
-          const fsVal = finiteNumber(rawPatch.fontSize)
-          if (fsVal === undefined || fsVal <= 0 || fsVal > 200) throw new McpToolError('fontSize must be between 1 and 200')
-        }
-        if (typeof rawPatch.text === 'string' && rawPatch.text.length > 50_000) {
-          throw new McpToolError('text exceeds 50000 characters limit')
-        }
-      }
+      validateUpdateItemsInput({ updates: args.updates, allowOverlap: args.allowOverlap })
       const board = await resolveBoard(args.boardId)
-      const updatedSet = new Set<string>()
-      const missingSet = new Set<string>()
-      const ignoredFields: Array<{ itemId: string; fields: string[] }> = []
-      const adjustedItems: Array<{
-        itemId: string
-        requested: { x: number; y: number }
-        placed: { x: number; y: number }
-        overlappedIds: string[]
-      }> = []
+      let result: ReturnType<typeof mutateUpdateItems> | null = null
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
-        updatedSet.clear()
-        missingSet.clear()
-        ignoredFields.length = 0
-        adjustedItems.length = 0
+        result = null
         const snap = normalizeSnapshot(raw)
-        const byId = new Map(snap.items.map((item) => [String(item.id), item]))
-        const beforeState = new Map(
-          snap.items.map((item) => [
-            String(item.id),
-            {
-              x: Number(item.x) || 0,
-              y: Number(item.y) || 0,
-              w: Number(item.w) || 0,
-              h: Number(item.h) || 0,
-              rotation: Number(item.rotation) || 0,
-              box: itemAabb(item),
-            },
-          ]),
-        )
-        const beforeOverlapSigs = new Map<string, Set<string>>()
-        if (args.allowOverlap !== true) {
-          const allPreObstacles = [
-            ...snap.items.map((item) => ({
-              id: String(item.id),
-              key: `item:${String(item.id)}`,
-              box: beforeState.get(String(item.id))!.box,
-            })),
-            ...snap.pending.map((p, idx) => ({
-              id: undefined as string | undefined,
-              key: `pending:${typeof p.id === 'string' && p.id ? p.id : idx}`,
-              box: itemAabb(p),
-            })),
-          ]
-          for (const item of snap.items) {
-            const id = String(item.id)
-            const b = beforeState.get(id)!.box
-            const keys = new Set<string>()
-            for (const obs of allPreObstacles) {
-              if (obs.id === id) continue
-              if (boxesOverlap(b, obs.box)) keys.add(obs.key)
-            }
-            beforeOverlapSigs.set(id, keys)
-          }
-        }
-
-        for (const rawPatch of args.updates as unknown[]) {
-          if (!isRecord(rawPatch) || typeof rawPatch.itemId !== 'string') continue
-          const target = byId.get(rawPatch.itemId)
-          if (!target) {
-            missingSet.add(rawPatch.itemId)
-            continue
-          }
-          let applied = false
-          const ignored: string[] = []
-          const nextX = finiteNumber(rawPatch.x)
-          if (nextX !== undefined && target.x !== nextX) { target.x = nextX; applied = true }
-          const nextY = finiteNumber(rawPatch.y)
-          if (nextY !== undefined && target.y !== nextY) { target.y = nextY; applied = true }
-          const nextW = finiteNumber(rawPatch.w)
-          if (nextW !== undefined && target.w !== nextW) { target.w = nextW; applied = true }
-          const nextH = finiteNumber(rawPatch.h)
-          if (nextH !== undefined && target.h !== nextH) { target.h = nextH; applied = true }
-          const nextRot = finiteNumber(rawPatch.rotation)
-          if (nextRot !== undefined && (target.rotation ?? 0) !== nextRot) { target.rotation = nextRot; applied = true }
-          if (typeof rawPatch.text === 'string') {
-            if (target.kind === 'text') {
-              if (target.text !== rawPatch.text) { target.text = rawPatch.text; applied = true }
-            } else {
-              ignored.push('text')
-            }
-          }
-          const nextFontSize = finiteNumber(rawPatch.fontSize)
-          if (nextFontSize !== undefined) {
-            if (target.kind === 'text') {
-              const clamped = Math.max(8, Math.min(200, nextFontSize))
-              if (target.fontSize !== clamped) { target.fontSize = clamped; applied = true }
-            } else {
-              ignored.push('fontSize')
-            }
-          }
-          if (typeof rawPatch.name === 'string') {
-            const clampedName = rawPatch.name.slice(0, 200)
-            if (target.name !== clampedName) { target.name = clampedName; applied = true }
-          }
-          if (rawPatch.mark === null) {
-            if (target.mark !== undefined) { delete target.mark; applied = true }
-          } else {
-            const nextMarkRaw = finiteNumber(rawPatch.mark)
-            if (nextMarkRaw !== undefined) {
-              const clampedMark = Math.max(1, Math.min(999, Math.round(nextMarkRaw)))
-              if (target.mark !== clampedMark) { target.mark = clampedMark; applied = true }
-            }
-          }
-          if (typeof rawPatch.muted === 'boolean') {
-            if (target.kind === 'video' || target.kind === 'audio') {
-              if (Boolean(target.muted) !== rawPatch.muted) { target.muted = rawPatch.muted; applied = true }
-            } else {
-              ignored.push('muted')
-            }
-          }
-          if (ignored.length > 0) {
-            ignoredFields.push({ itemId: rawPatch.itemId, fields: ignored })
-          }
-          if (applied) updatedSet.add(rawPatch.itemId)
-        }
-        if (updatedSet.size === 0) return null
-
-        if (args.allowOverlap !== true) {
-          const positionChangedIds = new Set<string>()
-          const geometryOnlyChangedIds = new Set<string>()
-          const requestedPos = new Map<string, { x: number; y: number }>()
-          for (const id of updatedSet) {
-            const target = byId.get(id)
-            const prev = beforeState.get(id)
-            if (!target || !prev) continue
-            const nextX = Number(target.x) || 0
-            const nextY = Number(target.y) || 0
-            const nextW = Number(target.w) || 0
-            const nextH = Number(target.h) || 0
-            const nextRot = Number(target.rotation) || 0
-            requestedPos.set(id, { x: nextX, y: nextY })
-            if (nextX !== prev.x || nextY !== prev.y) {
-              positionChangedIds.add(id)
-            } else if (nextW !== prev.w || nextH !== prev.h || nextRot !== prev.rotation) {
-              geometryOnlyChangedIds.add(id)
-            }
-          }
-
-          const overlappedIdsByItem = new Map<string, Set<string>>()
-          const recordOverlaps = (id: string, ids: readonly string[]) => {
-            if (ids.length === 0) return
-            let set = overlappedIdsByItem.get(id)
-            if (!set) {
-              set = new Set<string>()
-              overlappedIdsByItem.set(id, set)
-            }
-            for (const oid of ids) set.add(oid)
-          }
-
-          if (positionChangedIds.size > 0) {
-            const movedItems = snap.items.filter((item) => positionChangedIds.has(String(item.id)))
-            const staticObstacles: ObstacleBox[] = [
-              ...snap.items.filter((item) => !positionChangedIds.has(String(item.id))).map(toObstacleBox),
-              ...snap.pending.map(toObstacleBox),
-            ]
-            const groupShift = findNearestFreeOffset(
-              movedItems.map((item) => itemAabb(item)),
-              staticObstacles,
-              { gap: 40, checkIndividual: true },
-            )
-            if (groupShift.shifted) {
-              for (const item of movedItems) {
-                item.x = (Number(item.x) || 0) + groupShift.dx
-                item.y = (Number(item.y) || 0) + groupShift.dy
-                recordOverlaps(String(item.id), groupShift.overlappedIds)
-              }
-            }
-            const placed: ObstacleBox[] = [...staticObstacles]
-            for (const item of movedItems) {
-              const id = String(item.id)
-              const stepShift = findNearestFreeOffset([itemAabb(item)], placed, { gap: 40 })
-              if (stepShift.shifted) {
-                item.x = (Number(item.x) || 0) + stepShift.dx
-                item.y = (Number(item.y) || 0) + stepShift.dy
-                recordOverlaps(id, stepShift.overlappedIds)
-              }
-              placed.push(toObstacleBox(item))
-            }
-          }
-
-          for (const id of geometryOnlyChangedIds) {
-            const item = byId.get(id)
-            if (!item) continue
-            const preKeys = beforeOverlapSigs.get(id) ?? new Set<string>()
-            const otherEntries = [
-              ...snap.items
-                .filter((other) => String(other.id) !== id)
-                .map((other) => ({ key: `item:${String(other.id)}`, box: toObstacleBox(other) })),
-              ...snap.pending.map((p, idx) => ({
-                key: `pending:${typeof p.id === 'string' && p.id ? p.id : idx}`,
-                box: toObstacleBox(p),
-              })),
-            ]
-            const curBox = itemAabb(item)
-            const hasNewOverlap = otherEntries.some((entry) => !preKeys.has(entry.key) && boxesOverlap(curBox, entry.box))
-            if (!hasNewOverlap) continue
-            const shift = findNearestFreeOffset(
-              [curBox],
-              otherEntries.map((entry) => entry.box),
-              { gap: 40 },
-            )
-            if (shift.shifted) {
-              item.x = (Number(item.x) || 0) + shift.dx
-              item.y = (Number(item.y) || 0) + shift.dy
-              recordOverlaps(id, shift.overlappedIds)
-            }
-          }
-
-          for (const id of updatedSet) {
-            const req = requestedPos.get(id)
-            const item = byId.get(id)
-            if (!req || !item) continue
-            const finalX = Number(item.x) || 0
-            const finalY = Number(item.y) || 0
-            if (finalX !== req.x || finalY !== req.y) {
-              adjustedItems.push({
-                itemId: id,
-                requested: req,
-                placed: { x: finalX, y: finalY },
-                overlappedIds: [...(overlappedIdsByItem.get(id) ?? [])],
-              })
-            }
-          }
-        }
-
-        assertValidSnapshot(snap)
-        return snap
+        const next = mutateUpdateItems(snap, { updates: args.updates, allowOverlap: args.allowOverlap })
+        result = next
+        return next.changed ? snap : null
       }, 'mcp')
 
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
-      const updatedIds = [...updatedSet]
-      const missingIds = [...missingSet]
-      if (updatedIds.length === 0 && missingIds.length > 0) throw new McpToolError(`No matching items found: ${missingIds.join(', ')}`)
+      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
+      const finalResult = result ?? { updatedIds: [], missingIds: [], ignoredFields: [], adjustedItems: [] as AdjustedItemPosition[] }
       return jsonTextResult({
         boardId: board.projectId,
-        updatedIds,
-        missingIds,
-        ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
-        ...(adjustedItems.length > 0 ? { adjustedItems } : {}),
+        updatedIds: finalResult.updatedIds,
+        missingIds: finalResult.missingIds,
+        ...(finalResult.ignoredFields.length > 0 ? { ignoredFields: finalResult.ignoredFields } : {}),
+        ...(finalResult.adjustedItems.length > 0 ? { adjustedItems: finalResult.adjustedItems } : {}),
       })
     },
   },
@@ -621,47 +347,28 @@ export const canvasTools: RegisteredMcpTool[] = [
     },
     handler: async (args, ctx) => {
       const itemIds = Array.isArray(args.itemIds) ? args.itemIds.filter((id): id is string => typeof id === 'string') : []
-      if (itemIds.length === 0) throw new McpToolError('itemIds must be non-empty')
-      const mode = args.mode === 'delete' ? 'delete' : 'archive'
+      if (itemIds.length === 0) throw new McpToolError('itemIds must be non-empty', 'INVALID_ARGS')
       const board = await resolveBoard(args.boardId)
-      const targetSet = new Set(itemIds)
-      const removedIds: string[] = []
-      const activeImportIds: string[] = []
+      let result: ReturnType<typeof mutateDeleteItems> | null = null
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
-        removedIds.length = 0
-        activeImportIds.length = 0
+        result = null
         const snap = normalizeSnapshot(raw)
-        const nextItems: Array<Record<string, unknown>> = []
-        for (const item of snap.items) {
-          const id = String(item.id)
-          if (!targetSet.has(id)) {
-            nextItems.push(item)
-            continue
-          }
-          removedIds.push(id)
-          if (item.kind === 'link' && isRecord(item.link) && typeof item.link.activeImportId === 'string') {
-            activeImportIds.push(item.link.activeImportId)
-          }
-          if (mode === 'archive') {
-            snap.archive = [
-              ...snap.archive.filter((entry) => entry.id !== id),
-              { ...item, archivedAt: Date.now() },
-            ]
-          }
-        }
-        if (removedIds.length === 0) return null
-        snap.items = nextItems
-        assertValidSnapshot(snap)
+        result = mutateDeleteItems(snap, { itemIds, mode: args.mode })
         return snap
       }, 'mcp')
 
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
-      if (removedIds.length === 0) throw new McpToolError('No matching items found to remove')
-      for (const importId of activeImportIds) {
+      if (outcome === 'not-found' || !result) throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
+      const deleted: ReturnType<typeof mutateDeleteItems> = result
+      for (const importId of deleted.activeImportIds) {
         await ctx.mediaImportManager?.cancel(importId).catch(() => undefined)
       }
-      return jsonTextResult({ boardId: board.projectId, mode, removedIds })
+      return jsonTextResult({
+        boardId: board.projectId,
+        mode: deleted.mode,
+        removedIds: deleted.removedIds,
+        ...(deleted.nonArchivableDeletedIds ? { nonArchivableDeletedIds: deleted.nonArchivableDeletedIds } : {}),
+      })
     },
   },
   {
@@ -682,63 +389,24 @@ export const canvasTools: RegisteredMcpTool[] = [
     },
     handler: async (args) => {
       const itemIds = Array.isArray(args.itemIds) ? args.itemIds.filter((id): id is string => typeof id === 'string') : []
-      if (itemIds.length === 0) throw new McpToolError('itemIds must be non-empty')
+      if (itemIds.length === 0) throw new McpToolError('itemIds must be non-empty', 'INVALID_ARGS')
       const board = await resolveBoard(args.boardId)
-      const targetSet = new Set(itemIds)
-      const restoredIds: string[] = []
-      const adjustedItems: Array<{
-        itemId: string
-        requested: { x: number; y: number }
-        placed: { x: number; y: number }
-        overlappedIds: string[]
-      }> = []
+      let result: ReturnType<typeof mutateRestoreArchived> | null = null
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
-        restoredIds.length = 0
-        adjustedItems.length = 0
+        result = null
         const snap = normalizeSnapshot(raw)
-        const occupied: ObstacleBox[] = [
-          ...snap.items.filter((item) => !targetSet.has(String(item.id))).map(toObstacleBox),
-          ...snap.pending.map(toObstacleBox),
-        ]
-        const nextArchive: Array<Record<string, unknown>> = []
-        for (const entry of snap.archive) {
-          const id = String(entry.id)
-          if (!targetSet.has(id)) {
-            nextArchive.push(entry)
-            continue
-          }
-          const restored = { ...entry }
-          delete restored.archivedAt
-          if (args.allowOverlap !== true) {
-            const reqX = Number(restored.x) || 0
-            const reqY = Number(restored.y) || 0
-            const shift = findNearestFreeOffset([itemAabb(restored)], occupied, { gap: 40 })
-            if (shift.shifted) {
-              const placedX = reqX + shift.dx
-              const placedY = reqY + shift.dy
-              restored.x = placedX
-              restored.y = placedY
-              adjustedItems.push({
-                itemId: id,
-                requested: { x: reqX, y: reqY },
-                placed: { x: placedX, y: placedY },
-                overlappedIds: shift.overlappedIds,
-              })
-            }
-          }
-          occupied.push(toObstacleBox(restored))
-          snap.items = [...snap.items.filter((item) => item.id !== id), restored]
-          restoredIds.push(id)
-        }
-        if (restoredIds.length === 0) return null
-        snap.archive = nextArchive
-        assertValidSnapshot(snap)
-        return snap
+        const res = mutateRestoreArchived(snap, { itemIds, allowOverlap: args.allowOverlap })
+        result = res
+        return res.restoredIds.length > 0 ? snap : null
       }, 'mcp')
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
-
-      return jsonTextResult({ boardId: board.projectId, restoredIds, ...(adjustedItems.length > 0 ? { adjustedItems } : {}) })
+      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
+      const finalRes = result ?? { restoredIds: [], adjustedItems: [] }
+      return jsonTextResult({
+        boardId: board.projectId,
+        restoredIds: finalRes.restoredIds,
+        ...(finalRes.adjustedItems.length > 0 ? { adjustedItems: finalRes.adjustedItems } : {}),
+      })
     },
   },
   {
@@ -761,83 +429,29 @@ export const canvasTools: RegisteredMcpTool[] = [
     },
     handler: async (args) => {
       const itemIds = Array.isArray(args.itemIds) ? args.itemIds.filter((id): id is string => typeof id === 'string') : []
-      const uniqueItemIds = [...new Set(itemIds)]
-      if (uniqueItemIds.length === 0) throw new McpToolError('itemIds must be non-empty')
-      const hasExplicitOffset = finiteNumber(args.offsetX) !== undefined || finiteNumber(args.offsetY) !== undefined
-      const requestedOffsetX = finiteNumber(args.offsetX) ?? 0
-      const requestedOffsetY = finiteNumber(args.offsetY) ?? 0
+      if (itemIds.length === 0) throw new McpToolError('itemIds must be non-empty', 'INVALID_ARGS')
       const board = await resolveBoard(args.boardId)
-      const created: Array<Record<string, unknown>> = []
-      let adjustedOffset: {
-        dx: number
-        dy: number
-        requestedOffset: { dx: number; dy: number }
-        overlappedIds: string[]
-      } | undefined
+      let result: ReturnType<typeof mutateDuplicateItems> | null = null
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
-        created.length = 0
-        adjustedOffset = undefined
+        result = null
         const snap = normalizeSnapshot(raw)
-        const byId = new Map(snap.items.map((item) => [String(item.id), item]))
-        const sources: Array<Record<string, unknown>> = []
-        for (const id of uniqueItemIds) {
-          const src = byId.get(id)
-          if (src) sources.push(src)
-        }
-        if (sources.length === 0) return null
-        const sourceBounds = computeBounds(sources)!
-        const dx = hasExplicitOffset ? requestedOffsetX : Math.round(sourceBounds.w + 40)
-        const dy = hasExplicitOffset ? requestedOffsetY : 0
-        const copies: Array<Record<string, unknown>> = []
-        for (const src of sources) {
-          const copy: Record<string, unknown> = {
-            ...structuredClone(src),
-            id: randomUUID(),
-            x: (Number(src.x) || 0) + dx,
-            y: (Number(src.y) || 0) + dy,
-          }
-          delete copy.externalEditSessionId
-          delete copy.sourceJobId
-          delete copy.sourceLaunch
-          delete copy.portraitApproval
-          delete copy.workspaceTextFile
-          delete copy.workspaceImageFile
-          if (isRecord(copy.link)) {
-            delete copy.link.activeImportId
-            delete copy.link.downloadedItemIds
-          }
-          copies.push(copy)
-        }
-        if (args.allowOverlap !== true) {
-          const obstacles = [...snap.items, ...snap.pending].map(toObstacleBox)
-          const shift = findNearestFreeOffset(
-            copies.map((c) => itemAabb(c)),
-            obstacles,
-            { gap: 40, checkIndividual: true },
-          )
-          if (shift.shifted) {
-            for (const copy of copies) {
-              copy.x = (Number(copy.x) || 0) + shift.dx
-              copy.y = (Number(copy.y) || 0) + shift.dy
-            }
-            adjustedOffset = {
-              dx: dx + shift.dx,
-              dy: dy + shift.dy,
-              requestedOffset: { dx, dy },
-              overlappedIds: shift.overlappedIds,
-            }
-          }
-        }
-        snap.items.push(...copies)
-        created.push(...copies)
-        assertValidSnapshot(snap)
+        result = mutateDuplicateItems(snap, {
+          itemIds,
+          offsetX: args.offsetX,
+          offsetY: args.offsetY,
+          allowOverlap: args.allowOverlap,
+        })
         return snap
       }, 'mcp')
 
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
-      if (created.length === 0) throw new McpToolError('No matching items found to duplicate')
-      return jsonTextResult({ boardId: board.projectId, created, ...(adjustedOffset ? { adjustedOffset } : {}) })
+      if (outcome === 'not-found' || !result) throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
+      const duplicated: ReturnType<typeof mutateDuplicateItems> = result
+      return jsonTextResult({
+        boardId: board.projectId,
+        created: duplicated.created,
+        ...(duplicated.adjustedOffset ? { adjustedOffset: duplicated.adjustedOffset } : {}),
+      })
     },
   },
   {
@@ -866,89 +480,33 @@ export const canvasTools: RegisteredMcpTool[] = [
       annotations: { idempotentHint: true },
     },
     handler: async (args) => {
-      const mode = args.mode as ArrangeMode
-      if (!ARRANGE_MODES.has(mode)) throw new McpToolError('Invalid arrange mode')
       const board = await resolveBoard(args.boardId)
-      const requestedIds = Array.isArray(args.itemIds)
-        ? args.itemIds.filter((id): id is string => typeof id === 'string')
-        : null
-      let arranged: Array<{ id: string; x: number; y: number }> = []
-      let adjustedOffset: { dx: number; dy: number; overlappedIds: string[] } | undefined
+      let result: ReturnType<typeof mutateArrangeItems> | null = null
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
-        arranged = []
-        adjustedOffset = undefined
+        result = null
         const snap = normalizeSnapshot(raw)
-        const byId = new Map(snap.items.map((item) => [String(item.id), item]))
-        let targets: Array<Record<string, unknown>>
-        if (requestedIds && requestedIds.length > 0) {
-          const seenIds = new Set<string>()
-          targets = []
-          for (const reqId of requestedIds) {
-            if (seenIds.has(reqId)) continue
-            const found = byId.get(reqId)
-            if (found) {
-              seenIds.add(reqId)
-              targets.push(found)
-            }
-          }
-        } else {
-          targets = snap.items
-        }
-        if (targets.length === 0) return null
-        const gapArg = finiteNumber(args.gap)
-        arranged = computeArrangement(targets, mode, {
-          columns: finiteNumber(args.columns),
-          gap: gapArg,
-          anchorX: finiteNumber(args.anchorX),
-          anchorY: finiteNumber(args.anchorY),
+        const next = mutateArrangeItems(snap, {
+          itemIds: args.itemIds,
+          mode: args.mode,
+          columns: args.columns,
+          gap: args.gap,
+          anchorX: args.anchorX,
+          anchorY: args.anchorY,
+          allowOverlap: args.allowOverlap,
         })
-        if (args.allowOverlap !== true) {
-          const targetIdSet = new Set(targets.map((t) => String(t.id)))
-          const obstacles = [
-            ...snap.items.filter((i) => !targetIdSet.has(String(i.id))).map(toObstacleBox),
-            ...snap.pending.map(toObstacleBox),
-          ]
-          if (obstacles.length > 0) {
-            const arrangedAabbs = arranged.map((entry) => {
-              const src = byId.get(entry.id)!
-              return itemAabb({ ...src, x: entry.x, y: entry.y })
-            })
-            const isAlign = mode.startsWith('align-')
-            const avoidGap = isAlign ? 40 : Math.max(gapArg ?? 32, 40)
-            const shift = findNearestFreeOffset(arrangedAabbs, obstacles, {
-              gap: avoidGap,
-              checkIndividual: isAlign,
-            })
-            if (shift.shifted) {
-              arranged = arranged.map((entry) => ({
-                id: entry.id,
-                x: entry.x + shift.dx,
-                y: entry.y + shift.dy,
-              }))
-              adjustedOffset = {
-                dx: shift.dx,
-                dy: shift.dy,
-                overlappedIds: shift.overlappedIds,
-              }
-            }
-          }
-        }
-        const patchById = new Map(arranged.map((entry) => [entry.id, entry]))
-        for (const item of snap.items) {
-          const patch = patchById.get(String(item.id))
-          if (patch) {
-            item.x = patch.x
-            item.y = patch.y
-          }
-        }
-        assertValidSnapshot(snap)
-        return snap
+        result = next
+        return next.changed ? snap : null
       }, 'mcp')
 
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
-      if (arranged.length === 0) throw new McpToolError('No matching items found to arrange')
-      return jsonTextResult({ boardId: board.projectId, mode, arranged, ...(adjustedOffset ? { adjustedOffset } : {}) })
+      if (outcome === 'not-found' || !result) throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
+      const arrangedRes: ReturnType<typeof mutateArrangeItems> = result
+      return jsonTextResult({
+        boardId: board.projectId,
+        mode: arrangedRes.mode,
+        arranged: arrangedRes.arranged,
+        ...(arrangedRes.adjustedOffset ? { adjustedOffset: arrangedRes.adjustedOffset } : {}),
+      })
     },
   },
   {
@@ -968,55 +526,19 @@ export const canvasTools: RegisteredMcpTool[] = [
       },
     },
     handler: async (args) => {
-      const itemIds = Array.isArray(args.itemIds) ? args.itemIds.filter((id): id is string => typeof id === 'string') : []
-      if (itemIds.length === 0) throw new McpToolError('itemIds must be non-empty')
-      const pos = args.position
-      if (pos !== 'front' && pos !== 'back' && pos !== 'forward' && pos !== 'backward') {
-        throw new McpToolError('position must be front, back, forward, or backward')
-      }
       const board = await resolveBoard(args.boardId)
-      const targetSet = new Set(itemIds)
-      let orderedIds: string[] = []
+      let result: ReturnType<typeof mutateReorderItems> | null = null
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
+        result = null
         const snap = normalizeSnapshot(raw)
-        const items = [...snap.items]
-        const beforeOrder = items.map((item) => String(item.id))
-        if (pos === 'front') {
-          const rest = items.filter((i) => !targetSet.has(String(i.id)))
-          const sel = items.filter((i) => targetSet.has(String(i.id)))
-          snap.items = [...rest, ...sel]
-        } else if (pos === 'back') {
-          const sel = items.filter((i) => targetSet.has(String(i.id)))
-          const rest = items.filter((i) => !targetSet.has(String(i.id)))
-          snap.items = [...sel, ...rest]
-        } else if (pos === 'forward') {
-          for (let i = items.length - 2; i >= 0; i--) {
-            if (targetSet.has(String(items[i]!.id)) && !targetSet.has(String(items[i + 1]!.id))) {
-              ;[items[i], items[i + 1]] = [items[i + 1]!, items[i]!]
-            }
-          }
-          snap.items = items
-        } else {
-          for (let i = 1; i < items.length; i++) {
-            if (targetSet.has(String(items[i]!.id)) && !targetSet.has(String(items[i - 1]!.id))) {
-              ;[items[i - 1], items[i]] = [items[i]!, items[i - 1]!]
-            }
-          }
-          snap.items = items
-        }
-        const nextOrder = snap.items.map((item) => String(item.id))
-        if (nextOrder.length === beforeOrder.length && nextOrder.every((id, idx) => id === beforeOrder[idx])) {
-          orderedIds = beforeOrder
-          return null
-        }
-        orderedIds = nextOrder
-        assertValidSnapshot(snap)
-        return snap
+        const next = mutateReorderItems(snap, { itemIds: args.itemIds, position: args.position })
+        result = next
+        return next.changed ? snap : null
       }, 'mcp')
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
-
-      return jsonTextResult({ boardId: board.projectId, position: pos, itemOrder: orderedIds })
+      if (outcome === 'not-found' || !result) throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
+      const reordered: ReturnType<typeof mutateReorderItems> = result
+      return jsonTextResult({ boardId: board.projectId, position: reordered.position, itemOrder: reordered.orderedIds })
     },
   },
   {
@@ -1038,45 +560,18 @@ export const canvasTools: RegisteredMcpTool[] = [
       annotations: { idempotentHint: true },
     },
     handler: async (args) => {
-      const action = args.action
-      const slot = finiteNumber(args.slot)
-      if (slot === undefined || !Number.isInteger(slot) || slot < 0 || slot > 7) {
-        throw new McpToolError('slot must be an integer 0..7')
-      }
-      if (action !== 'pin' && action !== 'unpin') throw new McpToolError('action must be pin or unpin')
+      validateManagePinsInput({ action: args.action, slot: args.slot, itemId: args.itemId })
       const board = await resolveBoard(args.boardId)
       let resultingAssets: Array<Record<string, unknown>> = []
 
       const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
+        resultingAssets = []
         const snap = normalizeSnapshot(raw)
-        if (action === 'unpin') {
-          if (!snap.assets.some((a) => a.slot === slot)) {
-            resultingAssets = snap.assets
-            return null
-          }
-          snap.assets = snap.assets.filter((a) => a.slot !== slot)
-        } else {
-          const itemId = typeof args.itemId === 'string' ? args.itemId.trim() : ''
-          const source = snap.items.find((i) => i.id === itemId)
-          if (!source) throw new McpToolError(`Item "${itemId}" not found on board`)
-          if (source.kind === 'link') throw new McpToolError('Link cards cannot be pinned to asset shelf')
-          const pinned: Record<string, unknown> = {
-            slot,
-            kind: source.kind,
-            ...(typeof source.src === 'string' ? { src: source.src } : {}),
-            ...(typeof source.mime === 'string' ? { mime: source.mime } : {}),
-            ...(typeof source.text === 'string' ? { text: source.text } : {}),
-            ...(typeof source.name === 'string' ? { name: source.name } : {}),
-            ...(finiteNumber(source.w) ? { width: Number(source.w) } : {}),
-            ...(finiteNumber(source.h) ? { height: Number(source.h) } : {}),
-          }
-          snap.assets = [...snap.assets.filter((a) => a.slot !== slot), pinned]
-        }
-        resultingAssets = snap.assets
-        assertValidSnapshot(snap)
-        return snap
+        const next = mutateManagePins(snap, { action: args.action, slot: args.slot, itemId: args.itemId })
+        resultingAssets = next.assets
+        return next.changed ? snap : null
       }, 'mcp')
-      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`)
+      if (outcome === 'not-found') throw new McpToolError(`Board "${board.projectId}" not found`, 'BOARD_NOT_FOUND')
 
       return jsonTextResult({ boardId: board.projectId, assets: resultingAssets })
     },
@@ -1112,14 +607,14 @@ export const canvasTools: RegisteredMcpTool[] = [
       const board = await resolveBoard(args.boardId)
       const action = args.action
       const itemId = typeof args.itemId === 'string' ? args.itemId.trim() : ''
-      if (!itemId) throw new McpToolError('itemId is required')
+      if (!itemId) throw new McpToolError('itemId is required', 'INVALID_ARGS')
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board not found')
+      if (!loaded) throw new McpToolError('Board not found', 'BOARD_NOT_FOUND')
       const snap = normalizeSnapshot(loaded.snapshot)
       const source = snap.items.find((i) => i.id === itemId)
-      if (!source || typeof source.src !== 'string') throw new McpToolError(`Media item "${itemId}" not found`)
+      if (!source || typeof source.src !== 'string') throw new McpToolError(`Media item "${itemId}" not found`, 'ITEM_NOT_FOUND')
       if (source.kind !== 'video') {
-        throw new McpToolError(`${String(action)} requires a video item (got ${String(source.kind)})`)
+        throw new McpToolError(`${String(action)} requires a video item (got ${String(source.kind)})`, 'INVALID_ARGS')
       }
 
       if (action === 'probe_video') {
@@ -1165,7 +660,7 @@ export const canvasTools: RegisteredMcpTool[] = [
           }
           if (outcome !== 'saved') {
             await unlinkMediaUrls([audio.url])
-            throw new McpToolError('Could not place extracted audio on board')
+            throw new McpToolError('Could not place extracted audio on board', 'INTERNAL_ERROR')
           }
           scheduleMediaSort()
         }
@@ -1176,7 +671,7 @@ export const canvasTools: RegisteredMcpTool[] = [
         const audioId = typeof args.audioItemId === 'string' ? args.audioItemId.trim() : ''
         const audioItem = snap.items.find((i) => i.id === audioId)
         if (!audioItem || typeof audioItem.src !== 'string' || (audioItem.kind !== 'audio' && audioItem.kind !== 'video')) {
-          throw new McpToolError(`Audio/video item "${audioId}" not found`)
+          throw new McpToolError(`Audio/video item "${audioId}" not found`, 'ITEM_NOT_FOUND')
         }
         const muxed = await muxAudio(source.src, audioItem.src)
         if (placeResult) {
@@ -1217,7 +712,7 @@ export const canvasTools: RegisteredMcpTool[] = [
           }
           if (outcome !== 'saved') {
             await unlinkMediaUrls([muxed.url])
-            throw new McpToolError('Could not place muxed video on board')
+            throw new McpToolError('Could not place muxed video on board', 'INTERNAL_ERROR')
           }
           scheduleMediaSort()
         }
@@ -1226,13 +721,13 @@ export const canvasTools: RegisteredMcpTool[] = [
 
       if (action === 'cut_video') {
         const rawSegs = Array.isArray(args.segments) ? args.segments : []
-        if (rawSegs.length > 50) throw new McpToolError('Too many segments (maximum 50)')
+        if (rawSegs.length > 50) throw new McpToolError('Too many segments (maximum 50)', 'LIMIT_EXCEEDED')
         const segments = rawSegs
           .filter(isRecord)
           .map((s) => ({ start: Number(s.start), end: Number(s.end) }))
           .filter((s) => Number.isFinite(s.start) && Number.isFinite(s.end) && s.start >= 0 && s.end > s.start)
         if (segments.length === 0 || segments.length !== rawSegs.length) {
-          throw new McpToolError('Valid segments [{ start >= 0, end > start }] required')
+          throw new McpToolError('Valid segments [{ start >= 0, end > start }] required', 'INVALID_ARGS')
         }
         const pieces = await cutVideo(source.src, segments)
         if (placeResult) {
@@ -1274,14 +769,14 @@ export const canvasTools: RegisteredMcpTool[] = [
           }
           if (outcome !== 'saved') {
             await unlinkMediaUrls(pieces.map((piece) => piece.url))
-            throw new McpToolError('Could not place cut video pieces on board')
+            throw new McpToolError('Could not place cut video pieces on board', 'INTERNAL_ERROR')
           }
           scheduleMediaSort()
         }
         return jsonTextResult({ boardId: board.projectId, pieces, placedItems: createdItems })
       }
 
-      throw new McpToolError('Unsupported canvas_media_op action')
+      throw new McpToolError('Unsupported canvas_media_op action', 'INVALID_ARGS')
     },
   },
 ]

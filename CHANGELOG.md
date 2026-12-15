@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.7
+
+- Upgraded local MCP server with atomic `canvas_batch` (with `$ref` linking,
+  rollback, disk cleanup, and `destructiveHint: true`), topic-routed playbook
+  guides (`canvas_get_guide` / `canai://guide/{topic}`), live UI `viewportOnly`
+  filtering/previews, `webp`/`jpeg` preview output, video poster & link
+  thumbnail previews, and board version backup/restore (`canvas_list_versions`,
+  `canvas_restore_version`).
+- Hardened MCP reliability and live sync: unified overlap-safe placement for
+  async MCP generation delivery, terminal error/cancel placeholder cleanup, safe
+  `ink` archival/pinning guards, strict `duplicate_items` `$ref` validation,
+  `boardUrl` support in `canvas_cancel_job` and `canvas_rename_board`, expanded
+  structured `McpErrorCode` coverage, deferred live `fit` viewport sync after
+  updates, and instant container-size viewport notifications.
+- Verified local-edition source export, packaging checks, and automated test
+  suites on Node.js 22.23.1.
+
 ## 0.1.6
 
 - Removed the redundant "Ask Assistant" dropdown button from both the

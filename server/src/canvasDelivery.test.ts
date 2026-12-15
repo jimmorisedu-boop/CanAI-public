@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BoardBusyError, deliverCanvasJob, freeSpotFor, isCanvasTarget, placedItem } from './canvasDelivery.js'
+import { BoardBusyError, deliverCanvasJob, freeSpotFor, isCanvasTarget, markMcpCanvasJobFailed, placedItem } from './canvasDelivery.js'
 import { claimBoard, resetBoardPresence, startPresenceWarmup } from './boardPresence.js'
 import type { Job } from './jobs.js'
 
@@ -188,4 +188,90 @@ test('MCP-originated async canvas delivery records writer=mcp so browser saves r
   }
   assert.ok(afterOpenMcp.items.some((entry) => entry.id === 'slot-mcp-direct' && entry.sourceJobId === 'job-mcp-open'))
   assert.equal(afterOpenMcp.pending.length, 0)
+})
+
+test('MCP deliverCanvasJob avoids overlapping item above tall portrait result and markMcpCanvasJobFailed handles errors/cancellations', async (t) => {
+  const fs = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-delivery-mcp-'))
+  const prev = process.env.CANAI_DATA_DIR
+  process.env.CANAI_DATA_DIR = dir
+  t.after(async () => {
+    if (prev === undefined) delete process.env.CANAI_DATA_DIR
+    else process.env.CANAI_DATA_DIR = prev
+    resetBoardPresence()
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
+  })
+  resetBoardPresence()
+  const { createProject, loadProjectSnapshot, saveProjectSnapshot } = await import('./projects.js')
+
+  const board = await createProject('MCP portrait overlap & error')
+  // Existing item sits right above where a bottom-anchored tall portrait result would expand upward
+  await saveProjectSnapshot(board.id, {
+    version: 1,
+    items: [{ id: 'above-item', kind: 'text', text: 'Header', x: 100, y: 0, w: 300, h: 180 }],
+    pending: [{ id: 'slot-tall', jobId: 'job-tall', x: 100, y: 220, w: 300, h: 300 }],
+    camera: { x: 0, y: 0, scale: 1 },
+  }, 0)
+
+  const tallJob = job({
+    id: 'job-tall',
+    result: { url: '/media/tall.png', mime: 'image/png', width: 500, height: 1000 },
+  })
+  assert.equal(await deliverCanvasJob(tallJob, {
+    kind: 'canvas',
+    projectId: board.id,
+    placeholderId: 'slot-tall',
+    origin: 'mcp',
+  }), true)
+
+  const afterTall = (await loadProjectSnapshot(board.id))!.snapshot as {
+    items: Array<{ id: string; x: number; y: number; w: number; h: number }>
+  }
+  const header = afterTall.items.find((i) => i.id === 'above-item')!
+  const placed = afterTall.items.find((i) => i.id === 'slot-tall')!
+  const overlaps = !(
+    header.x + header.w <= placed.x
+    || placed.x + placed.w <= header.x
+    || header.y + header.h <= placed.y
+    || placed.y + placed.h <= header.y
+  )
+  assert.equal(overlaps, false, 'Tall MCP portrait delivery must not overlap item above placeholder')
+
+  // markMcpCanvasJobFailed marks errored pending slot and removes cancelled pending slot
+  const errBoard = await createProject('MCP error states')
+  await saveProjectSnapshot(errBoard.id, {
+    version: 1,
+    items: [],
+    pending: [
+      { id: 'slot-err', jobId: 'job-err', kind: 'image', x: 0, y: 0, w: 300, h: 300, status: 'loading' },
+      { id: 'slot-cancel', jobId: 'job-cancel', kind: 'image', x: 340, y: 0, w: 300, h: 300, status: 'loading' },
+    ],
+    camera: { x: 0, y: 0, scale: 1 },
+  }, 0)
+
+  const errJob = { ...job({ id: 'job-err', status: 'error' }), error: 'Provider timeout', result: undefined }
+  assert.equal(await markMcpCanvasJobFailed(errJob, {
+    kind: 'canvas',
+    projectId: errBoard.id,
+    placeholderId: 'slot-err',
+    origin: 'mcp',
+  }), true)
+
+  const cancelJob = { ...job({ id: 'job-cancel', status: 'error' }), cancelled: true, error: 'Cancelled', result: undefined }
+  assert.equal(await markMcpCanvasJobFailed(cancelJob, {
+    kind: 'canvas',
+    projectId: errBoard.id,
+    placeholderId: 'slot-cancel',
+    origin: 'mcp',
+  }), true)
+
+  const afterFail = (await loadProjectSnapshot(errBoard.id))!.snapshot as {
+    pending: Array<{ id: string; status?: string; error?: string }>
+  }
+  assert.equal(afterFail.pending.length, 1)
+  assert.equal(afterFail.pending[0]?.id, 'slot-err')
+  assert.equal(afterFail.pending[0]?.status, 'error')
+  assert.equal(afterFail.pending[0]?.error, 'Provider timeout')
 })

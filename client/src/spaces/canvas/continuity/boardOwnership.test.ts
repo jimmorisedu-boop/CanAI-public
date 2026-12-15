@@ -1174,3 +1174,64 @@ test('полоска пассивной вкладки объясняет, гд�
   assert.match(busy, />Returning…</)
   assert.match(busy, /disabled/)
 })
+
+test('startBoardOwnership reports viewport on heartbeat/claim and debounced camera updates only when holder', async () => {
+  const sent: Array<{ action: string; argLen: number; viewport?: { x: number; y: number; w: number; h: number } }> = []
+  let currentVp: { x: number; y: number; w: number; h: number } | null = { x: 10, y: 20, w: 800, h: 600 }
+  let visible = true
+  let isMine = true
+  let onViewportChange: (() => void) | null = null
+
+  const session = startBoardOwnership('доска', () => {}, {
+    action: async (...args) => {
+      sent.push({ action: args[3], argLen: args.length, viewport: args[6] ?? undefined })
+      return { holder: isMine ? holder('me', 'Windows') : holder('other', 'iPad'), mine: isMine }
+    },
+    schedule: () => 1,
+    unschedule: () => {},
+    isVisible: () => visible,
+    owner: () => 'me',
+    lease: null,
+    channel: null,
+    subscribeVisibility: () => () => {},
+    getViewport: () => currentVp,
+    subscribeViewport: (cb) => {
+      onViewportChange = cb
+      return () => {
+        onViewportChange = null
+      }
+    },
+  })
+
+  await session.decided
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0]!.action, 'heartbeat')
+  assert.equal(sent[0]!.argLen, 7)
+  assert.deepEqual(sent[0]!.viewport, { x: 10, y: 20, w: 800, h: 600 })
+
+  // Camera pan triggers debounced 'viewport' action when holder and visible
+  currentVp = { x: 250, y: 300, w: 800, h: 600 }
+  onViewportChange?.()
+  await new Promise((resolve) => setTimeout(resolve, 680))
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1]!.action, 'viewport')
+  assert.deepEqual(sent[1]!.viewport, { x: 250, y: 300, w: 800, h: 600 })
+
+  // Duplicate identical viewport does not send again
+  onViewportChange?.()
+  await new Promise((resolve) => setTimeout(resolve, 680))
+  assert.equal(sent.length, 2)
+
+  // When hidden or no longer mine, viewport updates are suppressed
+  isMine = false
+  await session.ping()
+  currentVp = { x: 500, y: 500, w: 800, h: 600 }
+  onViewportChange?.()
+  await new Promise((resolve) => setTimeout(resolve, 680))
+  assert.equal(sent.some((entry) => entry.action === 'viewport' && entry.viewport?.x === 500), false)
+
+  visible = false
+  isMine = true
+  await session.claim()
+  session.stop()
+})

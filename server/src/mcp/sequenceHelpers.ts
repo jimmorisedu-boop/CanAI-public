@@ -55,14 +55,14 @@ export interface SequenceMediaFileEntry {
 export function assertNonNegative(value: unknown, label: string): number | undefined {
   if (value === undefined) return undefined
   const num = finiteNumber(value)
-  if (num === undefined || num < 0) throw new McpToolError(`${label} must be a non-negative number`)
+  if (num === undefined || num < 0) throw new McpToolError(`${label} must be a non-negative number`, 'INVALID_ARGS')
   return num
 }
 
 export function assertVolume(value: unknown, label: string): number | undefined {
   if (value === undefined) return undefined
   const num = finiteNumber(value)
-  if (num === undefined || num < 0 || num > 2) throw new McpToolError(`${label} must be between 0 and 2`)
+  if (num === undefined || num < 0 || num > 2) throw new McpToolError(`${label} must be between 0 and 2`, 'INVALID_ARGS')
   return num
 }
 
@@ -70,7 +70,7 @@ export function assertEvenDimension(value: unknown, label: string): number | und
   if (value === undefined) return undefined
   const num = finiteNumber(value)
   if (num === undefined || !Number.isInteger(num) || num < 16 || num > 3840 || num % 2 !== 0) {
-    throw new McpToolError(`${label} must be an even integer between 16 and 3840`)
+    throw new McpToolError(`${label} must be an even integer between 16 and 3840`, 'INVALID_ARGS')
   }
   return num
 }
@@ -82,16 +82,16 @@ async function resolveItemFile(
   label: string,
 ): Promise<{ item: Record<string, unknown>; src: string; file: string }> {
   const item = items.find((entry) => entry.id === itemId)
-  if (!item) throw new McpToolError(`${label} item "${itemId}" not found on board`)
+  if (!item) throw new McpToolError(`${label} item "${itemId}" not found on board`, 'ITEM_NOT_FOUND')
   if (typeof item.kind !== 'string' || !allowedKinds.has(item.kind)) {
-    throw new McpToolError(`${label} item "${itemId}" has unsupported kind "${String(item.kind)}"`)
+    throw new McpToolError(`${label} item "${itemId}" has unsupported kind "${String(item.kind)}"`, 'INVALID_ARGS')
   }
   if (typeof item.src !== 'string' || !isValidMediaSrc(item.src)) {
-    throw new McpToolError(`${label} item "${itemId}" does not reference valid local /media/... storage`)
+    throw new McpToolError(`${label} item "${itemId}" does not reference valid local /media/... storage`, 'MEDIA_ERROR')
   }
   const file = await mediaFilePathAsync(item.src)
   const stat = await fs.stat(file).catch(() => null)
-  if (!stat?.isFile()) throw new McpToolError(`Media file for ${label} item "${itemId}" is missing on disk`)
+  if (!stat?.isFile()) throw new McpToolError(`Media file for ${label} item "${itemId}" is missing on disk`, 'MEDIA_ERROR')
   return { item, src: item.src, file }
 }
 
@@ -100,23 +100,26 @@ export async function parseSequenceInputs(
   items: ReadonlyArray<Record<string, unknown>>,
 ): Promise<{ clips: ParsedClipArg[]; audioTracks: ParsedAudioArg[] }> {
   const rawClips = Array.isArray(args.clips) ? args.clips : []
-  if (rawClips.length === 0 || rawClips.length > MAX_ASSEMBLE_CLIPS) {
-    throw new McpToolError(`clips must contain 1 to ${MAX_ASSEMBLE_CLIPS} entries`)
+  if (rawClips.length === 0) {
+    throw new McpToolError(`clips must contain 1 to ${MAX_ASSEMBLE_CLIPS} entries`, 'INVALID_ARGS')
+  }
+  if (rawClips.length > MAX_ASSEMBLE_CLIPS) {
+    throw new McpToolError(`clips must contain 1 to ${MAX_ASSEMBLE_CLIPS} entries`, 'LIMIT_EXCEEDED')
   }
 
   const clips: ParsedClipArg[] = []
   for (const [idx, raw] of rawClips.entries()) {
     if (!isRecord(raw) || typeof raw.itemId !== 'string' || !raw.itemId.trim()) {
-      throw new McpToolError(`clips[${idx}].itemId is required`)
+      throw new McpToolError(`clips[${idx}].itemId is required`, 'INVALID_ARGS')
     }
     const itemId = raw.itemId.trim()
     const start = assertNonNegative(raw.start, `clips[${idx}].start`)
     const end = assertNonNegative(raw.end, `clips[${idx}].end`)
     if (start !== undefined && end !== undefined && end - start < MIN_CLIP_DURATION_S) {
-      throw new McpToolError(`clips[${idx}] duration (end - start) must be at least ${MIN_CLIP_DURATION_S}s`)
+      throw new McpToolError(`clips[${idx}] duration (end - start) must be at least ${MIN_CLIP_DURATION_S}s`, 'INVALID_ARGS')
     }
     if (raw.muted !== undefined && typeof raw.muted !== 'boolean') {
-      throw new McpToolError(`clips[${idx}].muted must be a boolean`)
+      throw new McpToolError(`clips[${idx}].muted must be a boolean`, 'INVALID_ARGS')
     }
     const volume = assertVolume(raw.volume, `clips[${idx}].volume`)
     const resolved = await resolveItemFile(items, itemId, new Set(['video']), 'Video clip')
@@ -124,22 +127,22 @@ export async function parseSequenceInputs(
   }
 
   const rawAudio = args.audioTracks === undefined ? [] : Array.isArray(args.audioTracks) ? args.audioTracks : null
-  if (rawAudio === null) throw new McpToolError('audioTracks must be an array')
+  if (rawAudio === null) throw new McpToolError('audioTracks must be an array', 'INVALID_ARGS')
   if (rawAudio.length > MAX_ASSEMBLE_AUDIO_TRACKS) {
-    throw new McpToolError(`audioTracks supports at most ${MAX_ASSEMBLE_AUDIO_TRACKS} tracks`)
+    throw new McpToolError(`audioTracks supports at most ${MAX_ASSEMBLE_AUDIO_TRACKS} tracks`, 'LIMIT_EXCEEDED')
   }
 
   const audioTracks: ParsedAudioArg[] = []
   for (const [idx, raw] of rawAudio.entries()) {
     if (!isRecord(raw) || typeof raw.itemId !== 'string' || !raw.itemId.trim()) {
-      throw new McpToolError(`audioTracks[${idx}].itemId is required`)
+      throw new McpToolError(`audioTracks[${idx}].itemId is required`, 'INVALID_ARGS')
     }
     const itemId = raw.itemId.trim()
     const start = assertNonNegative(raw.start, `audioTracks[${idx}].start`)
     const end = assertNonNegative(raw.end, `audioTracks[${idx}].end`)
     const offset = assertNonNegative(raw.offset, `audioTracks[${idx}].offset`)
     if (start !== undefined && end !== undefined && end - start < MIN_CLIP_DURATION_S) {
-      throw new McpToolError(`audioTracks[${idx}] duration (end - start) must be at least ${MIN_CLIP_DURATION_S}s`)
+      throw new McpToolError(`audioTracks[${idx}] duration (end - start) must be at least ${MIN_CLIP_DURATION_S}s`, 'INVALID_ARGS')
     }
     const volume = assertVolume(raw.volume, `audioTracks[${idx}].volume`)
     const resolved = await resolveItemFile(items, itemId, new Set(['audio', 'video']), 'Audio track')
@@ -177,12 +180,12 @@ export async function buildTimelineSpec(
     const probed = await probeVideoFile(clip.file).catch(() => null)
     const sourceDuration = probed?.duration ?? finiteNumber(clip.item.duration)
     if (!sourceDuration || sourceDuration < MIN_CLIP_DURATION_S) {
-      throw new McpToolError(`Video clip "${clip.itemId}" has unknown or too-short duration`)
+      throw new McpToolError(`Video clip "${clip.itemId}" has unknown or too-short duration`, 'MEDIA_ERROR')
     }
     const inSec = clip.start ?? 0
     const rawOut = clip.end ?? sourceDuration
     if (inSec >= sourceDuration || rawOut > sourceDuration + 0.05 || rawOut - inSec < MIN_CLIP_DURATION_S) {
-      throw new McpToolError(`Video clip "${clip.itemId}" trim bounds exceed source duration (${sourceDuration.toFixed(2)}s)`)
+      throw new McpToolError(`Video clip "${clip.itemId}" trim bounds exceed source duration (${sourceDuration.toFixed(2)}s)`, 'INVALID_ARGS')
     }
     const outSec = Math.min(rawOut, sourceDuration)
     const displayName = typeof clip.item.name === 'string' && clip.item.name.trim()
@@ -222,12 +225,12 @@ export async function buildTimelineSpec(
     const probed = await probeAudioFile(track.file).catch(() => null)
     const sourceDuration = (probed?.hasAudio ? probed.duration : undefined) ?? finiteNumber(track.item.duration)
     if (!sourceDuration || sourceDuration < MIN_CLIP_DURATION_S) {
-      throw new McpToolError(`Audio track "${track.itemId}" has unknown or unreadable audio duration`)
+      throw new McpToolError(`Audio track "${track.itemId}" has unknown or unreadable audio duration`, 'MEDIA_ERROR')
     }
     const inSec = track.start ?? 0
     const rawOut = track.end ?? sourceDuration
     if (inSec >= sourceDuration || rawOut > sourceDuration + 0.05 || rawOut - inSec < MIN_CLIP_DURATION_S) {
-      throw new McpToolError(`Audio track "${track.itemId}" trim bounds exceed source duration (${sourceDuration.toFixed(2)}s)`)
+      throw new McpToolError(`Audio track "${track.itemId}" trim bounds exceed source duration (${sourceDuration.toFixed(2)}s)`, 'INVALID_ARGS')
     }
     const outSec = Math.min(rawOut, sourceDuration)
     const displayName = typeof track.item.name === 'string' && track.item.name.trim()

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import sharp from 'sharp'
 import { boardBusy, boardHolder, presenceWarmingUp } from './boardPresence.js'
+import { ensurePlacedItemNoOverlap, toObstacleBox } from './canvasGeometry.js'
+import { isCanvasSnapshot } from './canvasSnapshot.js'
 import type { Job } from './jobs.js'
 import { mutateProjectSnapshot } from './projects.js'
 import { mediaFilePathAsync } from './storage.js'
@@ -116,6 +118,7 @@ export async function deliverCanvasJob(job: Job, target: CanvasJobTarget): Promi
     if (items.some((item) => item.sourceJobId === job.id)
       || archive.some((item) => item.sourceJobId === job.id)) return null
     const slot = pending.find((entry) => entry.jobId === job.id || entry.id === target.placeholderId)
+    const remainingPending = slot ? pending.filter((entry) => entry !== slot) : pending
     // Заглушки нет — но результат ОПЛАЧЕН, и терять его нельзя.
     //
     // Так бывает, когда страницу закрыли раньше, чем автосейв успел записать
@@ -123,13 +126,41 @@ export async function deliverCanvasJob(job: Job, target: CanvasJobTarget): Promi
     // Кладём рядом с тем, что уже есть: место хуже, чем задумывалось, всё
     // равно лучше исчезнувшей картинки.
     const box = slot ?? freeSpotFor([...items, ...pending], size)
+    const placed = placedItem(job, box, size)
+    if (target.origin === 'mcp') {
+      ensurePlacedItemNoOverlap(placed, box, [...items, ...remainingPending].map(toObstacleBox))
+    }
     return {
       ...snapshot,
-      items: [...items, placedItem(job, box, size)],
-      pending: slot ? pending.filter((entry) => entry !== slot) : pending,
+      items: [...items, placed],
+      pending: remainingPending,
     }
   }, target.origin === 'mcp' ? 'mcp' : 'server')
   if (outcome === 'not-found') throw new Error('Board unavailable for result delivery')
+  return outcome === 'saved'
+}
+
+export async function markMcpCanvasJobFailed(job: Job, target: CanvasJobTarget): Promise<boolean> {
+  if (target.origin !== 'mcp' || job.status !== 'error') return false
+  const outcome = await mutateProjectSnapshot(target.projectId, (raw) => {
+    const snapshot = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as SnapshotShape
+    const pending = Array.isArray(snapshot.pending) ? [...snapshot.pending] : []
+    const idx = pending.findIndex((entry) => entry.jobId === job.id || entry.id === target.placeholderId)
+    if (idx < 0) return null
+    let nextPending: Array<Record<string, unknown>>
+    if (job.cancelled) {
+      nextPending = pending.filter((_, i) => i !== idx)
+    } else {
+      const entry = pending[idx]!
+      const nextError = (job.error || 'Generation failed').slice(0, 500)
+      if (entry.status === 'error' && entry.error === nextError) return null
+      nextPending = [...pending]
+      nextPending[idx] = { ...entry, status: 'error', error: nextError }
+    }
+    const next = { ...snapshot, pending: nextPending }
+    if (!isCanvasSnapshot(next)) return null
+    return next
+  }, 'mcp')
   return outcome === 'saved'
 }
 

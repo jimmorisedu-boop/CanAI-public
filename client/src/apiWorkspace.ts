@@ -254,10 +254,11 @@ export const workspaceApi = {
     projectId: string,
     clientId: string,
     device: string,
-    action: 'claim' | 'heartbeat' | 'release',
+    action: 'claim' | 'heartbeat' | 'release' | 'viewport',
     visible = true,
     /** Занимать ли свободную доску. Вкладка браузера без замка доски только отмечается. */
     claimFree = true,
+    viewport?: { x: number; y: number; w: number; h: number } | null,
   ) =>
     post<{ holder: BoardHolder | null; mine: boolean }>('/api/board-presence', {
       project: projectId,
@@ -266,6 +267,7 @@ export const workspaceApi = {
       action,
       visible,
       ...(claimFree ? {} : { claimFree: false }),
+      ...(viewport ? { viewport } : {}),
     }),
 
   getSettings: async () => {

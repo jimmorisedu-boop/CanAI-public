@@ -86,7 +86,7 @@ export const sequenceTools: RegisteredMcpTool[] = [
     handler: async (args) => {
       const board = await resolveBoard(args.boardId)
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board snapshot not found')
+      if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
       const snap = normalizeSnapshot(loaded.snapshot)
 
       const format = (typeof args.format === 'string' ? args.format : 'mp4') as ExportFormat
@@ -94,21 +94,21 @@ export const sequenceTools: RegisteredMcpTool[] = [
       const height = assertEvenDimension(args.height, 'height')
       const fps = args.fps === undefined ? undefined : finiteNumber(args.fps)
       if (args.fps !== undefined && (fps === undefined || fps < 12 || fps > 60)) {
-        throw new McpToolError('fps must be between 12 and 60')
+        throw new McpToolError('fps must be between 12 and 60', 'INVALID_ARGS')
       }
       const fit = (args.fit ?? 'contain') as SequenceFitMode
       const audioMode = (args.audioMode ?? 'keep') as SequenceAudioMode
       const transition = (args.transition ?? 'cut') as SequenceTransitionMode
       const transitionDuration = args.transitionDuration === undefined ? 0 : finiteNumber(args.transitionDuration)
       if (transitionDuration === undefined || transitionDuration < 0 || transitionDuration > 1.5) {
-        throw new McpToolError('transitionDuration must be between 0 and 1.5 seconds')
+        throw new McpToolError('transitionDuration must be between 0 and 1.5 seconds', 'INVALID_ARGS')
       }
       const recordStartHour = args.recordStartHour === undefined ? undefined : finiteNumber(args.recordStartHour)
       if (
         args.recordStartHour !== undefined
         && (recordStartHour === undefined || !Number.isInteger(recordStartHour) || recordStartHour < 0 || recordStartHour > 23)
       ) {
-        throw new McpToolError('recordStartHour must be an integer between 0 and 23')
+        throw new McpToolError('recordStartHour must be an integer between 0 and 23', 'INVALID_ARGS')
       }
       const sequenceName = typeof args.name === 'string' && args.name.trim()
         ? args.name.trim().slice(0, 120)
@@ -147,7 +147,7 @@ export const sequenceTools: RegisteredMcpTool[] = [
             transitionDuration,
           })
         } catch (error) {
-          if (error instanceof AssembleValidationError) throw new McpToolError(error.message)
+          if (error instanceof AssembleValidationError) throw new McpToolError(error.message, 'INVALID_ARGS')
           throw error
         }
 
@@ -191,7 +191,7 @@ export const sequenceTools: RegisteredMcpTool[] = [
           }
           if (outcome !== 'saved' || !placedItem) {
             await unlinkMediaUrls([assembled.url])
-            throw new McpToolError('Could not place assembled video onto board')
+            throw new McpToolError('Could not place assembled video onto board', 'INTERNAL_ERROR')
           }
           scheduleMediaSort()
         }

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { promptSettingIssue, renderReferenceTokens } from '../../../packages/assistant-generation/contract.js'
 import { boardBusy } from '../boardPresence.js'
-import { freeSpotFor, placedItem, probeCanvasResultSize, type CanvasJobTarget } from '../canvasDelivery.js'
+import { freeSpotFor, markMcpCanvasJobFailed, placedItem, probeCanvasResultSize, type CanvasJobTarget } from '../canvasDelivery.js'
+import { ensurePlacedItemNoOverlap } from '../canvasGeometry.js'
 import { CATALOG, normalizeEndpoint } from '../catalog.js'
 import { applyRuntimeCatalogOverlay, catalogLibrary } from '../catalogLibrary.js'
 import { config } from '../config.js'
@@ -25,8 +26,7 @@ import { loadSettings } from '../settings.js'
 import { workflowStore } from '../workflows.js'
 import {
   assertValidSnapshot,
-  boxesOverlap,
-  findNearestFreeOffset,
+  extractBoardIdInput,
   finiteNumber,
   isRecord,
   itemAabb,
@@ -93,21 +93,7 @@ async function deliverMcpJob(projectId: string, jobId: string): Promise<Record<s
     const remainingPending = slot ? snap.pending.filter((entry) => entry !== slot) : snap.pending
     const box = slot ?? freeSpotFor([...snap.items, ...snap.pending], size)
     placedRecord = placedItem(job, box, size)
-    const obstacles = [...snap.items, ...remainingPending].map(toObstacleBox)
-    const placedBox = itemAabb(placedRecord)
-    if (obstacles.some((obs) => boxesOverlap(placedBox, obs))) {
-      const boxY = Number(box.y) || 0
-      const topAnchored = Number(placedRecord.y) < boxY ? { ...placedBox, y: boxY } : null
-      if (topAnchored && !obstacles.some((obs) => boxesOverlap(topAnchored, obs))) {
-        placedRecord.y = boxY
-      } else {
-        const shift = findNearestFreeOffset([placedBox], obstacles, { gap: 40 })
-        if (shift.shifted) {
-          placedRecord.x = (Number(placedRecord.x) || 0) + shift.dx
-          placedRecord.y = (Number(placedRecord.y) || 0) + shift.dy
-        }
-      }
-    }
+    ensurePlacedItemNoOverlap(placedRecord, box, [...snap.items, ...remainingPending].map(toObstacleBox))
     snap.items.push(placedRecord)
     snap.pending = remainingPending
     assertValidSnapshot(snap)
@@ -222,59 +208,59 @@ export const generationTools: RegisteredMcpTool[] = [
       annotations: { openWorldHint: true },
     },
     handler: async (args, ctx) => {
-      if (ctx.isShuttingDown()) throw new McpToolError('CanAI is shutting down; try again after restart')
+      if (ctx.isShuttingDown()) throw new McpToolError('CanAI is shutting down; try again after restart', 'SHUTTING_DOWN')
       const settings = await loadSettings()
       if (!config.mockMode && settings.mcpAllowGeneration !== true) {
-        throw new McpToolError('AI generation via MCP is disabled in CanAI Settings -> MCP')
+        throw new McpToolError('AI generation via MCP is disabled in CanAI Settings -> MCP', 'GENERATION_DISABLED')
       }
 
       const kind = args.kind as JobKind
       if (kind !== 'image' && kind !== 'video' && kind !== 'audio' && kind !== 'text') {
-        throw new McpToolError('kind must be image, video, audio, or text')
+        throw new McpToolError('kind must be image, video, audio, or text', 'INVALID_ARGS')
       }
-      if (typeof args.prompt !== 'string' || !args.prompt.trim()) throw new McpToolError('prompt is empty')
-      if (args.prompt.length > MAX_PROMPT_CHARS) throw new McpToolError(`prompt exceeds ${MAX_PROMPT_CHARS} chars`)
+      if (typeof args.prompt !== 'string' || !args.prompt.trim()) throw new McpToolError('prompt is empty', 'INVALID_ARGS')
+      if (args.prompt.length > MAX_PROMPT_CHARS) throw new McpToolError(`prompt exceeds ${MAX_PROMPT_CHARS} chars`, 'INVALID_ARGS')
       const prompt = args.prompt.trim()
       if ((finiteNumber(args.x) !== undefined) !== (finiteNumber(args.y) !== undefined)) {
-        throw new McpToolError('Provide both x and y coordinates, or omit both')
+        throw new McpToolError('Provide both x and y coordinates, or omit both', 'INVALID_ARGS')
       }
       const board = await resolveBoard(args.boardId)
       const count = Math.max(1, Math.min(4, Math.round(finiteNumber(args.count) ?? 1)))
 
       if (jobs.liveCount() + count > MAX_LIVE_JOBS) {
-        throw new McpToolError('Too many active generations — wait for current jobs to finish')
+        throw new McpToolError('Too many active generations — wait for current jobs to finish', 'LIMIT_EXCEEDED')
       }
 
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board snapshot not found')
+      if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
       const currentSnap = normalizeSnapshot(loaded.snapshot)
       if (currentSnap.pending.length + count > 200) {
-        throw new McpToolError('Too many pending items on board (limit 200)')
+        throw new McpToolError('Too many pending items on board (limit 200)', 'LIMIT_EXCEEDED')
       }
 
       const refItemIds = Array.isArray(args.referenceItemIds)
         ? args.referenceItemIds.filter((id): id is string => typeof id === 'string')
         : []
       if (refItemIds.length > 50) {
-        throw new McpToolError('Too many reference items (maximum 50)')
+        throw new McpToolError('Too many reference items (maximum 50)', 'LIMIT_EXCEEDED')
       }
       const refs: IncomingRef[] = []
       for (const refId of refItemIds) {
         const item = currentSnap.items.find((entry) => entry.id === refId)
-        if (!item) throw new McpToolError(`Reference item "${refId}" not found on board`)
+        if (!item) throw new McpToolError(`Reference item "${refId}" not found on board`, 'ITEM_NOT_FOUND')
         if (item.kind === 'text' && typeof item.text === 'string') {
-          if (item.text.length > 8000) throw new McpToolError(`Text reference "${refId}" exceeds 8000 characters`)
+          if (item.text.length > 8000) throw new McpToolError(`Text reference "${refId}" exceeds 8000 characters`, 'INVALID_ARGS')
           refs.push({ kind: 'text', text: item.text })
         } else if ((item.kind === 'image' || item.kind === 'video' || item.kind === 'audio') && typeof item.src === 'string') {
           refs.push({ kind: item.kind, src: item.src })
         } else {
-          throw new McpToolError(`Item "${refId}" (${String(item.kind)}) cannot be used as a generation reference`)
+          throw new McpToolError(`Item "${refId}" (${String(item.kind)}) cannot be used as a generation reference`, 'INVALID_ARGS')
         }
       }
 
       const rawModel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : undefined
       if (rawModel && rawModel.length > 300) {
-        throw new McpToolError('Model ID exceeds 300 characters')
+        throw new McpToolError('Model ID exceeds 300 characters', 'INVALID_ARGS')
       }
       await syncEditionModelVisibility()
       const effectiveModels = applyRuntimeCatalogOverlay(catalogLibrary.models())
@@ -283,10 +269,10 @@ export const generationTools: RegisteredMcpTool[] = [
         ? effectiveModels.find((preset) => preset.id === rawModel) ?? CATALOG.find((preset) => preset.id === rawModel)
         : undefined
       if (catalogPreset?.lifecycle === 'disabled') {
-        throw new McpToolError(`Model "${rawModel}" is disabled and cannot be used`)
+        throw new McpToolError(`Model "${rawModel}" is disabled and cannot be used`, 'INVALID_ARGS')
       }
       if (rawModel && !catalogPreset && !normalizeEndpoint(rawModel)) {
-        throw new McpToolError('Only a catalog model ID or fal.ai owner/model endpoint is allowed')
+        throw new McpToolError('Only a catalog model ID or fal.ai owner/model endpoint is allowed', 'INVALID_ARGS')
       }
       const defaultSlot = kind === 'text' ? 'assistant' : kind
       const resolvedModel = rawModel
@@ -295,23 +281,23 @@ export const generationTools: RegisteredMcpTool[] = [
         ?? (kind === 'text' ? (settings.assistantModelId || 'gemini') : undefined)
 
       const params = parseParams(args.params, false)
-      if (params === null) throw new McpToolError('Invalid generation params format')
+      if (params === null) throw new McpToolError('Invalid generation params format', 'INVALID_ARGS')
       const execErr = modelExecutionError(resolvedModel, kind, refs)
-      if (execErr) throw new McpToolError(execErr)
+      if (execErr) throw new McpToolError(execErr, 'INVALID_ARGS')
       const refErr = validateModelRefs(resolvedModel, kind, refs)
-      if (refErr) throw new McpToolError(refErr)
+      if (refErr) throw new McpToolError(refErr, 'INVALID_ARGS')
       if (!validateModelParams(resolvedModel, kind, refs, params)) {
-        throw new McpToolError('Parameters do not match the selected model')
+        throw new McpToolError('Parameters do not match the selected model', 'INVALID_ARGS')
       }
       if (kind === 'image' || kind === 'video') {
         const preset = effectiveCatalogPreset(resolvedModel, kind, refs)
         const effective = { ...Object.fromEntries((preset?.params ?? []).map((spec) => [spec.name, spec.default])), ...params }
         const issue = promptSettingIssue(prompt, effective)
-        if (issue) throw new McpToolError(issue)
+        if (issue) throw new McpToolError(issue, 'INVALID_ARGS')
         try {
           renderReferenceTokens(prompt, refs.map((r) => r.kind), null)
         } catch (error) {
-          throw new McpToolError((error as Error).message)
+          throw new McpToolError((error as Error).message, 'INVALID_ARGS')
         }
       }
 
@@ -320,7 +306,7 @@ export const generationTools: RegisteredMcpTool[] = [
         const route = await selectEditionGenerationRoute(undefined)
         generationRoute = route === 'mock' ? 'mock' : 'local'
       } catch (error) {
-        throw new McpToolError(error instanceof Error ? error.message : 'Generation route unavailable')
+        throw new McpToolError(error instanceof Error ? error.message : 'Generation route unavailable', 'INTERNAL_ERROR')
       }
 
       const modelLabel = effectiveModels.find((m) => m.id === resolvedModel)?.name
@@ -347,7 +333,7 @@ export const generationTools: RegisteredMcpTool[] = [
         }
       } catch (error) {
         for (const entry of createdJobs) jobs.remove(entry.jobId)
-        if (error instanceof JobLimitError) throw new McpToolError(error.message)
+        if (error instanceof JobLimitError) throw new McpToolError(error.message, 'LIMIT_EXCEEDED')
         throw error
       }
 
@@ -359,7 +345,7 @@ export const generationTools: RegisteredMcpTool[] = [
           adjustedPosition = undefined
           const snap = normalizeSnapshot(raw)
           if (snap.pending.length + count > 200) {
-            throw new McpToolError('Too many pending items on board (limit 200)')
+            throw new McpToolError('Too many pending items on board (limit 200)', 'LIMIT_EXCEEDED')
           }
           const firstRefId = refItemIds.length ? snap.items.find((i) => i.id === refItemIds[0])?.id : undefined
           const pos = placeNearOrFree([...snap.items, ...snap.pending], { width: stripW, height: cardH }, {
@@ -398,7 +384,7 @@ export const generationTools: RegisteredMcpTool[] = [
       }
       if (savedOutcome !== 'saved') {
         for (const entry of createdJobs) jobs.remove(entry.jobId)
-        throw new McpToolError('Could not place generation placeholders on board')
+        throw new McpToolError('Could not place generation placeholders on board', 'INTERNAL_ERROR')
       }
 
       for (let idx = 0; idx < createdJobs.length; idx += 1) {
@@ -416,7 +402,7 @@ export const generationTools: RegisteredMcpTool[] = [
             assertValidSnapshot(snap)
             return snap
           }, 'mcp').catch(() => undefined)
-          throw new McpToolError(error instanceof Error ? error.message : 'Could not enqueue generation job')
+          throw new McpToolError(error instanceof Error ? error.message : 'Could not enqueue generation job', 'INTERNAL_ERROR')
         }
       }
 
@@ -434,6 +420,13 @@ export const generationTools: RegisteredMcpTool[] = [
       const timeoutMs = Math.max(1000, Math.min(120_000, (finiteNumber(args.waitTimeoutSec) ?? 60) * 1000))
       const ids = publicJobs.map((j) => j.jobId)
       await waitForLocalJobs(ids, timeoutMs)
+
+      for (const id of ids) {
+        const job = jobs.get(id)
+        if (job && job.status === 'error' && isLocalCanvasTarget(job.target)) {
+          await markMcpCanvasJobFailed(job, job.target).catch(() => undefined)
+        }
+      }
 
       const doneIds = ids.filter((id) => jobs.get(id)?.status === 'done')
       const placedMap = doneIds.length > 0 ? await collectDeliveredItems(board.projectId, doneIds) : new Map()
@@ -491,8 +484,8 @@ export const generationTools: RegisteredMcpTool[] = [
         ...(typeof args.jobId === 'string' && args.jobId.trim() ? [args.jobId.trim()] : []),
         ...(Array.isArray(args.jobIds) ? args.jobIds.filter((v): v is string => typeof v === 'string' && v.trim().length > 0) : []),
       ]
-      if (ids.length === 0) throw new McpToolError('Provide jobId or jobIds')
-      if (ids.length > 100) throw new McpToolError('Too many job IDs (maximum 100)')
+      if (ids.length === 0) throw new McpToolError('Provide jobId or jobIds', 'INVALID_ARGS')
+      if (ids.length > 100) throw new McpToolError('Too many job IDs (maximum 100)', 'LIMIT_EXCEEDED')
       const isVisibleCanvasJob = (job: Job | undefined): job is Job =>
         Boolean(job && !job.internal && isLocalCanvasTarget(job.target))
       const waitIds = ids.filter((id) => isVisibleCanvasJob(jobs.get(id)))
@@ -540,7 +533,7 @@ export const generationTools: RegisteredMcpTool[] = [
         properties: {
           jobId: { type: 'string' },
           boardId: { type: 'string' },
-          removePlaceholder: { type: 'boolean' },
+          removePlaceholder: { type: 'boolean', description: 'Remove matching pending placeholder from the board (default true).' },
         },
         required: ['jobId'],
         additionalProperties: false,
@@ -548,21 +541,23 @@ export const generationTools: RegisteredMcpTool[] = [
     },
     handler: async (args) => {
       const jobId = typeof args.jobId === 'string' ? args.jobId.trim() : ''
-      if (!jobId) throw new McpToolError('jobId is required')
+      if (!jobId) throw new McpToolError('jobId is required', 'INVALID_ARGS')
       const existingJob = jobs.get(jobId)
       if (!existingJob || existingJob.internal || !isLocalCanvasTarget(existingJob.target)) {
-        throw new McpToolError(`Canvas generation job "${jobId}" not found`)
+        throw new McpToolError(`Canvas generation job "${jobId}" not found`, 'ITEM_NOT_FOUND')
       }
-      if (typeof args.boardId === 'string' && args.boardId.trim() && !isSafeProjectId(args.boardId.trim())) {
-        throw new McpToolError(`Invalid boardId "${args.boardId.trim()}"`)
+      const requestedBoardId = typeof args.boardId === 'string' && args.boardId.trim()
+        ? extractBoardIdInput(args.boardId)
+        : ''
+      if (requestedBoardId && !isSafeProjectId(requestedBoardId)) {
+        throw new McpToolError(`Invalid boardId "${requestedBoardId}"`, 'INVALID_ARGS')
       }
       const outcome = await cancelJobById(jobId)
-      if (outcome === 'not-found') throw new McpToolError(`Job "${jobId}" not found`)
-      if (args.removePlaceholder === true) {
+      if (outcome === 'not-found') throw new McpToolError(`Job "${jobId}" not found`, 'ITEM_NOT_FOUND')
+      if (args.removePlaceholder !== false) {
         const job = jobs.get(jobId)
-        const pid = typeof args.boardId === 'string' && args.boardId.trim()
-          ? args.boardId.trim()
-          : (job?.target?.kind === 'canvas' ? job.target.projectId : null)
+        const pid = requestedBoardId
+          || (job?.target?.kind === 'canvas' ? job.target.projectId : null)
         if (pid) {
           await mutateProjectSnapshot(pid, (raw) => {
             const snap = normalizeSnapshot(raw)
@@ -620,52 +615,52 @@ export const generationTools: RegisteredMcpTool[] = [
       annotations: { openWorldHint: true },
     },
     handler: async (args, ctx) => {
-      if (ctx.isShuttingDown()) throw new McpToolError('CanAI is shutting down; try again after restart')
+      if (ctx.isShuttingDown()) throw new McpToolError('CanAI is shutting down; try again after restart', 'SHUTTING_DOWN')
       const macroId = typeof args.macroId === 'string' ? args.macroId.trim() : ''
       const macros = await workflowStore.listMacros()
       const macro = macros.find((m) => m.id === macroId)
-      if (!macro) throw new McpToolError(`Macro "${macroId}" not found`)
+      if (!macro) throw new McpToolError(`Macro "${macroId}" not found`, 'ITEM_NOT_FOUND')
       const graph = macro.graph as unknown as MacroGraph
       if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
-        throw new McpToolError('Macro graph is empty')
+        throw new McpToolError('Macro graph is empty', 'INVALID_ARGS')
       }
       const hasGenerativeNodes = graph.nodes.some((node) => GENERATIVE_KINDS.has(node.data?.kind ?? ''))
       if (hasGenerativeNodes) {
         const settings = await loadSettings()
         if (!config.mockMode && settings.mcpAllowGeneration !== true) {
-          throw new McpToolError('AI generation via MCP is disabled in CanAI Settings -> MCP')
+          throw new McpToolError('AI generation via MCP is disabled in CanAI Settings -> MCP', 'GENERATION_DISABLED')
         }
         try {
           await selectEditionGenerationRoute(undefined)
         } catch (error) {
-          throw new McpToolError(error instanceof Error ? error.message : 'Generation route unavailable')
+          throw new McpToolError(error instanceof Error ? error.message : 'Generation route unavailable', 'INTERNAL_ERROR')
         }
       }
       const board = await resolveBoard(args.boardId)
       const loaded = await loadProjectSnapshot(board.projectId)
-      if (!loaded) throw new McpToolError('Board snapshot not found')
+      if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
       const snap = normalizeSnapshot(loaded.snapshot)
       const refIds = Array.isArray(args.referenceItemIds)
         ? args.referenceItemIds.filter((id): id is string => typeof id === 'string')
         : []
-      if (refIds.length > 50) throw new McpToolError('Too many reference items (maximum 50)')
+      if (refIds.length > 50) throw new McpToolError('Too many reference items (maximum 50)', 'LIMIT_EXCEEDED')
       const seedRefs: IncomingRef[] = []
       for (const refId of refIds) {
         const item = snap.items.find((entry) => entry.id === refId)
-        if (!item) throw new McpToolError(`Reference item "${refId}" not found on board`)
+        if (!item) throw new McpToolError(`Reference item "${refId}" not found on board`, 'ITEM_NOT_FOUND')
         if (item.kind === 'text' && typeof item.text === 'string') {
-          if (item.text.length > 8000) throw new McpToolError(`Text reference "${refId}" exceeds 8000 characters`)
+          if (item.text.length > 8000) throw new McpToolError(`Text reference "${refId}" exceeds 8000 characters`, 'INVALID_ARGS')
           seedRefs.push({ kind: 'text', text: item.text })
         } else if ((item.kind === 'image' || item.kind === 'video' || item.kind === 'audio') && typeof item.src === 'string') {
           seedRefs.push({ kind: item.kind, src: item.src })
         } else {
-          throw new McpToolError(`Item "${refId}" (${String(item.kind)}) cannot be used as a macro reference`)
+          throw new McpToolError(`Item "${refId}" (${String(item.kind)}) cannot be used as a macro reference`, 'INVALID_ARGS')
         }
       }
       const deliveringIds = deliveringNodeIds(graph)
       const count = deliveringIds.length
       if (snap.pending.length + count > 200) {
-        throw new McpToolError('Too many pending items on board (limit 200)')
+        throw new McpToolError('Too many pending items on board (limit 200)', 'LIMIT_EXCEEDED')
       }
       const placeholderIds: string[] = Array.from({ length: count }, () => randomUUID())
       if (count > 0) {
@@ -682,7 +677,7 @@ export const generationTools: RegisteredMcpTool[] = [
         const outcome = await mutateProjectSnapshot(board.projectId, (raw) => {
           const next = normalizeSnapshot(raw)
           if (next.pending.length + count > 200) {
-            throw new McpToolError('Too many pending items on board (limit 200)')
+            throw new McpToolError('Too many pending items on board (limit 200)', 'LIMIT_EXCEEDED')
           }
           const existingBoxes = [...next.items.map((item) => ({ ...itemAabb(item) })), ...next.pending.map((item) => ({ ...itemAabb(item) }))]
           const spot = freeSpotFor(existingBoxes, { width: totalW, height: maxH })
@@ -708,7 +703,7 @@ export const generationTools: RegisteredMcpTool[] = [
           return next
         }, 'mcp')
         if (outcome !== 'saved') {
-          throw new McpToolError('Could not place macro placeholders on board')
+          throw new McpToolError('Could not place macro placeholders on board', 'INTERNAL_ERROR')
         }
       }
       const snapshot = buildMacroInputSnapshot(graph, seedRefs, snap.assets)
@@ -736,7 +731,7 @@ export const generationTools: RegisteredMcpTool[] = [
             return next
           }, 'mcp').catch(() => undefined)
         }
-        throw new McpToolError(error instanceof Error ? error.message : 'Could not start macro run')
+        throw new McpToolError(error instanceof Error ? error.message : 'Could not start macro run', 'INTERNAL_ERROR')
       }
       return jsonTextResult({ boardId: board.projectId, run })
     },
@@ -760,7 +755,7 @@ export const generationTools: RegisteredMcpTool[] = [
       const runId = typeof args.runId === 'string' ? args.runId.trim() : ''
       if (runId) {
         const run = getMacroRun(runId)
-        if (!run) throw new McpToolError(`Macro run "${runId}" not found`)
+        if (!run) throw new McpToolError(`Macro run "${runId}" not found`, 'ITEM_NOT_FOUND')
         return jsonTextResult({ run })
       }
       if (args.boardId !== undefined) {
@@ -786,7 +781,7 @@ export const generationTools: RegisteredMcpTool[] = [
     },
     handler: async (args) => {
       const runId = typeof args.runId === 'string' ? args.runId.trim() : ''
-      if (!runId) throw new McpToolError('runId is required')
+      if (!runId) throw new McpToolError('runId is required', 'INVALID_ARGS')
       const cancelled = cancelMacroRun(runId)
       return jsonTextResult({ runId, cancelled })
     },

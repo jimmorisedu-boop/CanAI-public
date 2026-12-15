@@ -1346,6 +1346,15 @@ export async function initProjectSync(
       return
     }
     if (event.type === 'board.viewport') {
+      if (event.action.kind === 'fit') {
+        if (saving || externalSyncing || pendingExternalSync || latestRemoteRevision > revision) {
+          pendingViewportAction = event.action
+          if (!saving && !externalSyncing && latestRemoteRevision > revision) {
+            void syncFromServer()
+          }
+          return
+        }
+      }
       if (event.action.kind === 'reveal') {
         const missingItem = event.action.itemIds.some((id) => !store.getItem(id))
         if (missingItem) {
