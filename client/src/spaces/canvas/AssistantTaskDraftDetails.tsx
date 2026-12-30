@@ -31,7 +31,7 @@ export function DraftDetails({ view, busy, onKeep, editable = true }: { view: Wo
     <ol className="assistant-task-changes-files">{view.files.map(file => <li key={file.path} className="assistant-task-change-file">
       <div className="assistant-file-change-head"><span>{t(file.kind === 'created' ? 'Created' : file.kind === 'deleted' ? 'Deleted' : 'Modified')}</span><code>{file.path}</code></div>
       {file.conflict && <p role="alert">{file.conflict}</p>}
-      {editable && !view.pendingRequestId && view.status !== 'applied' && !pathBelongsToOperation(file.path, view.pathOperations) && <button className="ui-btn quiet" disabled={busy} onClick={() => onKeep(file.path)}>{t(file.conflict ? 'Keep my version' : file.kind === 'created' ? 'Exclude file' : 'Keep original file')}</button>}
+      {editable && !view.pendingRequestId && view.status !== 'applied' && !pathBelongsToOperation(file.path, view.pathOperations) && <button type="button" className="ui-btn quiet" disabled={busy} onClick={() => onKeep(file.path)}>{t(file.conflict ? 'Keep my version' : file.kind === 'created' ? 'Exclude file' : 'Keep original file')}</button>}
       <details><summary>{t('Line diff')}</summary><ol className="assistant-file-diff-lines">{file.diff.lines.slice(0, 500).map((line, index) => <li key={index} className={`assistant-file-diff-line assistant-file-diff-${line.kind}`}>
         <span aria-hidden="true">{line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '}</span><span>{line.oldLine ?? ''}</span><span>{line.newLine ?? ''}</span><code>{line.text || ' '}</code>
       </li>)}</ol>{file.diff.binary && <p>{t('No textual diff is available.')}</p>}{file.diff.truncated && <p>{t('This diff is truncated to keep the review readable.')}</p>}</details>

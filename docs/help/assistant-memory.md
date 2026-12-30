@@ -39,6 +39,8 @@ If chat memory is out of date, choose a working Chat model and click Retry. Conf
 - If an older message lost a requirement, send the complete requirements again in a new message. Old private conversations are not automatically reprocessed.
 - Chat memory summarizes this conversation and is separate from Board memory. Provider privacy restrictions stay enabled. A failed memory update shows its reason and preserves your chat history.
 - Demo mode saves a fixed test checkpoint when chat memory is updated. It does not summarize your conversation with AI.
+- If delivery of an assistant result hits a transient error, CanAI can retry delivery of the saved result without resubmitting its provider request.
+- Audio generations follow the same local and local runner recovery boundaries without altering board memory.
 
 ## Related topics
 

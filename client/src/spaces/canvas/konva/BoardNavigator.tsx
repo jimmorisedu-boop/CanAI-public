@@ -6,6 +6,7 @@ import { itemAabb } from './geometry'
 import { boardNavigatorCameraAt, boardNavigatorLayout, boardNavigatorWorldPoint } from './boardNavigatorMath'
 import type { BoardNavigatorLayout } from './boardNavigatorMath'
 import { useCameraVersion, useContentVersion } from './useStore'
+import { isBoardNoteItem } from './voiceNoteRecorder'
 import { useT } from '../../../i18n/context.js'
 
 
@@ -27,7 +28,7 @@ export function BoardNavigator({ store, viewport, hideInk = false }: { store: Ca
 
   const shapes = useMemo(() => [
     ...store.getRenderableItems()
-      .filter((item) => !hideInk || item.kind !== 'ink')
+      .filter((item) => !hideInk || !isBoardNoteItem(item))
       .map((item) => ({ bounds: itemAabb(item), selected: store.getSelectedIds().has(item.id) })),
     ...store.getPending().map((item) => ({ bounds: { x: item.x, y: item.y, w: item.w, h: item.h }, selected: false })),
   ], [store, contentVersion, hideInk])

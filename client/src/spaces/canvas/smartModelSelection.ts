@@ -59,9 +59,10 @@ export interface SmartModelSelectionResult {
  * Какие референсы видит подбор — РОВНО то, что уйдёт в запрос, а не то, что
  * лежит чипами.
  *
- * 1. Генерируем не видео — ролик уходит кадром-картинкой (toGenRefs), значит и
- *    считается картинкой. Иначе «картинка по видео» не запускалась вовсе:
- *    модели картинок видео не берут.
+ * 1. Генерируем не видео и не звук — ролик уходит кадром-картинкой (toGenRefs),
+ *    значит и считается картинкой. Во вкладке звука видео остаётся видео
+ *    (video-to-audio SFX/dubbing). Иначе «картинка по видео» не запускалась
+ *    вовсе: модели картинок видео не берут.
  * 2. В режиме скетча уходит одна склейка «картинка + рисунок», сколько бы чипов
  *    ни было выделено.
  */
@@ -72,7 +73,7 @@ export function smartRefsFor(
 ): SmartModelRef[] {
   if (sketchTarget) return [{ kind: 'image' }]
   return refs.map((ref) => ({
-    kind: ref.kind === 'video' && kind !== 'video' ? 'image' : ref.kind,
+    kind: ref.kind === 'video' && kind !== 'video' && kind !== 'audio' ? 'image' : ref.kind,
   }))
 }
 
@@ -131,6 +132,9 @@ function referenceError(model: CatalogModel, refCounts: RefCounts): string | nul
   }
 
   const total = image + video + audio
+  if (model.minTotalRefs != null && total < model.minTotalRefs) {
+    return tooFewText(model.name, 'image', model.minTotalRefs, total)
+  }
   if (model.maxTotalRefs != null && total > model.maxTotalRefs) {
     return tooManyTotalText(model.name, model.maxTotalRefs, total)
   }
@@ -296,6 +300,30 @@ export function selectSmartModel(input: SmartModelSelectionInput): SmartModelSel
     error: ordered.length === 1 ? firstRefusal.error : autoRefusalText(input.kind, refCounts),
     mode: 'auto',
   }
+}
+
+/**
+ * Список базовых моделей для выпадающего меню при текущем наборе референсов:
+ *   - без выделения показывает только модели, работающие из текста;
+ *   - с картинкой — только модели, принимающие её на вход;
+ *   - с видео — только видео-редакторы и reference-to-video с видео на входе.
+ */
+export function pickableModelsForRefs(input: {
+  models: readonly CatalogModel[]
+  kind: JobKind
+  refs?: readonly SmartModelRef[]
+}): CatalogModel[] {
+  const models = input.models as CatalogModel[]
+  const refCounts = counts(input.refs ?? [])
+  return baseModels(models, input.kind).filter((candidate) => {
+    if ((candidate as CatalogModel & { unavailable?: unknown }).unavailable === true) return false
+    const effective = effectiveCandidate(models, input.kind, candidate.id, refCounts)
+    if (!effective) return false
+    if (effective.lifecycle === 'disabled' || effective.lifecycle === 'archived') return false
+    if ((effective as CatalogModel & { unavailable?: unknown }).unavailable === true) return false
+    if (familyRefusal(models, candidate, refCounts) !== null) return false
+    return referenceError(effective, refCounts) === null
+  })
 }
 
 export function isAutoModelId(modelId: string | null | undefined): boolean {

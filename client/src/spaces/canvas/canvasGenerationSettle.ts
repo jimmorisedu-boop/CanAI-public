@@ -30,12 +30,14 @@ export interface CanvasSettleContext {
 export async function settleCanvasGeneration(
   job: Job,
   store: Pick<CanvasStore, 'getPending' | 'resolveJob'> & {
-    failPendingByJob?: (jobId: string, error: string, placeholderId?: string) => boolean
+    failPendingByJob?: (jobId: string, error: string, placeholderId?: string, cloudJobId?: string) => boolean
   },
   context: CanvasSettleContext = {},
 ): Promise<void> {
   if (job.status !== 'done' || !job.result || (!job.result.url && !job.result.text?.trim())) return
-  const pending = store.getPending().find((item) => item.jobId === job.id)
+  const sameJob = (candidate: string | undefined): boolean => candidate === job.id
+    || Boolean(job.cloudJobId && candidate?.startsWith('cloud-job~') && candidate.endsWith(`~${job.cloudJobId}`))
+  const pending = store.getPending().find((item) => sameJob(item.jobId))
   const prompt = job.prompt || context.prompt || ''
   try {
     // Номер сервера команды — чтобы узнать объект, который он уже поставил сам.
@@ -44,7 +46,7 @@ export async function settleCanvasGeneration(
       prompt: prompt || undefined,
       modelId: context.modelId,
     })
-    if (store.getPending().some(item => item.jobId === job.id && item.status === 'error')) return
+    if (pending && store.getPending().some(item => item.id === pending.id && item.status === 'error')) return
     reportOnboardingSuccess('first-generation')
     if (pendingUsedReferences(pending)) reportOnboardingSuccess('reference-generation')
   } catch (error) {
@@ -56,6 +58,7 @@ export async function settleCanvasGeneration(
         job.id,
         error instanceof Error ? error.message : "Failed to post result on board",
         context.placeholderId,
+        job.cloudJobId,
       )
     }
   }
@@ -96,15 +99,15 @@ export function handleSettledCanvasGeneration(
   // Центр задач его понимал, а карточка на доске — нет: она крутилась дальше у
   // всех, кто открывал доску (так застряли две отменённые генерации 23.09).
   if (String(job.status) === 'cancelled') {
-    store.failPendingByJob(job.id, CANCELLED_ERROR, placeholderId)
+    store.failPendingByJob(job.id, CANCELLED_ERROR, placeholderId, job.cloudJobId)
     return
   }
   if (job.status === 'error') {
     if (isCancelledError(job.error)) {
-      store.failPendingByJob(job.id, CANCELLED_ERROR, placeholderId)
+      store.failPendingByJob(job.id, CANCELLED_ERROR, placeholderId, job.cloudJobId)
       return
     }
-    if (!store.failPendingByJob(job.id, job.error ?? "failed", placeholderId)) {
+    if (!store.failPendingByJob(job.id, job.error ?? "failed", placeholderId, job.cloudJobId)) {
       setLocalError(`Failed: ${job.error ?? "unknown error"}`)
     }
     return

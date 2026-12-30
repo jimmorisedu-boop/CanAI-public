@@ -496,7 +496,7 @@ function disambiguatedMacroLabels(macros: Macro[]): Map<string, string> {
         const runnable = macroRunnable(graph)
         return (
           <div key={m.id} className="macro-control">
-            <button
+            <button type="button"
               className={`macros-inline-btn ${active ? 'running' : ''} ${runnable ? '' : 'draft'}`}
               // По этой метке Ctrl+C узнаёт макрос под курсором (useMacroClipboard).
               data-macro-id={m.id}

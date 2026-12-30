@@ -29,7 +29,7 @@ export default defineConfig({
     'crypto.subtle': 'undefined',
     ...buildDefine(),
   },
-  plugins: [react(), ortRuntime(), localManifest('dist/tablet')],
+  plugins: [react(), ortRuntime({ shareWithRoot: true }), localManifest('dist/tablet')],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   build: {
     outDir: 'dist/tablet',

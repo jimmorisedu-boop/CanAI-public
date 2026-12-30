@@ -39,7 +39,7 @@ export function CropToolbar({
         <IconCrop size={15} />  {t('Crop')}
       </span>
       {RATIO_PRESETS.map((p) => (
-        <button
+        <button type="button"
           key={p.label}
           className={`crop-ratio ${ratio === p.value ? 'on' : ''}`}
           onClick={() => onRatio(p.value)}
@@ -47,11 +47,11 @@ export function CropToolbar({
           {t(p.label)}
         </button>
       ))}
-      <button className="sketch-cancel" disabled={busy} onClick={onCancel}>
+      <button type="button" className="sketch-cancel" disabled={busy} onClick={onCancel}>
 
         {t('Cancel')}
       </button>
-      <button className="sketch-done" disabled={busy} onClick={onApply}>
+      <button type="button" className="sketch-done" disabled={busy} onClick={onApply}>
         {busy ? (
           'Cropping…'
         ) : (

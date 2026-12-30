@@ -23,6 +23,36 @@ interface CatalogEntry {
   kind: string
   lifecycle?: string
   canvasHidden?: boolean
+  inputModalities?: readonly string[]
+  maxImageRefs?: number
+  maxVideoRefs?: number
+  maxAudioRefs?: number
+  videoRefs?: boolean
+  videoInputField?: string
+  audioInputField?: string
+}
+
+function textSupportsRefs(model: CatalogEntry, refs?: readonly { kind: string }[]): boolean {
+  if (!refs || refs.length === 0) return true
+  const hasVideo = refs.some((ref) => ref.kind === 'video')
+  const hasAudio = refs.some((ref) => ref.kind === 'audio')
+  const hasImage = refs.some((ref) => ref.kind === 'image')
+  if (hasVideo) {
+    const ok = model.inputModalities
+      ? model.inputModalities.includes('video')
+      : Boolean(model.videoRefs || model.videoInputField || (model.maxVideoRefs ?? 0) > 0)
+    if (!ok) return false
+  }
+  if (hasAudio) {
+    const ok = model.inputModalities
+      ? model.inputModalities.includes('audio')
+      : Boolean(model.audioInputField || (model.maxAudioRefs ?? 0) > 0)
+    if (!ok) return false
+  }
+  if (hasImage && model.inputModalities && !model.inputModalities.includes('image')) {
+    return false
+  }
+  return true
 }
 
 /**
@@ -65,9 +95,15 @@ export function assistantModelOptions(input: {
   /** Модель активного диалога; пусто — диалога нет. */
   selectedModelId: string | undefined
   chatLoadState: AssistantChatLoadState
+  refs?: readonly { kind: string }[]
 }): AssistantModelOption[] {
   const text: AssistantModelOption[] = input.models
-    .filter((model) => model.kind === 'text' && (!model.lifecycle || model.lifecycle === 'active') && !model.canvasHidden)
+    .filter((model) => (
+      model.kind === 'text'
+      && (!model.lifecycle || model.lifecycle === 'active')
+      && !model.canvasHidden
+      && textSupportsRefs(model, input.refs)
+    ))
     .map((model) => ({ value: model.id, label: model.name }))
   const selected = input.selectedModelId ?? ''
 

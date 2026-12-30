@@ -90,7 +90,7 @@ export class LoginBrowserInstall {
     this.extract = deps.extract ?? runExtract
     this.systemExecutable = deps.systemExecutable ?? (async () => null)
     this.fetchAsset = deps.fetchAsset ?? (async (url) => {
-      const response = await fetch(url, { redirect: 'follow' })
+      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
       const length = Number(response.headers.get('content-length'))
       return {
         ok: response.ok,

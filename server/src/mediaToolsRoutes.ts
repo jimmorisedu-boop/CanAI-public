@@ -1,5 +1,7 @@
 import { Router } from 'express'
 import { asyncHandler } from './asyncHandler.js'
+import { safeServerError } from './apiError.js'
+import { requireObjectBody } from './requestValidation.js'
 import { ffmpegPlatform, type FfmpegBinary, type FfmpegBinaryState } from './ffmpegBinary.js'
 import {
   audioPeaks,
@@ -79,7 +81,7 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
   }))
 
   // Склейка видео и звука: локальная операция, денег не стоит.
-  router.post('/media/mux-audio', asyncHandler(async (req, res) => {
+  router.post('/media/mux-audio', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const { video, audio } = (req.body ?? {}) as { video?: unknown; audio?: unknown }
     if (typeof video !== 'string' || !isValidMediaSrc(video)) {
       return res.status(400).json({ error: 'Expected link on video in media' })
@@ -90,11 +92,11 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
     try {
       res.json(await muxAudio(video, audio))
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not merge the media' })
+      safeServerError(res, error, 'Could not merge the media', 'MEDIA_MUX_FAILED', 'media')
     }
   }))
 
-  router.post('/media/extract-audio', asyncHandler(async (req, res) => {
+  router.post('/media/extract-audio', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const src = (req.body ?? {}).src
     if (typeof src !== 'string' || !isValidMediaSrc(src)) {
       return res.status(400).json({ error: 'Expected a link to a file in /media/' })
@@ -105,11 +107,11 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
       // Немое видео — не сбой, а честный ответ пользователю: он выделил
       // клип, у которого просто нет дорожки.
       if (error instanceof NoAudioTrackError) return res.status(409).json({ error: error.message })
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not extract audio' })
+      safeServerError(res, error, 'Could not extract audio', 'MEDIA_EXTRACT_AUDIO_FAILED', 'media')
     }
   }))
 
-  router.post('/media/audio-peaks', asyncHandler(async (req, res) => {
+  router.post('/media/audio-peaks', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const src = (req.body ?? {}).src
     if (typeof src !== 'string' || !isValidMediaSrc(src)) {
       return res.status(400).json({ error: 'Expected a link to a file in /media/' })
@@ -119,7 +121,7 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
     res.json({ peaks: await audioPeaks(src).catch(() => undefined) })
   }))
 
-  router.post('/media/probe-video', asyncHandler(async (req, res) => {
+  router.post('/media/probe-video', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const src = (req.body ?? {}).src
     if (typeof src !== 'string' || !isValidMediaSrc(src)) {
       return res.status(400).json({ error: 'Expected a link to a file in /media/' })
@@ -127,11 +129,11 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
     try {
       res.json(await probeVideoTimeline(src))
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not read the video' })
+      safeServerError(res, error, 'Could not read the video', 'MEDIA_PROBE_FAILED', 'media')
     }
   }))
 
-  router.post('/media/detect-shots', asyncHandler(async (req, res) => {
+  router.post('/media/detect-shots', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const src = (req.body ?? {}).src
     if (typeof src !== 'string' || !isValidMediaSrc(src)) {
       return res.status(400).json({ error: 'Expected a link to a file in /media/' })
@@ -139,11 +141,11 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
     try {
       res.json({ candidates: await detectShots(src) })
     } catch (error) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not detect shots' })
+      safeServerError(res, error, 'Could not detect shots', 'MEDIA_DETECT_SHOTS_FAILED', 'media')
     }
   }))
 
-  router.post('/media/cut-video', asyncHandler(async (req, res) => {
+  router.post('/media/cut-video', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const { src, segments } = (req.body ?? {}) as { src?: unknown; segments?: unknown }
     if (typeof src !== 'string' || !isValidMediaSrc(src)) {
       return res.status(400).json({ error: 'Expected a link to a file in /media/' })
@@ -156,11 +158,11 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
       res.json({ pieces: await cutVideo(src, parsed, cropped) })
     } catch (error) {
       if (error instanceof InvalidVideoSegmentError) return res.status(422).json({ error: error.message })
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not cut video' })
+      safeServerError(res, error, 'Could not cut video', 'MEDIA_CUT_FAILED', 'media')
     }
   }))
 
-  router.post('/media/assemble-video', asyncHandler(async (req, res) => {
+  router.post('/media/assemble-video', requireObjectBody('Invalid media payload'), asyncHandler(async (req, res) => {
     const parsed = parseAssembleRequest(req.body, isValidMediaSrc)
     if (!parsed) return res.status(400).json({ error: 'Assembly parameters specified incorrectly' })
     try {
@@ -169,7 +171,7 @@ export function createMediaToolsRouter(binary: FfmpegBinary): Router {
       if (error instanceof AssembleValidationError || error instanceof InvalidVideoSegmentError) {
         return res.status(422).json({ error: error.message })
       }
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Could not assemble video' })
+      safeServerError(res, error, 'Could not assemble video', 'MEDIA_ASSEMBLE_FAILED', 'media')
     }
   }))
 

@@ -19,7 +19,7 @@ export function AssistantImageSeriesReview({taskId,review,...location}:{taskId:s
     <p>{t(review.materialRevision?'Only this image, its caption and linked files will change. Other series materials stay untouched. Compare the current version and the new preview before Apply.':'Approve the complete plan before any image generation. Originals stay unchanged until Apply. Saved previews resume without another payment.')}</p>
     <ol>{review.items.map(item=><li key={item.itemId}><strong>{item.path}</strong><p>{item.modelName} · ${(item.estimateMicros/1_000_000).toFixed(3)}</p><img src={item.sourceSrc} alt={t('Current image')} style={{maxWidth:'100%',maxHeight:120,objectFit:'contain'}}/><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.prompt}</pre>{item.caption&&<p><code>{item.caption.path}</code> · {item.caption.text}</p>}</li>)}</ol>
     {error&&<p role="alert">{error}</p>}
-    <button className="ui-btn" disabled={busy} onClick={()=>void decide('approved')}>{t(review.materialRevision?'Generate revision preview · ${0}':'Generate series previews · ${0}',{0:(review.estimateMicros/1_000_000).toFixed(3)})}</button>
-    <button className="ui-btn quiet" disabled={busy} onClick={()=>void decide('rejected')}>{t(review.materialRevision?'Reject revision':'Reject series')}</button>
+    <button type="button" className="ui-btn" disabled={busy} onClick={()=>void decide('approved')}>{t(review.materialRevision?'Generate revision preview · ${0}':'Generate series previews · ${0}',{0:(review.estimateMicros/1_000_000).toFixed(3)})}</button>
+    <button type="button" className="ui-btn quiet" disabled={busy} onClick={()=>void decide('rejected')}>{t(review.materialRevision?'Reject revision':'Reject series')}</button>
   </section>
 }

@@ -592,6 +592,7 @@ export async function ingestMediaToStorage(source: {
   base64?: string
   mimeType?: string
   mediaSrc?: string
+  isVoiceNote?: boolean
 }): Promise<{
   src: string
   mime: string
@@ -612,8 +613,11 @@ export async function ingestMediaToStorage(source: {
     const stat = await fs.stat(diskPath).catch(() => null)
     if (!stat?.isFile()) throw new McpToolError(`Media file not found: ${src}`, 'MEDIA_ERROR')
     const ext = path.extname(diskPath).slice(1).toLowerCase()
-    const mime = LOCAL_MEDIA_MIME_BY_EXT[ext]
+    let mime = LOCAL_MEDIA_MIME_BY_EXT[ext]
     if (!mime) throw new McpToolError(`Unsupported media file extension: .${ext || 'unknown'}`, 'MEDIA_ERROR')
+    if (ext === 'webm' && (source.isVoiceNote === true || source.mimeType?.trim().toLowerCase().startsWith('audio/'))) {
+      mime = 'audio/webm'
+    }
     saved = { url: src.split('?')[0] ?? src, mime }
   } else if (typeof source.filePath === 'string' && source.filePath.trim()) {
     const resolved = await assertSafeLocalSourcePath(source.filePath)
@@ -621,9 +625,12 @@ export async function ingestMediaToStorage(source: {
     if (stat.size <= 0) throw new McpToolError('Local media file is empty', 'MEDIA_ERROR')
     if (stat.size > MAX_MEDIA_UPLOAD_BYTES) throw new McpToolError('Local media file exceeds 512 MB limit', 'MEDIA_ERROR')
     const ext = path.extname(resolved).slice(1).toLowerCase()
-    const mime = LOCAL_MEDIA_MIME_BY_EXT[ext]
+    let mime = LOCAL_MEDIA_MIME_BY_EXT[ext]
     if (!mime) {
       throw new McpToolError(`Unsupported local media file extension: .${ext || 'unknown'}`, 'MEDIA_ERROR')
+    }
+    if (ext === 'webm' && (source.isVoiceNote === true || source.mimeType?.trim().toLowerCase().startsWith('audio/'))) {
+      mime = 'audio/webm'
     }
     if (mime.startsWith('image/')) {
       const meta = await sharp(resolved).metadata().catch(() => null)
@@ -691,6 +698,12 @@ export async function ingestMediaToStorage(source: {
     : saved.mime.startsWith('audio/')
       ? 'audio'
       : 'image'
+  if (source.isVoiceNote === true && kind !== 'audio') {
+    if (createdOnDisk) {
+      await mediaFilePathAsync(saved.url).then((p) => fs.unlink(p)).catch(() => {})
+    }
+    throw new McpToolError(`isVoiceNote requires an audio media item, got "${kind}"`, 'INVALID_ARGS')
+  }
 
   let naturalWidth: number | undefined = preProbedImage?.width
   let naturalHeight: number | undefined = preProbedImage?.height

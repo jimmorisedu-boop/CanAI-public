@@ -3,13 +3,13 @@ import test from 'node:test'
 import { promptCollapseKey } from './usePromptCollapse'
 
 const event = (patch: Partial<KeyboardEvent> = {}) => ({
-  key: 's', code: 'KeyS', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+  key: 'h', code: 'KeyH', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
   defaultPrevented: false, repeat: false, isComposing: false, composedPath: () => [], ...patch,
 }) as unknown as KeyboardEvent
 
-test('панель: физическая S работает на любой раскладке, Ы — запасной путь', () => {
-  for (const key of ['s', 'S', 'ы', 'Ы', 'ش']) assert.equal(promptCollapseKey(event({ key }), null), true)
-  assert.equal(promptCollapseKey(event({ key: 'ы', code: '' }), null), true)
+test('панель: физическая H работает на любой раскладке, Р — запасной путь', () => {
+  for (const key of ['h', 'H', 'р', 'Р', 'ا']) assert.equal(promptCollapseKey(event({ key }), null), true)
+  assert.equal(promptCollapseKey(event({ key: 'р', code: '' }), null), true)
   assert.equal(promptCollapseKey(event({ key: 'a', code: 'KeyA' }), null), false)
 })
 

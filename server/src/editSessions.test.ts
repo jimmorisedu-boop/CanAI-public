@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
+import { after } from 'node:test'
 import test from 'node:test'
 import {
   createEditSessionService,
@@ -7,6 +10,10 @@ import {
   type EditSessionServiceDependencies,
 } from './editSessions.js'
 import type { StoredEditSessionV2 } from './editSessionStore.js'
+
+const isolatedMediaRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-edit-session-test-'))
+let mediaFixtureId = 0
+after(() => fs.rm(isolatedMediaRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 }))
 
 function stored(patch: Partial<StoredEditSessionV2> = {}): StoredEditSessionV2 {
   return {
@@ -66,7 +73,7 @@ function fixture(options: {
   }
   const deps: EditSessionServiceDependencies = {
     store,
-    mediaDir: 'C:\\portable\\media',
+    mediaDir: path.join(isolatedMediaRoot, `media-${++mediaFixtureId}`),
     now: () => 1_000,
     uuid: () => `uuid-${++sequence}`,
     loadEditorPath: async () => 'C:\\Photoshop.exe',

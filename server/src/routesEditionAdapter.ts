@@ -10,6 +10,7 @@ import { jobs, type Job, type JobKind } from './jobs.js'
 import type { JobWaitDeps } from './jobWait.js'
 import { validateModelRefs } from './modelRefLimits.js'
 import type { IncomingRef } from './refs.js'
+import type { RegisteredMcpTool } from './mcp/types.js'
 
 const jobWaitDeps: JobWaitDeps = {
   local: (id) => jobs.get(id),
@@ -87,7 +88,7 @@ export async function prepareEditionCloudQuote(_input: {
   refs: IncomingRef[]
   resolvedModel: string | undefined
   params: Record<string, unknown>
-}): Promise<{ handled: true } | { handled: false; applyToJob?: (job: Job) => void }> {
+}): Promise<{ handled: true } | { handled: false; idempotencyKey?: string; applyToJob?: (job: Job) => void }> {
   return { handled: false }
 }
 
@@ -112,4 +113,28 @@ export function editionCatalogDefaults(
   _models: readonly CatalogModel[],
 ): CatalogDefaults {
   return defaults
+}
+
+export function editionMcpTools(): RegisteredMcpTool[] {
+  return []
+}
+
+export function editionMcpInstructions(): string {
+  return ''
+}
+
+export async function editionMcpExtraStatus(): Promise<Record<string, unknown> | undefined> {
+  return undefined
+}
+
+export function isEditionMcpCloudTarget(_target: CanvasJobTarget | undefined): boolean {
+  return false
+}
+
+export function withEditionMcpCloudBoardScope<T>(
+  _projectId: string,
+  _toolName: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return fn()
 }

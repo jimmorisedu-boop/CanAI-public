@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { api, type Macro } from '../../api'
 import type { JobKind, ProjectSource, ServerStatus } from '../../types'
-import { IconArchive, IconAttach, IconCombine, IconCopy, IconEdit, IconImage, IconLLM, IconSound, IconStop, IconVideo, IconTrash, IconCollapse, IconMemory, IconPlus } from '../../ui/icons'
+import { IconArchive, IconAttach, IconClose, IconCombine, IconCopy, IconEdit, IconImage, IconLLM, IconSound, IconStop, IconVideo, IconTrash, IconCollapse, IconMemory, IconPlus, IconGenerate } from '../../ui/icons'
+import { askConfirm } from '../../ui/confirmBus'
 import { openArchive } from './archive/archiveBus'
 import { usePromptCollapse } from './usePromptCollapse'
 import { useT } from '../../i18n/context.js'
@@ -148,24 +149,9 @@ interface ReferenceReplacementSession {
   baselineSelectionKey: string
 }
 
-function readStoredAssistantMode(): AssistantMode {
-  if (typeof window === 'undefined') return 'act'
-  try {
-    return window.localStorage.getItem('canai:assistant-mode') === 'plan' ? 'plan' : 'act'
-  } catch {
-    return 'act'
-  }
-}
-
-function readStoredAssistantEffort(): AssistantEffort {
-  if (typeof window === 'undefined') return 'medium'
-  try {
-    const raw = window.localStorage.getItem('canai:assistant-effort')
-    return raw === 'low' || raw === 'high' ? raw : 'medium'
-  } catch {
-    return 'medium'
-  }
-}
+import { readStoredAssistantEffort, readStoredAssistantMode } from './promptBarAssistantPrefs'
+import { PromptBarQueuedFollowUp } from './PromptBarQueuedFollowUp'
+import { PromptBarRecipesPopover } from './PromptBarRecipesPopover'
 
 export function PromptBar({
   store,
@@ -252,6 +238,8 @@ export function PromptBar({
   const [compactSettingsOpen, setCompactSettingsOpen] = useState(false)
   const [prompt, setPrompt] = useState('')
   const [kind, setKind] = useState<CanvasKind>('image')
+  const kindRef = useRef<CanvasKind>(kind)
+  kindRef.current = kind
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null)
   // null means «проверка ещё не завершилась», not «server is down». Keep the
   // first paint quiet until the monitor has either confirmed a response or
@@ -637,20 +625,36 @@ export function PromptBar({
 
   function handleClearAllPermanent(e: React.MouseEvent): void {
     e.preventDefault()
-    setReplacementSession(null)
-    setPrompt('')
-    setManualRefs([])
     if (discussOpen) {
+      setReplacementSession(null)
+      setPrompt('')
+      setManualRefs([])
       persistChatDraft('', [], 0, 0)
       setMention(null)
       return
     }
-    const selectedIds = store.getSelectedIds()
-    for (const id of selectedIds) {
-      if (!id.startsWith('asset:')) {
+    const selectedIds = [...store.getSelectedIds()].filter((id) => !id.startsWith('asset:'))
+    if (selectedIds.length === 0) {
+      setReplacementSession(null)
+      setPrompt('')
+      setManualRefs([])
+      return
+    }
+    void askConfirm({
+      title: t('Clear saved prompts on selected items?'),
+      detail: t('Saved prompts and reference links on the selected canvas items will be removed.'),
+      confirmLabel: t('Clear'),
+      cancelLabel: t('Cancel'),
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return
+      setReplacementSession(null)
+      setPrompt('')
+      setManualRefs([])
+      for (const id of selectedIds) {
         store.updateItem(id, { prompt: undefined, referenceIds: undefined })
       }
-    }
+    })
   }
 
   function removeRef(shapeId: string): void {
@@ -752,6 +756,27 @@ export function PromptBar({
   const studioKit = useStudioKit(promptChatProjectId)
   const [assistantMacros, setAssistantMacros] = useState<Macro[]>([])
   const [recipesOpen, setRecipesOpen] = useState(false)
+  const recipesPopoverRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!recipesOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (recipesPopoverRef.current && !recipesPopoverRef.current.contains(event.target as Node)) {
+        setRecipesOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setRecipesOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [recipesOpen])
   const [recipeName, setRecipeName] = useState('')
   const [recipesVersion, setRecipesVersion] = useState(0)
   const [profileSyncSeq, setProfileSyncSeq] = useState(0)
@@ -930,7 +955,10 @@ export function PromptBar({
   const displayRequest = actionBatchPreview.requests[0]
   // Показана модель первого запроса плана. Плана нет (набор не проходит) — на
   // виду остаются ручки модели из подбора, а цены нет: запускать нечего.
-  const displayModel = displayRequest?.plan.model ?? dockPreview.selection.panelModel
+  const noMatchingAutoModel = isAutoModelId(modelId) && !dockPreview.selection.model
+  const displayModel = noMatchingAutoModel
+    ? null
+    : (displayRequest?.plan.model ?? dockPreview.selection.panelModel)
   const displayPanel = panelParams(displayModel, hasMediaRefs, true, projectSource === 'cloud')
   const displayedGenerationPrice = actionBatchPreview.totalCost
   const createLabel = actionDockCreateLabel(kind, batchMode, sketchTarget ? 0 : actionBatchPreview.admission.imageCount)
@@ -952,7 +980,8 @@ export function PromptBar({
 
   // смена типа подтягивает модель по умолчанию и её запомненные настройки
   function switchKind(next: CanvasKind): void {
-    if (next === kind) return
+    if (next === kindRef.current) return
+    kindRef.current = next
     setKind(next)
     resetForKind(next)
     setCount(1)
@@ -993,7 +1022,7 @@ export function PromptBar({
   // остаётся, где был (не дёргаем интерфейс на каждое снятие выделения)
   const selectionHasVideo = selRefs.some((r) => r.kind === 'video')
   useEffect(() => {
-    if (selectionHasVideo) switchKind('video')
+    if (selectionHasVideo && kindRef.current !== 'audio') switchKind('video')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionHasVideo])
 
@@ -1024,7 +1053,8 @@ export function PromptBar({
         const foundModel = restoredId ? models.find((m) => m.id === restoredId) : undefined
         // текстовые и служебные модели тумблера на канвасе не имеют — молча
         // переключаться в невидимый режим нельзя
-        if (foundModel && (foundModel.kind === 'image' || foundModel.kind === 'video')) {
+        if (foundModel && (foundModel.kind === 'image' || foundModel.kind === 'video' || foundModel.kind === 'audio')) {
+          kindRef.current = foundModel.kind
           setKind(foundModel.kind)
           setModelId(foundModel.id)
         }
@@ -1687,6 +1717,7 @@ export function PromptBar({
           const restoredId = selectableModelId(models, target.modelId)
           if (!restoredId) { setLocalError(t('The prepared model is unavailable. Ask Assistant to review the prompt for another model.')); return }
           setLocalError(null)
+          kindRef.current = target.kind
           setKind(target.kind)
           chooseModel(restoredId, target.params, target.kind)
         }
@@ -1910,9 +1941,9 @@ export function PromptBar({
 
   return (
     <>
-    <div ref={promptDockRef} className={`prompt-dock${discussOpen ? ' has-assistant' : ''}${discussOpen && workbenchOpen ? ' is-workbench' : ''}${panelCollapsed ? ' is-collapsed' : ''}`}>
+    <div ref={promptDockRef} data-canvas-safe-edge="bottom" className={`prompt-dock${discussOpen ? ' has-assistant' : ''}${discussOpen && workbenchOpen ? ' is-workbench' : ''}${panelCollapsed ? ' is-collapsed' : ''}`}>
       {panelCollapsed && (
-        <button type="button" className="prompt-dock-restore" aria-label={t('Expand prompt panel')} aria-expanded={false} title={t('Expand prompt panel · S')} onClick={togglePanel}>
+        <button type="button" className="prompt-dock-restore" aria-label={t('Expand prompt panel')} aria-expanded={false} title={t('Expand prompt panel · H')} onClick={togglePanel}>
           <span aria-hidden="true" />
         </button>
       )}
@@ -1923,7 +1954,6 @@ export function PromptBar({
           того чтобы лечь в нижнюю часть холста */}
       <div
         className={`prompt-bar ${isFocused ? 'is-focused' : ''} ${dropActive ? 'is-drop-target' : ''} ${discussOpen ? 'is-assistant' : ''}`}
-        data-canvas-safe-edge="bottom"
         {...(discussOpen ? { 'data-prompt-chat-dropzone': true } : {})}
       >
         <PromptBarSeasonalAccent active={Boolean(activeAssistantId) || dropActive} focused={isFocused} />
@@ -1963,6 +1993,7 @@ export function PromptBar({
           projectId={promptChatProjectId}
           store={store}
           models={models}
+          refs={composerRefs}
           height={shelfHeight}
           shelfRef={assistantShelfRef}
           fitHistory={!workbenchOpen && compactShelfHeight === null}
@@ -1986,6 +2017,7 @@ export function PromptBar({
               return
             }
             if (resolved.pickerModelId) {
+              kindRef.current = 'video'
               setKind('video')
               chooseModel(resolved.pickerModelId, resolved.target.params, 'video')
             }
@@ -2008,6 +2040,7 @@ export function PromptBar({
             chooseAssistantMode('plan')
             setLocalError(null)
             if (draft.model) {
+              kindRef.current = draft.model.kind
               setKind(draft.model.kind)
               chooseModel(draft.model.pickerId, draft.model.params, draft.model.kind)
             }
@@ -2031,7 +2064,9 @@ export function PromptBar({
           </button>
           {!discussOpen && (prompt.trim() || composerRefs.length > 0 || sketchTarget) && (
             <button
+              type="button"
               className="prompt-clear-btn"
+              aria-label={t('Clear prompt')}
               title={t('Clear prompt. Right-click to also clear prompts saved on selected images.')}
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleClearAll}
@@ -2094,7 +2129,7 @@ export function PromptBar({
               <IconMemory size={16} weight={promptChatSnapshot.boardMemoryEnabled ? 'fill' : 'regular'} />
             </button>
           )}
-          <button type="button" className="prompt-collapse-btn" aria-label={t('Collapse prompt panel')} aria-expanded={true} title={t('Collapse prompt panel · S')} onClick={togglePanel}>
+          <button type="button" className="prompt-collapse-btn" aria-label={t('Collapse prompt panel')} aria-expanded={true} title={t('Collapse prompt panel · H')} onClick={togglePanel}>
             <IconCollapse size={16} />
           </button>
         </div>
@@ -2103,104 +2138,52 @@ export function PromptBar({
             <ProjectMemoryNotice shared={projectSource === 'cloud'} />
           )}
           {discussOpen && queuedFollowUp && promptChatSnapshot.activeId === queuedFollowUp.conversationId && (
-            <div className="codex-queued-strip" role="status">
-              <span className="codex-queued-label">{t('Queued follow-up')}</span>
-              <span className="codex-queued-text">{queuedFollowUp.text}</span>
-              {activeQueuedFollowUps.length > 1 && (
-                <span className="codex-queued-count">+{activeQueuedFollowUps.length - 1}</span>
-              )}
-              <div className="codex-queued-actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrompt(queuedFollowUp.text)
-                    promptRef.current = queuedFollowUp.text
-                    setManualRefs(queuedFollowUp.refs.map((ref) => ({ ...ref })))
-                    chooseAssistantMode(queuedFollowUp.assistantMode)
-                    chooseAssistantEffort(queuedFollowUp.effort)
-                    setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
-                    requestAnimationFrame(() => textareaRef.current?.focus())
-                  }}
-                >
-                  {t('Edit')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
-                  }}
-                >
-                  {t('Remove')}
-                </button>
-              </div>
-            </div>
+            <PromptBarQueuedFollowUp
+              item={queuedFollowUp}
+              totalCount={activeQueuedFollowUps.length}
+              onEdit={() => {
+                setPrompt(queuedFollowUp.text)
+                promptRef.current = queuedFollowUp.text
+                setManualRefs(queuedFollowUp.refs.map((ref) => ({ ...ref })))
+                chooseAssistantMode(queuedFollowUp.assistantMode)
+                chooseAssistantEffort(queuedFollowUp.effort)
+                setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
+                requestAnimationFrame(() => textareaRef.current?.focus())
+              }}
+              onRemove={() => {
+                setQueuedFollowUps((previous) => removeQueuedFollowUp(previous, queuedFollowUp.conversationId, queuedFollowUp))
+              }}
+            />
           )}
           {discussOpen && recipesOpen && (
-            <div className="codex-recipe-popover" role="dialog" aria-label={t('Studio recipes')}>
-              <div className="codex-recipe-head">
-                <strong>{t('Studio recipes')}</strong>
-                <button type="button" className="codex-queue-btn" onClick={() => setRecipesOpen(false)}>×</button>
-              </div>
-              <div className="codex-recipe-list">
-                {studioRecipesList.map((recipe: StudioRecipe) => (
-                  <div key={recipe.id} className="codex-recipe-row">
-                    <button
-                      type="button"
-                      className="codex-recipe-apply"
-                      onClick={() => {
-                        chooseAssistantMode(recipe.assistantMode)
-                        chooseAssistantEffort(recipe.effort)
-                        setPrompt(recipe.prompt)
-                        promptRef.current = recipe.prompt
-                        setRecipesOpen(false)
-                        requestAnimationFrame(() => textareaRef.current?.focus())
-                      }}
-                    >
-                      <span className="codex-recipe-title">{t(recipe.name)}</span>
-                      <span className="codex-recipe-desc">{t(recipe.description)}</span>
-                    </button>
-                    {!recipe.builtIn && (
-                      <button
-                        type="button"
-                        className="codex-recipe-del"
-                        aria-label={t('Delete')}
-                        onClick={() => {
-                          deleteCustomStudioRecipe(recipe.id)
-                          setRecipesVersion((v) => v + 1)
-                        }}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              {prompt.trim() && (
-                <div className="codex-recipe-save">
-                  <input
-                    type="text"
-                    className="codex-sidebar-search"
-                    value={recipeName}
-                    onChange={(e) => setRecipeName(e.target.value)}
-                    placeholder={t('Recipe name…')}
-                    aria-label={t('Recipe name…')}
-                  />
-                  <button
-                    type="button"
-                    className="codex-queue-btn"
-                    onClick={() => {
-                      const title = recipeName.trim() || prompt.trim().slice(0, 32)
-                      saveCustomStudioRecipe({ name: title, prompt: prompt.trim(), assistantMode, effort: assistantEffort })
-                      setRecipeName('')
-                      setRecipesVersion((v) => v + 1)
-                      showToast(t('Saved recipe "{0}"', { 0: title }))
-                    }}
-                  >
-                    {t('Save draft')}
-                  </button>
-                </div>
-              )}
-            </div>
+            <PromptBarRecipesPopover
+              popoverRef={recipesPopoverRef}
+              recipes={studioRecipesList}
+              prompt={prompt}
+              recipeName={recipeName}
+              assistantMode={assistantMode}
+              assistantEffort={assistantEffort}
+              onRecipeNameChange={setRecipeName}
+              onClose={() => setRecipesOpen(false)}
+              onApply={(recipe) => {
+                chooseAssistantMode(recipe.assistantMode)
+                chooseAssistantEffort(recipe.effort)
+                setPrompt(recipe.prompt)
+                promptRef.current = recipe.prompt
+                setRecipesOpen(false)
+                requestAnimationFrame(() => textareaRef.current?.focus())
+              }}
+              onDelete={(id) => {
+                deleteCustomStudioRecipe(id)
+                setRecipesVersion((v) => v + 1)
+              }}
+              onSave={(input) => {
+                saveCustomStudioRecipe(input)
+                setRecipeName('')
+                setRecipesVersion((v) => v + 1)
+                showToast(t('Saved recipe "{0}"', { 0: input.name }))
+              }}
+            />
           )}
         <div ref={referenceChipsRef} className="onboarding-reference-target">
           <ReferenceChips
@@ -2419,9 +2402,9 @@ export function PromptBar({
                   title={t('Send to assistant: it returns ready prompts; explicit commands create a board result and ask for confirmation before an expensive batch (Shift+↵)')}
                   onClick={() => void ask()}
                 >
-                  <IconLLM size={16} />
-                  <span className="paid-action-label">{t('Send')}</span>
-                  {Boolean(prompt.trim()) && <PriceBadge
+                <IconLLM size={16} />
+                <span className="paid-action-label">{t('Send')}</span>
+                  {Boolean(prompt.trim()) && (!serverStatus?.mockMode || projectSource === 'cloud') && <PriceBadge
                     amount={chatEstimate?.costUsd ?? null}
                     precision={3}
                     title={t('Approximate cost of response')}
@@ -2432,14 +2415,18 @@ export function PromptBar({
             {mode === 'make' && (
             <button
               className="generate paid-action"
-              disabled={!ready || !generationReady || (!prompt.trim() && textRefs.length === 0)}
-              title={displayedGenerationPrice == null && displayModel?.pricingNote
-                ? t('Generate (Shift+Enter). Click again to run another generation in parallel. {0}', { 0: displayModel.pricingNote })
-                : t('Generate (Shift+Enter). Click again to run another generation in parallel')}
+              type="button"
+              disabled={!ready || !generationReady || Boolean(dockPreview.selection.error) || (!prompt.trim() && textRefs.length === 0 && !(Boolean(displayModel?.promptOptional) && composerRefs.some((ref) => ref.kind !== 'text')))}
+              title={dockPreview.selection.error
+                ? dockPreview.selection.error
+                : displayedGenerationPrice == null && displayModel?.pricingNote
+                  ? t('Generate (Shift+Enter). Click again to run another generation in parallel. {0}', { 0: displayModel.pricingNote })
+                  : t('Generate (Shift+Enter). Click again to run another generation in parallel')}
               onClick={() => void submit()}
             >
+              <IconGenerate size={17} weight="fill" />
               <span className="paid-action-label">{createLabel === 'Generate' ? t('Generate') : createLabel}</span>
-              {displayedGenerationPrice != null && (
+              {displayedGenerationPrice != null && (!serverStatus?.mockMode || projectSource === 'cloud') && (
                 <PriceBadge
                   amount={displayedGenerationPrice}
                   precision={2}
@@ -2475,6 +2462,7 @@ export function PromptBar({
               onParamsChange={updateParams}
               hasMediaRefs={hasMediaRefs}
               hasGifRef={composerRefs.some(isGifReference)}
+              refs={leadRefsFor(kind)}
               projectSource={projectSource}
               autoEnabled
               autoModelName={isAutoModelId(modelId)

@@ -22,7 +22,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; label?: stri
         <div className="error-boundary-card">
           <h2>{t('The interface stopped working{0}', { 0: where })}</h2>
           <p>{t('Your data is safe: boards are saved to disk, not the browser. Reloading the page usually helps.')}</p>
-          <button className="error-boundary-reload" onClick={() => window.location.reload()}>
+          <button type="button" className="error-boundary-reload" onClick={() => window.location.reload()}>
             {t('Reload')}
           </button>
           <details>

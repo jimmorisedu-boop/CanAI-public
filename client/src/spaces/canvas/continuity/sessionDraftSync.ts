@@ -58,11 +58,11 @@ export function scheduleSessionDraftSave(
   pending = { projectId, draft, source }
   // Switching mode/model/settings (including Use prompt) can be the last action
   // before reloading or closing the board. Save the draft immediately.
-  if (previous && (
+  if ((!previous && draft.kind !== 'image') || (previous && (
     previous.kind !== draft.kind
     || previous.modelId !== draft.modelId
     || JSON.stringify(previous.params ?? {}) !== JSON.stringify(draft.params ?? {})
-  )) {
+  ))) {
     void flushSessionDraft()
     return
   }

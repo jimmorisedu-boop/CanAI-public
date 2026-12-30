@@ -7,6 +7,7 @@ import { isCanvasSnapshot } from './canvasSnapshot.js'
 import type { Job } from './jobs.js'
 import { mutateProjectSnapshot } from './projects.js'
 import { mediaFilePathAsync } from './storage.js'
+import { workspaceBoardPort } from './workspaceBoardPort.js'
 
 // Результат генерации кладёт СЕРВЕР, когда доску не держит ни одно устройство.
 //
@@ -158,7 +159,10 @@ export async function markMcpCanvasJobFailed(job: Job, target: CanvasJobTarget):
       nextPending[idx] = { ...entry, status: 'error', error: nextError }
     }
     const next = { ...snapshot, pending: nextPending }
-    if (!isCanvasSnapshot(next)) return null
+    const valid = workspaceBoardPort()
+      ? isCanvasSnapshot({ version: 1, camera: { x: 0, y: 0, scale: 1 }, items: [], pending: nextPending })
+      : isCanvasSnapshot(next)
+    if (!valid) return null
     return next
   }, 'mcp')
   return outcome === 'saved'

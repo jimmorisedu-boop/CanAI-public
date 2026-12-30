@@ -28,6 +28,7 @@ A provider connection is required before you confirm a paid generation.
 
 - A new attempt after a failed paid request can make another provider call. Check Tasks before retrying.
 - System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.
+- Demo mode has no provider charges, so estimated price badges are hidden until a real generation route is available.
 
 ## Related topics
 

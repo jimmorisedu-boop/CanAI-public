@@ -944,10 +944,15 @@ body {
   color: var(--text-2);
 }
 
-.tablet-slot-unpin::before,
-.tablet-ref-drop::before {
+.tablet-slot-unpin::before {
   position: absolute;
   inset: -10px;
+  content: '';
+}
+
+.tablet-ref-drop::before {
+  position: absolute;
+  inset: -12px;
   content: '';
 }
 
@@ -1011,8 +1016,8 @@ body {
 }
 
 .tablet-zoom .ui-icon-btn {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
 }
 
 .tablet-zoom-value {
@@ -1024,7 +1029,7 @@ body {
 }
 
 .tablet-zoom-reset {
-  min-height: 38px;
+  min-height: 44px;
 }
 
 /* ── инспектор ─────────────────────────────────────────────────────────── */
@@ -1600,7 +1605,7 @@ body {
   position: relative;
   display: inline-flex;
   gap: 6px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 var(--space-2);
   justify-content: center;
   align-items: center;
@@ -3200,6 +3205,12 @@ body {
   background: rgba(10, 12, 16, 0.5);
 }
 
+.tablet-archive-pick::before {
+  position: absolute;
+  inset: -9px;
+  content: '';
+}
+
 .tablet-archive-pick.on {
   border-color: var(--accent);
   background: var(--accent);
@@ -4007,7 +4018,7 @@ body {
 .tablet-password-toggle {
   display: flex;
   width: min(320px, 100%);
-  min-height: 36px;
+  min-height: 44px;
   align-items: center;
   gap: 9px;
   color: var(--text-2);
@@ -4448,8 +4459,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
@@ -4468,7 +4479,7 @@ body {
 }
 
 .tablet-ink-finger {
-  height: 40px;
+  height: 44px;
   padding: 0 10px;
   white-space: nowrap;
   flex-shrink: 0;
@@ -4481,7 +4492,7 @@ body {
 }
 
 .tablet-ink-done {
-  height: 40px;
+  height: 44px;
   padding: 0 14px;
   white-space: nowrap;
   flex-shrink: 0;

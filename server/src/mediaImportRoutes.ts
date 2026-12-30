@@ -2,6 +2,7 @@ import { Readable } from 'node:stream'
 import { Router, type Request, type Response } from 'express'
 import type { MediaImportTask, MediaLinkPreview } from './mediaImportTypes.js'
 import { MediaLinkError, normalizeMediaLink } from './mediaLinkUrl.js'
+import { requireObjectBody } from './requestValidation.js'
 import { proxyRemoteRange, type SafeRemoteResponse } from './safeRemote.js'
 
 const SAFE_ENTRY_ID = /^[A-Za-z0-9._:-]{1,128}$/
@@ -53,7 +54,7 @@ export function createMediaImportRouter(
   const router = Router()
   const proxy = deps.proxyRange ?? proxyRemoteRange
 
-  router.post('/media-imports/preview', async (request, response) => {
+  router.post('/media-imports/preview', requireObjectBody('Invalid media import payload'), async (request, response) => {
     try {
       response.json(await manager.preview(bodyUrl(request)))
     } catch (error) {
@@ -61,7 +62,7 @@ export function createMediaImportRouter(
     }
   })
 
-  router.post('/media-imports', async (request, response) => {
+  router.post('/media-imports', requireObjectBody('Invalid media import payload'), async (request, response) => {
     try {
       const url = bodyUrl(request)
       const rawIds = request.body?.entryIds

@@ -7,6 +7,12 @@ import {
   transformLocalServerSource,
 } from './local-edition-server.mjs'
 
+function localMcpSource(name) {
+  const override = `local-edition/overrides/server/src/mcp/${name}`
+  const exported = `server/src/mcp/${name}`
+  return fs.existsSync(override) ? override : exported
+}
+
 test('local release keeps chat recovery and queue tests without removed Cloud fields', () => {
   const transform = name => transformLocalServerSource(name, fs.readFileSync(name, 'utf8'))
   const runner = transform('server/src/runner.ts')
@@ -39,6 +45,11 @@ test('exported local replay still deduplicates paid requests within their board'
   const tests = transformLocalServerSource('server/src/idempotency.test.ts', fs.readFileSync('server/src/idempotency.test.ts', 'utf8'))
   assert.doesNotMatch(tests, /accountCloudQuote/)
   assert.match(tests, /находит повтор по тому же ключу/)
+  const generationRoutes = transformLocalServerSource('server/src/routesGeneration.ts', fs.readFileSync('server/src/routesGeneration.ts', 'utf8'))
+  assert.doesNotMatch(generationRoutes, /prepareEditionCloudQuote|account-cloud|accountCloudQuote/u)
+  assert.match(generationRoutes, /withGenerationIdempotencyLock\(idempotencyScope\(\{ key: routeKey/u)
+  assert.match(generationRoutes, /idempotencyAppliesTo\(generationRoute\)/u)
+  assert.equal(isLocalServerSourcePath('server/src/runnerCloudParams.test.ts'), false)
 })
 
 test('local routes and runner keep validation errors without excluded Cloud dependencies', () => {
@@ -136,6 +147,9 @@ test('diagnostics and API smoke retain local behavior while Cloud endpoints are 
   assert.match(smoke, /cloudAccount\.status, 404/u)
   assert.match(smoke, /legacyCloudConnect\.status, 404/u)
   assert.match(smoke, /\/api\/edit-sessions/u)
+  assert.match(smoke, /firstPairIds\[0\], firstPairIds\[1\]/u)
+  assert.match(smoke, /cloudRefused\.status, 400/u)
+  assert.doesNotMatch(smoke, /cloudFirst|cloudReplay/u)
 })
 
 test('legacy shared jobs are ignored or terminally rejected before local execution', () => {
@@ -257,4 +271,23 @@ test('local server transforms keep tabletDailyLimit while stripping cloud pairin
   const remoteTestOut = transformLocalServerSource('server/src/remoteAccess.test.ts', fs.readFileSync('server/src/remoteAccess.test.ts', 'utf8'))
   assert.match(remoteTestOut, /svgUpload\.status, 400/u)
   assert.doesNotMatch(remoteTestOut, /cloudGen/u)
+})
+
+test('local MCP overrides keep voice notes and local tools without Cloud bridge imports', () => {
+  const files = [
+    'boardHelpers.ts', 'server.ts', 'toolsBatch.ts', 'toolsBoard.ts', 'toolsCanvas.ts',
+    'toolsGenerate.ts', 'toolsSequence.ts', 'types.ts', 'toolsNotes.ts', 'noteHelpers.ts', 'notesTools.test.ts',
+  ]
+  for (const name of files) {
+    const source = fs.readFileSync(localMcpSource(name), 'utf8')
+    assert.doesNotMatch(source, /cloudBoardBridge|\/api\/cloud|\/v3\/(?:boards|auth)|board\.isCloud|displayBoardId/u, name)
+  }
+  const server = fs.readFileSync(localMcpSource('server.ts'), 'utf8')
+  assert.match(server, /noteTools/u)
+  const notes = fs.readFileSync(localMcpSource('toolsNotes.ts'), 'utf8')
+  assert.match(notes, /canvas_get_notes/u)
+  assert.match(notes, /canvas_transcribe_audio/u)
+  assert.equal(isLocalServerSourcePath('server/src/mcp/cloudBoardBridge.ts'), false)
+  assert.equal(isLocalServerSourcePath('server/src/mcp/toolsNotes.ts'), true)
+  assert.equal(isLocalServerSourcePath('server/src/mcp/notesTools.test.ts'), true)
 })

@@ -1,6 +1,7 @@
 // Берём именно WASM-сборку, без WebGPU: она вдвое легче (13 МБ против 25) и
 // одинаково работает на любой машине покупателя.
 import * as ort from 'onnxruntime-web/wasm'
+import { ortAssetBase } from './ortAssetBase'
 import {
   cosineSimilarity,
   decodeFaces,
@@ -20,8 +21,7 @@ import {
 
 // Движок ищет .wasm рядом с собой; мы кладём его в public/ort, поэтому путь
 // задаём явно — иначе он полезет на CDN, а приложение обязано работать офлайн.
-const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/'
-ort.env.wasm.wasmPaths = `${baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`}ort/`
+ort.env.wasm.wasmPaths = ortAssetBase(import.meta.env?.BASE_URL ?? '/')
 // Потоки браузер даёт только страницам с особыми заголовками (COOP/COEP).
 // Их у нас нет и заводить ради этого нельзя: они ломают загрузку сторонних
 // картинок. Один поток на пару лиц — доли секунды.

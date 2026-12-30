@@ -9,13 +9,14 @@
 .tablet-video-frame-controls { flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 45%; overflow-y: auto; }
 .tablet-video-frame-controls > input { width: 100%; margin: 0; box-sizing: border-box; touch-action: pan-y; }
 .tablet-video-frame-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; }
-.tablet-video-frame-buttons .ui-btn { min-height: 36px; min-width: 36px; }
+.tablet-video-frame-buttons .ui-btn { min-height: 44px; min-width: 44px; }
 .tablet-video-frame-buttons > span { font-variant-numeric: tabular-nums; font-size: 12px; }
 .tablet-video-frame-basket { display: flex; gap: 8px; align-items: center; }
 .tablet-video-frame-strip { display: flex; gap: 6px; overflow-x: auto; flex: 1; min-width: 0; }
 .tablet-video-frame-strip > div { flex: none; position: relative; width: 76px; padding-bottom: 18px; }
 .tablet-media-viewer-stage .tablet-video-frame-strip img { width: 76px; height: 54px; object-fit: cover; }
 .tablet-video-frame-strip button { position: absolute; top: 0; right: 0; min-width: 28px; min-height: 28px; padding: 3px; }
+.tablet-video-frame-strip button::before { position: absolute; inset: -8px; content: ''; }
 .tablet-video-frame-strip small { position: absolute; bottom: 0; font-size: 11px; }
 
 .tablet-media-viewer-controls .ui-btn.on {

@@ -5,13 +5,20 @@ import { CATALOG, normalizeEndpoint } from './catalog.js'
 import { catalogDefaultIssues, catalogLibrary } from './catalogLibrary.js'
 import { GenerationRouteError, GenerationShuttingDownError } from './generationGate.js'
 import { parseParams } from './generationParams.js'
-import { findIdempotentReplay, idempotencyAppliesTo } from './idempotency.js'
-import { JobLimitError, jobs, MAX_LIVE_JOBS } from './jobs.js'
+import {
+  findGenerationReplay,
+  generationRequestHash,
+  idempotencyAppliesTo,
+  idempotencyScope,
+  withGenerationIdempotencyLock,
+} from './idempotency.js'
+import { getJobsRecoveryStatus, JobLimitError, jobs } from './jobs.js'
 import { MAX_WAITED_JOBS, publicLocalJob, waitForJobs } from './jobWait.js'
 import { validateModelParams, modelExecutionError } from './modelParams.js'
 import { effectiveCatalogPreset } from './modelRefLimits.js'
 import { MAX_PROMPT_CHARS } from './promptLimits.js'
 import { parseRefs } from './refs.js'
+import { isPlainObject } from './requestValidation.js'
 import {
   editionCatalogDefaults,
   handleEditionCancelJob,
@@ -20,7 +27,6 @@ import {
   isEditionRouteUnavailable,
   jobWaitDepsForRequest,
   parseEditionCanvasTarget,
-  prepareEditionCloudQuote,
   rejectRemoteCloudGeneration,
   selectEditionGenerationRoute,
   syncEditionModelVisibility,
@@ -43,7 +49,7 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
     const library = catalogLibrary.view()
     const defaults = editionCatalogDefaults(library.defaults, CATALOG)
     res.json({
-      models: CATALOG.map(({ contractRevision, adapterVersion, minExecutorVersion, lifecycle, pricingNote, id, name, kind, refs, params, pairId, videoRefs, videoPairId, refTagStyle, canvasHidden, englishPromptOnly, pricing, textPricing, contextWindowTokens, inputModalities, mediaInputMode, conditionalReferenceRequirement, minImageRefs, minAudioRefs, minVideoRefs, maxImageRefs, maxVideoRefs, maxAudioRefs, maxTotalRefs, audioRequiresVisualRef, audioFormats, imageInputField, videoInputField, audioInputField, endImageInputField, promptInputField, seedOutput }) => ({
+      models: CATALOG.map(({ contractRevision, adapterVersion, minExecutorVersion, lifecycle, pricingNote, id, name, kind, refs, params, pairId, videoRefs, videoPairId, refTagStyle, canvasHidden, englishPromptOnly, pricing, textPricing, contextWindowTokens, inputModalities, mediaInputMode, conditionalReferenceRequirement, minImageRefs, minAudioRefs, minVideoRefs, minTotalRefs, maxImageRefs, maxVideoRefs, maxAudioRefs, maxTotalRefs, audioRequiresVisualRef, audioFormats, imageInputField, videoInputField, audioInputField, endImageInputField, promptInputField, promptOptional, seedOutput }) => ({
         contractRevision, adapterVersion, minExecutorVersion, lifecycle, pricingNote,
         id,
         name,
@@ -67,6 +73,7 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
         minVideoRefs,
         maxVideoRefs,
         maxAudioRefs,
+        minTotalRefs,
         maxTotalRefs,
         audioRequiresVisualRef,
         audioFormats,
@@ -75,6 +82,7 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
         audioInputField,
         endImageInputField,
         promptRequired: promptInputField !== null,
+        promptOptional: Boolean(promptOptional),
         englishPromptOnly,
         seedOutput: Boolean(seedOutput),
       })),
@@ -86,6 +94,12 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
   router.post('/generate', asyncHandler(async (req, res) => {
     if (deps.isShuttingDown()) {
       return res.status(503).json({ error: 'CanAI is shutting down — try again after restart' })
+    }
+    if (getJobsRecoveryStatus().state === 'blocked') {
+      return res.status(503).json({ error: 'The job queue is blocked until its recovery files are reviewed', code: 'JOBS_RECOVERY_BLOCKED' })
+    }
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid generation request body', code: 'INVALID_BODY' })
     }
     const reqBody = (req.body ?? {}) as Record<string, unknown>
     const { kind, prompt, refs: rawRefs, model, params: rawParams, target: rawTarget,
@@ -99,10 +113,16 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
       idempotencyKey?: unknown
     }
 
+    if (rawIdempotencyKey !== undefined && (typeof rawIdempotencyKey !== 'string'
+      || !rawIdempotencyKey.trim() || rawIdempotencyKey.trim().length > 160
+      || /[\u0000/]/u.test(rawIdempotencyKey.trim()))) {
+      return res.status(400).json({ error: 'Invalid generation run key' })
+    }
+
     if (kind !== 'image' && kind !== 'video' && kind !== 'text' && kind !== 'audio' && kind !== 'other') {
       return res.status(400).json({ error: 'kind must be image, video, text, audio or other' })
     }
-    if (typeof prompt !== 'string' || !prompt.trim()) {
+    if (typeof prompt !== 'string') {
       return res.status(400).json({ error: 'Prompt is empty' })
     }
     if (prompt.length > MAX_PROMPT_CHARS) {
@@ -149,10 +169,11 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
       return res.status(400).json({ error: 'Parameters have an invalid format' })
     }
 
-    if (jobs.liveCount() >= MAX_LIVE_JOBS) {
-      return res.status(429).json({ error: 'Too many active generations — wait for the current ones to finish' })
-    }
-    const settings = await loadSettings().catch(() => null)
+    let settingsLoadFailed = false
+    const settings = await loadSettings().catch(() => {
+      settingsLoadFailed = true
+      return null
+    })
     let resolvedModel = typeof model === 'string' && model.trim() ? model.trim() : undefined
     const defaultSlot = kind === 'text'
       ? 'assistant'
@@ -166,6 +187,16 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
     }
     if (kind === 'text' && !resolvedModel) {
       resolvedModel = settings?.assistantModelId || 'gemini'
+    }
+    if (!prompt.trim()) {
+      if (cloudModel) {
+        if (refs.length === 0) return res.status(400).json({ error: 'Prompt is empty' })
+      } else {
+        const promptPreset = effectiveCatalogPreset(resolvedModel, kind, refs)
+        const canSkipPrompt = Boolean(promptPreset?.promptOptional || promptPreset?.promptInputField === null)
+          && refs.some((ref) => ref.kind !== 'text')
+        if (!canSkipPrompt) return res.status(400).json({ error: 'Prompt is empty' })
+      }
     }
     const executionError = cloudModel ? null : modelExecutionError(resolvedModel, kind, refs)
     if (executionError) return res.status(409).json({ error: executionError })
@@ -198,82 +229,71 @@ export function createGenerationRoutes(deps: GenerationRouteDeps): Router {
       throw error
     }
 
-    const quotePrep = await prepareEditionCloudQuote({
-      reqBody,
-      res,
-      generationRoute,
-      target,
+    const requestKey = typeof rawIdempotencyKey === 'string' ? rawIdempotencyKey.trim() : undefined
+    const requestHash = generationRequestHash({
       kind,
-      prompt,
+      prompt: prompt.trim(),
       refs,
-      resolvedModel,
+      model: typeof model === 'string' ? model.trim() : '',
       params,
+      projectId: target?.kind === 'canvas' ? target.projectId : undefined,
+      source: target?.kind === 'canvas' ? (target.source ?? 'local') : 'local',
     })
-    if (quotePrep.handled) return
+    const projectId = target?.kind === 'canvas' ? target.projectId : undefined
 
-    // ⚠️ Серверная идемпотентность (пункт плана аудита 4): локальные запуски не
-    // должны дважды тратить деньги, если ответ сервера потерялся (сетевой обрыв
-    // после постановки) и клиент повторил запрос с тем же idempotencyKey.
-    // Честный клиент присылает ключ (useGeneration/prepare). Находим созданную
-    // задачу и возвращаем её jobId вместо новой постановки. Проверка идёт ДО
-    // дневного лимита планшета, чтобы повтор не сжигал счётчик лишний раз.
-    let localIdempotencyKey: string | undefined
-    if (idempotencyAppliesTo(generationRoute)) {
-      localIdempotencyKey = typeof rawIdempotencyKey === 'string' && rawIdempotencyKey.trim()
-        ? rawIdempotencyKey.trim()
-        : undefined
-      if (localIdempotencyKey !== undefined && localIdempotencyKey.length > 160) {
-        return res.status(400).json({ error: 'Run key is too long' })
-      }
-      if (localIdempotencyKey) {
-        const repeated = findIdempotentReplay(jobs.all(), {
-          idempotencyKey: localIdempotencyKey,
-          generationRoute,
-          projectId: target?.kind === 'canvas' ? target.projectId : undefined,
+    const routeKey = requestKey
+    const createOrReplay = async (): Promise<{ jobId: string; errorStatus?: number; error?: string; errorCode?: string }> => {
+      if (routeKey && (idempotencyAppliesTo(generationRoute))) {
+        const replay = findGenerationReplay(jobs.all(), {
+          key: routeKey,
+          route: generationRoute,
+          projectId,
+          hash: requestHash,
         })
-        if (repeated) return res.json({ jobId: repeated.id })
+        if (replay.kind === 'replay') return { jobId: replay.job.id }
+        if (replay.kind === 'conflict') {
+          return { jobId: '', errorStatus: 409, error: 'Run key was already used for a different request', errorCode: 'IDEMPOTENCY_KEY_REUSED' }
+        }
       }
-    }
-    // ⚠️ Быстрый расход с планшета (пункт плана аудита 3) — дневной лимит локальных
-    // генераций, который хозяин ставит на компьютере в настройках. Считаем только
-    // честную локальную оплату своим ключом: mock и сетевые проекты сюда не
-    // попадают (у тех свой сервер). Маркер res.locals.remoteTablet ставит сама
-    // планшетная дверь (remoteApp.ts) после PIN/CSRF/allowlist — клиентский
-    // заголовок здесь не источник доверия. Для компьютера хозяина лимита нет.
-    const tabletDailyLimit = settings?.tabletDailyGenerationLimit ?? 0
-    if (res.locals.remoteTablet === true
-      && generationRoute === 'local'
-      && tabletDailyLimit > 0) {
-      const allowed = await takeLocalGenerationFromTablet(tabletDailyLimit)
-      if (!allowed) {
-        return res.status(429).json({
-          error: `Daily tablet generation limit used (${tabletDailyLimit}) — counter resets after midnight`,
-        })
+      // Replays are checked before tablet counters, capacity checks and writes.
+      if (res.locals.remoteTablet === true && generationRoute === 'local' && settingsLoadFailed) {
+        return {
+          jobId: '',
+          errorStatus: 503,
+          error: 'Could not verify daily tablet generation limit',
+          errorCode: 'TABLET_DAILY_LIMIT_UNAVAILABLE',
+        }
       }
-    }
-    let job
-    try {
-      job = jobs.create(kind, prompt.trim(), refs, resolvedModel, params, target)
-      job.generationRoute = generationRoute
-      quotePrep.applyToJob?.(job)
-      // Ключ повтор-ловли сохраняем с задачей: после перезапуска сервер
-      // восстановит его из jobs.json и продолжит отдавать тот же jobId повтору.
-      if (localIdempotencyKey) job.idempotencyKey = localIdempotencyKey
-    } catch (error) {
-      if (error instanceof JobLimitError) {
-        return res.status(429).json({ error: error.message })
+      const tabletDailyLimit = settings?.tabletDailyGenerationLimit ?? 0
+      if (res.locals.remoteTablet === true && generationRoute === 'local' && tabletDailyLimit > 0) {
+        const allowed = await takeLocalGenerationFromTablet(tabletDailyLimit)
+        if (!allowed) return { jobId: '', errorStatus: 429, error: `Daily tablet generation limit used (${tabletDailyLimit}) — counter resets after midnight` }
       }
-      throw error
-    }
-    try {
-      await persistAndEnqueueJob(job)
-    } catch (error) {
-      if (error instanceof GenerationShuttingDownError) {
-        return res.status(503).json({ error: error.message })
+      let job
+      try {
+        job = jobs.create(kind, prompt.trim(), refs, resolvedModel, params, target)
+        job.generationRoute = generationRoute
+        if (routeKey) job.idempotencyKey = routeKey
+        if (routeKey) job.idempotencyHash = requestHash
+      } catch (error) {
+        if (error instanceof JobLimitError) return { jobId: '', errorStatus: 429, error: error.message }
+        throw error
       }
-      return res.status(500).json({ error: 'Could not safely persist the job to disk' })
+      try {
+        await persistAndEnqueueJob(job)
+      } catch (error) {
+        if (error instanceof GenerationShuttingDownError) return { jobId: '', errorStatus: 503, error: error.message }
+        return { jobId: '', errorStatus: 500, error: 'Could not safely persist the job to disk' }
+      }
+      return { jobId: job.id }
     }
-    res.json({ jobId: job.id })
+    const result = routeKey
+      ? await withGenerationIdempotencyLock(idempotencyScope({ key: routeKey, route: generationRoute, projectId }), createOrReplay)
+      : await createOrReplay()
+    if (result.errorStatus) {
+      return res.status(result.errorStatus).json({ error: result.error, ...(result.errorCode ? { code: result.errorCode } : {}) })
+    }
+    res.json({ jobId: result.jobId })
   }))
 
   router.get('/jobs/:id', asyncHandler(async (req, res) => {

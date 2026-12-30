@@ -137,12 +137,13 @@ export class PortableMediaTools {
       fetchRelease: input.fetchRelease ?? (async (repo) => {
         const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
           headers: { Accept: 'application/vnd.github+json', 'User-Agent': GITHUB_USER_AGENT },
+          signal: AbortSignal.timeout(30_000),
         })
         if (!response.ok) throw new Error(`GitHub release unavailable (HTTP ${response.status})`)
         return await response.json() as GitHubRelease
       }),
       fetchAsset: input.fetchAsset ?? (async (url) => {
-        const response = await fetch(url, { headers: { 'User-Agent': GITHUB_USER_AGENT }, redirect: 'follow' })
+        const response = await fetch(url, { headers: { 'User-Agent': GITHUB_USER_AGENT }, redirect: 'follow', signal: AbortSignal.timeout(120_000) })
         if (!response.ok) throw new Error(`Binary file unavailable (HTTP ${response.status})`)
         const rawSize = Number(response.headers.get('content-length'))
         return {

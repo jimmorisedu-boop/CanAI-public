@@ -5,6 +5,8 @@ import { cancelMacroRun, listMacroRuns, startMacroRun } from './macroRuns.js'
 import { deliveringNodeIds, GENERATIVE_KINDS } from './macroGraph.js'
 import type { MacroGraph, MacroInputSnapshot } from './macroGraph.js'
 import { parseRefs } from './refs.js'
+import { logNote } from './log.js'
+import { requireObjectBody } from './requestValidation.js'
 import { loadSettings } from './settings.js'
 import { takeLocalGenerationFromTablet } from './tabletDailyLimit.js'
 import { workflowStore } from './workflows.js'
@@ -70,7 +72,7 @@ macroRunRouter.get('/macros/:id/plan', async (req, res) => {
   }
 })
 
-macroRunRouter.post('/macros/:id/run', async (req, res) => {
+macroRunRouter.post('/macros/:id/run', requireObjectBody('Invalid macro run payload'), async (req, res) => {
   const body = (req.body ?? {}) as {
     project?: unknown
     refs?: unknown
@@ -98,7 +100,15 @@ macroRunRouter.post('/macros/:id/run', async (req, res) => {
       return res.status(400).json({ error: 'The macro graph is empty' })
     }
     if (res.locals.remoteTablet === true && !config.mockMode && Boolean(config.falKey)) {
-      const settings = await loadSettings().catch(() => null)
+      let settings
+      try {
+        settings = await loadSettings()
+      } catch {
+        return res.status(503).json({
+          error: 'Could not verify daily tablet generation limit',
+          code: 'TABLET_DAILY_LIMIT_UNAVAILABLE',
+        })
+      }
       const limit = settings?.tabletDailyGenerationLimit ?? 0
       const generativeCount = graph.nodes.filter((node) => GENERATIVE_KINDS.has(String(node?.data?.kind ?? ''))).length
       if (limit > 0 && generativeCount > 0) {
@@ -121,7 +131,9 @@ macroRunRouter.post('/macros/:id/run', async (req, res) => {
     })
     res.json({ run })
   } catch (error) {
-    res.status(400).json({ error: error instanceof Error ? error.message : 'Could not run macro' })
+    const message = error instanceof Error ? error.message : String(error)
+    logNote('macro-run', `POST /macro-runs failed: ${message}`)
+    res.status(400).json({ error: 'Could not run macro', code: 'MACRO_RUN_FAILED' })
   }
 })
 

@@ -22,6 +22,7 @@ Switch to the other tab. In a second window, choose Work here or click the board
 
 - A tablet or another browser counts as another device: it asks before the board moves.
 - After the board moves, Undo starts fresh, and the typed prompt stays in the tab where you typed it.
+- Your selected generation tab (including Audio) and model choice persist across page reloads.
 
 ## Related topics
 

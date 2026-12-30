@@ -1,4 +1,5 @@
 import type { CanvasStore } from './canvasStore'
+import { attachedVoiceNoteIds } from './voiceNoteRecorder'
 
 export interface DragNode {
   id(): string
@@ -25,6 +26,8 @@ interface DragOrigin {
   w: number
   h: number
   rotation?: number
+  /** Прикреплённая голосовая заметка едет вместе с целевым объектом, но не копируется по Alt. */
+  attachedFollower?: boolean
 }
 
 /**
@@ -56,21 +59,28 @@ export function beginGroupDrag(store: CanvasStore, leaderId: string, nodes: Drag
   const movingIds = selected.has(leaderId) && selected.size > 1
     ? selected
     : new Set([leaderId])
+  const attachedIds = attachedVoiceNoteIds(store.getItems(), movingIds)
+    .filter((id) => store.looksEditable([id]))
   const nodesById = new Map(nodes.map((node) => [node.id(), node]))
   const itemsById = new Map(store.getSelectableItems().map((item) => [item.id, item]))
   const leader = nodesById.get(leaderId)
   if (!leader) throw new Error('Dragged object not found')
-  const origins = [...movingIds].flatMap((id): DragOrigin[] => {
+  const buildOrigin = (id: string, attachedFollower = false): DragOrigin[] => {
     const node = nodesById.get(id) ?? null
     const item = itemsById.get(id)
     if (item) {
       return [{
         id, node, x: item.x, y: item.y, w: item.w, h: item.h,
         ...('rotation' in item ? { rotation: item.rotation } : {}),
+        ...(attachedFollower ? { attachedFollower: true } : {}),
       }]
     }
     return node ? [{ id, node, x: node.x(), y: node.y(), w: 0, h: 0 }] : []
-  })
+  }
+  const origins = [
+    ...[...movingIds].flatMap((id) => buildOrigin(id, false)),
+    ...attachedIds.flatMap((id) => buildOrigin(id, true)),
+  ]
   return { leader, leaderX: leader.x(), leaderY: leader.y(), origins, previewSentAt: 0 }
 }
 

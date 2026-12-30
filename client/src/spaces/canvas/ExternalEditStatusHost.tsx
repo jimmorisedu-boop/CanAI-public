@@ -5,7 +5,7 @@ import type { ExternalEditSnapshot } from './externalEditRegistry'
 import { editNoticeGroupText, groupEditNotices } from './editNoticeGroups'
 import { useEditNotices } from './useEditNotices'
 import { systemErrorMessage } from '../../ui/systemMessage'
-import { useT } from '../../i18n/context.js'
+import { t as translate, useT } from '../../i18n/index.js'
 
 
 export interface ExternalEditStatusHostProps {
@@ -28,30 +28,30 @@ export interface ExternalEditAnnouncement {
 const browserAnnouncements = new Set<string>()
 
 function projectLabel(session: PublicEditSession): string {
-  return session.projectName ? `«${session.projectName}»` : "remote board"
+  return session.projectName ? `«${session.projectName}»` : translate('remote board')
 }
 
 function sessionAnnouncement(session: PublicEditSession): ExternalEditAnnouncement {
   if (session.state === 'broken') {
     return {
-      message: session.error ? systemErrorMessage(session.error) : "Failed to continue external editing",
+      message: session.error ? systemErrorMessage(session.error) : translate('Failed to continue external editing'),
       priority: 'assertive',
     }
   }
   if (session.state === 'ready') {
     return {
-      message: `Edit ready for board ${projectLabel(session)}`,
+      message: translate('Edit ready for board {0}', { 0: projectLabel(session) }),
       priority: 'polite',
     }
   }
   if (session.state === 'applied') {
     return {
-      message: `Edit applied on board ${projectLabel(session)}`,
+      message: translate('Edit applied on board {0}', { 0: projectLabel(session) }),
       priority: 'polite',
     }
   }
   return {
-    message: `"${session.sourceName}" is open in the editor - waiting to save`,
+    message: translate('"{0}" is open in the editor - waiting to save', { 0: session.sourceName }),
     priority: 'polite',
   }
 }
@@ -82,25 +82,25 @@ export function externalEditAnnouncement(
 function cardText(session: PublicEditSession): { title: string; detail: string } {
   if (session.state === 'broken') {
     return {
-      title: "Failed to continue external editing",
-      detail: session.error ? systemErrorMessage(session.error) : "The session requires attention.",
+      title: translate('Failed to continue external editing'),
+      detail: session.error ? systemErrorMessage(session.error) : translate('The session requires attention.'),
     }
   }
   if (session.state === 'ready') {
     return {
-      title: `Edit ready for board ${projectLabel(session)}`,
-      detail: "Open the original board and the edits will be applied and saved automatically.",
+      title: translate('Edit ready for board {0}', { 0: projectLabel(session) }),
+      detail: translate('Open the original board and the edits will be applied and saved automatically.'),
     }
   }
   if (session.state === 'applied') {
     return {
-      title: `Edit applied on board ${projectLabel(session)}`,
-      detail: "The tracking continues until it clearly stops.",
+      title: translate('Edit applied on board {0}', { 0: projectLabel(session) }),
+      detail: translate('The tracking continues until it clearly stops.'),
     }
   }
   return {
-    title: `"${session.sourceName}" is open in the editor`,
-    detail: `I'm waiting for saving (Ctrl+S) for the ${projectLabel(session)} board.`,
+    title: translate('"{0}" is open in the editor', { 0: session.sourceName }),
+    detail: translate("I'm waiting for saving (Ctrl+S) for the {0} board.", { 0: projectLabel(session) }),
   }
 }
 
@@ -187,7 +187,7 @@ export function ExternalEditStatusHost({
                   }
                 }}
               >
-                Stop tracking
+                {t('Stop tracking')}
               </button>
               {!broken && (
                 <button

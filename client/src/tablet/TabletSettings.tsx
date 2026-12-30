@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, type FaceModelsResponse } from '../api'
 import type { FfmpegStateResponse } from '../settings/mediaToolsState'
 import { IconCompare, IconInfo, IconSettings, IconSound, IconText, IconTrash, IconMagic } from '../ui/icons'
@@ -6,6 +6,7 @@ import { useCatalogModels } from '../spaces/canvas/genOptions'
 import { DEFAULT_FACE_THRESHOLD } from '../spaces/canvas/compare/faceMath'
 import { deviceName } from '../spaces/canvas/continuity/deviceIdentity'
 import { notify } from '../spaces/canvas/notifications'
+import { InlineNotice } from '../ui/InlineNotice'
 import { TabletFullScreen } from './TabletFullScreen'
 import { TabletTrash } from './TabletTrash'
 import { applyTheme, readTheme, type TabletTheme } from './tabletTheme'
@@ -31,13 +32,21 @@ export function TabletSettings({ onClose }: { onClose(): void }) {
   const t = useT()
   const [section, setSection] = useState<Section>('general')
   const [settings, setSettings] = useState<ServerSettings | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
   const [theme, setTheme] = useState<TabletTheme>(() => readTheme())
   const [balance, setBalance] = useState<number | null>(null)
   const { models } = useCatalogModels()
-  useEffect(() => {
-    void api.getSettings().then((value) => setSettings(value as ServerSettings)).catch(() => {})
+  const loadSettings = useCallback(() => {
+    setLoading(true)
+    setLoadError(null)
+    void api.getSettings()
+      .then((value) => { setSettings(value as ServerSettings); setLoadError(null) })
+      .catch((cause: unknown) => setLoadError(tabletSystemMessage(cause, t('Could not load settings'))))
+      .finally(() => setLoading(false))
     void api.getFalBalance().then((value) => setBalance(value.balance)).catch(() => {})
-  }, [])
+  }, [t])
+  useEffect(() => { loadSettings() }, [loadSettings])
   const patch = (next: Parameters<typeof api.patchSettings>[0]) => {
     setSettings((current) => ({ ...current, ...next }))
     void api.patchSettings(next).catch((cause: unknown) => notify({ kind: 'error', message: tabletSystemMessage(cause, t('Settings were not saved')) }))
@@ -48,13 +57,14 @@ export function TabletSettings({ onClose }: { onClose(): void }) {
         {SECTIONS.map((entry) => <button key={entry.id} type="button" className={`tablet-settings-item ${section === entry.id ? 'on' : ''}`} aria-current={section === entry.id} onClick={() => setSection(entry.id)}>{entry.icon}<span>{t(entry.label)}</span></button>)}
       </nav>
       <div className="tablet-settings-main">
+        {loadError && <InlineNotice className="tablet-error" tone="error" title={loadError} action={{ label: t('Retry'), onClick: loadSettings }} />}
         {section === 'general' && <>
           <Row title={t('Theme')} note={t('The tablet keeps its theme separate from the computer.')}><div className="ui-toggle" role="group" aria-label={t('Theme')}>{([['light', 'Light'], ['dark', 'Dark'], ['system', 'System']] as const).map(([value, label]) => <button key={value} type="button" className={theme === value ? 'on' : ''} aria-pressed={theme === value} onClick={() => { setTheme(value); applyTheme(value) }}>{t(label)}</button>)}</div></Row>
-          <Row title={t('Ask before expensive generation')} note={t('Runs below this amount start without asking.')}><div className="ui-toggle" role="group" aria-label={t('Confirmation threshold')}>{[0, 0.5, 1, 5].map((value) => <button key={value} type="button" className={(settings?.confirmCostAboveUsd ?? 1) === value ? 'on' : ''} aria-pressed={(settings?.confirmCostAboveUsd ?? 1) === value} onClick={() => patch({ confirmCostAboveUsd: value })}>{value === 0 ? t('always') : `$${value.toFixed(2)}`}</button>)}</div></Row>
-          <Row title={t('fal key')} note={t('Set on the computer only — the key is unavailable on the tablet.')}><span className="ui-chip">{settings?.falKeySet ? t('set') : t('not set')}</span></Row>
+          <Row title={t('Ask before expensive generation')} note={t('Runs below this amount start without asking.')}><div className="ui-toggle" role="group" aria-label={t('Confirmation threshold')}>{[0, 0.5, 1, 5].map((value) => <button key={value} type="button" disabled={loading || Boolean(loadError)} className={(settings?.confirmCostAboveUsd ?? 1) === value ? 'on' : ''} aria-pressed={(settings?.confirmCostAboveUsd ?? 1) === value} onClick={() => patch({ confirmCostAboveUsd: value })}>{value === 0 ? t('always') : `$${value.toFixed(2)}`}</button>)}</div></Row>
+          <Row title={t('fal key')} note={t('Set on the computer only — the key is unavailable on the tablet.')}><span className="ui-chip">{loading ? t('Loading…') : loadError ? t('—') : settings?.falKeySet ? t('set') : t('not set')}</span></Row>
           <Row title={t('fal balance')} note={t('Remaining balance.')}><span className="ui-chip">{balance == null ? t('—') : `$${balance.toFixed(2)}`}</span></Row>
         </>}
-        {section === 'assistant' && <Row title={t('Assistant model')} note={t('The assistant uses it in the creation dock.')}><select className="ui-field" aria-label={t('Assistant model')} value={settings?.assistantModelId ?? 'gemini'} onChange={(event) => patch({ assistantModelId: event.target.value })}>{models.filter((model) => model.kind === 'text').map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></Row>}
+        {section === 'assistant' && <Row title={t('Assistant model')} note={t('The assistant uses it in the creation dock.')}><select className="ui-field" aria-label={t('Assistant model')} disabled={loading || Boolean(loadError)} value={settings?.assistantModelId ?? 'gemini'} onChange={(event) => patch({ assistantModelId: event.target.value })}>{models.filter((model) => model.kind === 'text').map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></Row>}
         {section === 'face' && <FaceSection threshold={settings?.faceThreshold ?? DEFAULT_FACE_THRESHOLD} onThreshold={(value) => patch({ faceThreshold: value })} />}
         {section === 'media' && <MediaSection />}
         {section === 'trash' && <TabletTrash />}

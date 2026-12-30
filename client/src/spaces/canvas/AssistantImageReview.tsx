@@ -22,7 +22,7 @@ export function AssistantImageReview({ taskId, review,...location }: { taskId: s
     <img src={review.sourceSrc} alt={t('Current image')} style={{maxWidth:'100%',maxHeight:180,objectFit:'contain'}} />
     <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{review.prompt}</pre>
     {error&&<p role="alert">{error}</p>}
-    <button className="ui-btn" disabled={busy} onClick={()=>void decide('approved')}>{t('Generate preview · ${0}',{0:(review.estimateMicros/1_000_000).toFixed(3)})}</button>
-    <button className="ui-btn quiet" disabled={busy} onClick={()=>void decide('rejected')}>{t('Reject preview')}</button>
+    <button type="button" className="ui-btn" disabled={busy} onClick={()=>void decide('approved')}>{t('Generate preview · ${0}',{0:(review.estimateMicros/1_000_000).toFixed(3)})}</button>
+    <button type="button" className="ui-btn quiet" disabled={busy} onClick={()=>void decide('rejected')}>{t('Reject preview')}</button>
   </section>
 }

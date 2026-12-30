@@ -59,7 +59,7 @@
   height: 17px;
   padding-right: 4px;
   padding-left: 4px;
-  font-size: 10px;
+  font-size: var(--text-micro);
 }
 
 /* ── панель действий выделения ────────────────────────────────────────── */
@@ -68,7 +68,7 @@
   gap: 2px;
   min-height: calc(44px * var(--tablet-ui-scale));
   padding: 3px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
 }
 
 .tablet-context-action,
@@ -80,7 +80,7 @@
   padding-right: 0;
   padding-left: 0;
   gap: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
 }
 
 .tablet-context-action > span {

@@ -142,13 +142,21 @@ export async function runSecretScan({ workspace, gitleaks, nodePath = process.ex
 export async function runNativePackage({ workspace, platform, gitleaks, nodePath = process.execPath, runner, logs }) {
   const env = { ...process.env, GITLEAKS_BIN: gitleaks, PATH: `${path.dirname(nodePath)}${path.delimiter}${process.env.PATH ?? ''}` }
   if (platform === 'windows') {
+    const pkgTemp = path.join(path.dirname(workspace), 'package-tmp')
+    await fs.mkdir(pkgTemp, { recursive: true })
+    const winEnv = { ...env }
+    for (const key of Object.keys(winEnv)) {
+      if (key.toLowerCase() === 'temp' || key.toLowerCase() === 'tmp') delete winEnv[key]
+    }
+    winEnv.TEMP = pkgTemp
+    winEnv.TMP = pkgTemp
     await runCommand({
       runner,
       label: 'native Windows package',
       file: 'powershell.exe',
       args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(workspace, 'make-dist.ps1')],
       cwd: workspace,
-      env,
+      env: winEnv,
       logPath: path.join(logs, 'make-dist.log'),
     })
   } else if (platform === 'macos') {

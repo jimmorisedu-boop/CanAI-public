@@ -23,7 +23,7 @@ export function AssistantContentPackageReview({taskId,review,...location}:{taskI
     <details><summary>{t('Files')} · {review.files.length}</summary>{review.files.map(p=><p key={p}><code>{p}</code></p>)}</details>
     <p>{t(review.edit?'Existing canvas objects':'New canvas copies')}: {targets?new Set(targets.flatMap(t=>[t.imageItemId,t.captionItemId])).size:review.items.length*(review.formats.length+1)}</p>
     {error&&<p role="alert">{error}</p>}
-    <button className="ui-btn" disabled={busy} onClick={()=>void decide('approved')}>{t('Prepare package')}</button>
-    <button className="ui-btn quiet" disabled={busy} onClick={()=>void decide('rejected')}>{t('Reject package')}</button>
+    <button type="button" className="ui-btn" disabled={busy} onClick={()=>void decide('approved')}>{t('Prepare package')}</button>
+    <button type="button" className="ui-btn quiet" disabled={busy} onClick={()=>void decide('rejected')}>{t('Reject package')}</button>
   </section>
 }

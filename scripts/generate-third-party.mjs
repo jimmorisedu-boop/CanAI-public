@@ -13,6 +13,7 @@ const licenseOverrides = new Map([
   // берём официальный текст из репозитория Microsoft.
   ['onnxruntime-web', 'onnxruntime.txt'],
   ['onnxruntime-common', 'onnxruntime.txt'],
+  ['onnxruntime-node', 'onnxruntime.txt'],
   ['guid-typescript', 'guid-typescript.txt'],
 ])
 
@@ -37,14 +38,8 @@ function licenseOverrideFor(packageName, version) {
   if (packageName.startsWith('@img/sharp-libvips-') && (version === '1.3.3' || version === '1.3.4')) {
     return 'sharp-libvips.txt'
   }
-  // Начиная с sharp 0.35 Windows-пакет объединяет addon и DLL libvips.
-  // В 0.35.4 внутри sharp-libvips 1.3.3, в 0.35.5 — 1.3.4, поэтому
-  // им нужен тот же полный LGPL/GPL bundle и официальный
-  // список встроенных библиотек.
-  if (
-    packageName.startsWith('@img/sharp-win32-') &&
-    (version === '0.35.4' || version === '0.35.5')
-  ) {
+  // sharp 0.35.5 bundles the Windows addon with libvips 1.3.4.
+  if (packageName.startsWith('@img/sharp-win32-') && (version === '0.35.4' || version === '0.35.5')) {
     return 'sharp-libvips.txt'
   }
   return licenseOverrides.get(packageName)

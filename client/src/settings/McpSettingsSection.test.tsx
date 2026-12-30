@@ -4,7 +4,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LanguageProvider } from '../i18n/context.js'
 import { createLanguageStore } from '../i18n/language.js'
-import { buildAntigravityMcpConfig, buildHttpMcpConfig, buildStdioMcpConfig, formatConnectedClients, McpSettingsSection } from './McpSettingsSection.js'
+import { buildAntigravityHttpMcpConfig, buildAntigravityMcpConfig, buildHttpMcpConfig, buildStdioMcpConfig, formatConnectedClients, McpSettingsSection } from './McpSettingsSection.js'
 
 test('buildHttpMcpConfig and buildStdioMcpConfig produce valid MCP client snippets', () => {
   const httpJson = JSON.parse(buildHttpMcpConfig('http://127.0.0.1:8787/mcp')) as {
@@ -12,10 +12,22 @@ test('buildHttpMcpConfig and buildStdioMcpConfig produce valid MCP client snippe
   }
   assert.equal(httpJson.mcpServers.canai.url, 'http://127.0.0.1:8787/mcp')
 
-  const antigravityJson = JSON.parse(buildAntigravityMcpConfig('http://127.0.0.1:8787/mcp')) as {
+  const antigravityHttpJson = JSON.parse(buildAntigravityHttpMcpConfig('http://127.0.0.1:8787/mcp')) as {
     mcpServers: { canai: { serverUrl: string } }
   }
-  assert.equal(antigravityJson.mcpServers.canai.serverUrl, 'http://127.0.0.1:8787/mcp')
+  assert.equal(antigravityHttpJson.mcpServers.canai.serverUrl, 'http://127.0.0.1:8787/mcp')
+
+  const antigravityJson = JSON.parse(buildAntigravityMcpConfig('C:\\Program Files\\nodejs\\node.exe', 'F:\\CanAI\\server\\bin\\canai-mcp.mjs')) as {
+    mcpServers: { canai: { command: string; args: string[]; env?: Record<string, string> } }
+  }
+  assert.equal(antigravityJson.mcpServers.canai.command, 'C:\\Program Files\\nodejs\\node.exe')
+  assert.deepEqual(antigravityJson.mcpServers.canai.args, ['F:\\CanAI\\server\\bin\\canai-mcp.mjs'])
+  assert.equal(antigravityJson.mcpServers.canai.env, undefined)
+
+  const antigravityWithDataJson = JSON.parse(buildAntigravityMcpConfig('C:\\Program Files\\nodejs\\node.exe', 'F:\\CanAI\\server\\bin\\canai-mcp.mjs', 'F:\\CustomData')) as {
+    mcpServers: { canai: { command: string; args: string[]; env?: Record<string, string> } }
+  }
+  assert.deepEqual(antigravityWithDataJson.mcpServers.canai.env, { CANAI_DATA_DIR: 'F:\\CustomData' })
 
   const stdioJson = JSON.parse(buildStdioMcpConfig('C:\\Program Files\\nodejs\\node.exe', 'F:\\CanAI\\server\\bin\\canai-mcp.mjs')) as {
     mcpServers: { canai: { command: string; args: string[]; env?: Record<string, string> } }
@@ -63,7 +75,8 @@ test('McpSettingsSection renders English and Russian localization cleanly in SSR
     </LanguageProvider>,
   )
   assert.match(loadedHtml, /Cursor \/ HTTP/u)
-  assert.match(loadedHtml, /Antigravity/u)
+  assert.match(loadedHtml, /Antigravity \(HTTP\)/u)
+  assert.match(loadedHtml, /Antigravity \(stdio\)/u)
   assert.match(loadedHtml, /Claude Desktop \(stdio\)/u)
   assert.match(loadedHtml, /Connected clients.*Cursor \(2\), Antigravity/u)
   assert.match(loadedHtml, /Disconnect all/u)
@@ -118,4 +131,44 @@ test('McpSettingsSection renders English and Russian localization cleanly in SSR
     </LanguageProvider>,
   )
   assert.match(ruWithSessionsHtml, /Отключить все/u)
+
+  const fallbackEnHtml = renderToStaticMarkup(
+    <LanguageProvider store={createLanguageStore(null)}>
+      <McpSettingsSection
+        initialInfo={{
+          enabled: true,
+          allowGeneration: false,
+          endpointUrl: 'http://127.0.0.1:8788/mcp',
+          port: 8788,
+          stdioScriptPath: 'F:\\CanAI\\server\\bin\\canai-mcp.mjs',
+          nodeExecutable: 'C:\\Program Files\\nodejs\\node.exe',
+          skillPath: 'F:\\CanAI\\packages\\mcp-skill\\SKILL.md',
+          dataDir: null,
+          toolCount: 27,
+          activeSessions: [],
+        }}
+      />
+    </LanguageProvider>,
+  )
+  assert.match(fallbackEnHtml, /fallback port 8788/u)
+
+  const fallbackRuHtml = renderToStaticMarkup(
+    <LanguageProvider store={ruStore}>
+      <McpSettingsSection
+        initialInfo={{
+          enabled: true,
+          allowGeneration: false,
+          endpointUrl: 'http://127.0.0.1:8788/mcp',
+          port: 8788,
+          stdioScriptPath: 'F:\\CanAI\\server\\bin\\canai-mcp.mjs',
+          nodeExecutable: 'C:\\Program Files\\nodejs\\node.exe',
+          skillPath: 'F:\\CanAI\\packages\\mcp-skill\\SKILL.md',
+          dataDir: null,
+          toolCount: 27,
+          activeSessions: [],
+        }}
+      />
+    </LanguageProvider>,
+  )
+  assert.match(fallbackRuHtml, /резервном порту 8788/u)
 })

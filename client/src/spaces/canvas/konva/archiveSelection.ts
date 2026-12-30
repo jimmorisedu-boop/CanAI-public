@@ -25,7 +25,7 @@ export function archiveTargets(store: CanvasStore, itemId?: string): string[] {
   const selected = store.getSelectedIds()
   const isArchivable = (id: string) => {
     const item = store.getItem(id)
-    return Boolean(item && item.kind !== 'ink')
+    return Boolean(item && item.kind !== 'ink' && !item.isVoiceNote)
   }
   if (itemId && !(selected.has(itemId) && selected.size > 1)) return isArchivable(itemId) ? [itemId] : []
   return [...selected].filter(isArchivable)

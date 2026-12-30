@@ -3,6 +3,7 @@ import { batchTools } from './toolsBatch.js'
 import { boardTools } from './toolsBoard.js'
 import { canvasTools } from './toolsCanvas.js'
 import { generationTools } from './toolsGenerate.js'
+import { noteTools } from './toolsNotes.js'
 import { sequenceTools } from './toolsSequence.js'
 import {
   McpToolError,
@@ -110,7 +111,8 @@ const SERVER_INSTRUCTIONS = [
   'Always inspect the board with canvas_get_board (checking items, pending placeholders, bounds, freeRegions, selectedIds, and viewportBounds) before choosing explicit coordinates, or omit x/y (or pass nearItemId) for automatic overlap-free placement.',
   'Placement, generation, arrangement, duplication, archive restore, and move tools automatically avoid overlapping occupied items and pending placeholders unless allowOverlap=true is explicitly passed.',
   'Use selectedOnly=true or viewportOnly=true on canvas_get_board and canvas_render_preview to target items currently selected or visible in the open Desktop or iPad UI.',
-  'Use canvas_render_preview (supports png/webp/jpeg and region crops) to visually inspect layout, and canvas_get_item to inspect individual images in detail.',
+  'Use canvas_get_notes to extract board voice notes and hand-drawn ink annotations grouped with their target items (including transcripts, audio disk paths, native audio blocks, and annotated previews), and canvas_transcribe_audio to transcribe any audio/voice item on demand.',
+  'Use canvas_render_preview (supports png/webp/jpeg and region crops) to visually inspect layout, and canvas_get_item to inspect individual images or audio/voice notes in detail.',
   'Changes sync live to open Desktop and iPad canvases via SSE. Use canvas_list_versions and canvas_restore_version for safe board rollback.',
   'Never assume paid AI generation is wanted unless the user asked for it or mock mode is active; check canvas_status first when unsure.',
   'Use canvas_export_sequence for free local MP4 assembly or Premiere XML / CMX 3600 EDL export.',
@@ -120,11 +122,18 @@ function stripLegacyStructuredContent(
   result: ReturnType<typeof toolErrorResult>,
   protocolVersion?: string,
 ) {
-  if (protocolVersion && protocolVersion !== '2025-06-18' && 'structuredContent' in result) {
-    const { structuredContent: _omitted, ...legacyResult } = result
+  let next = result
+  if (protocolVersion === '2024-11-05' && next.content.some((block) => block.type === 'audio')) {
+    next = {
+      ...next,
+      content: next.content.filter((block) => block.type !== 'audio'),
+    }
+  }
+  if (protocolVersion && protocolVersion !== '2025-06-18' && 'structuredContent' in next) {
+    const { structuredContent: _omitted, ...legacyResult } = next
     return legacyResult
   }
-  return result
+  return next
 }
 
 export interface CanaiMcpServer {
@@ -145,10 +154,15 @@ export function createCanaiMcpServer(ctx: McpServerContext): CanaiMcpServer {
   const allTools: RegisteredMcpTool[] = [
     ...boardTools,
     ...canvasTools,
+    ...noteTools,
     ...batchTools,
     ...generationTools,
     ...sequenceTools,
+    ...(ctx.extraTools ?? []),
   ]
+  const instructions = ctx.extraInstructions?.trim()
+    ? `${SERVER_INSTRUCTIONS} ${ctx.extraInstructions.trim()}`
+    : SERVER_INSTRUCTIONS
   const toolMap = new Map<string, RegisteredMcpTool>(
     allTools.map((tool) => [tool.definition.name, tool]),
   )
@@ -225,7 +239,7 @@ export function createCanaiMcpServer(ctx: McpServerContext): CanaiMcpServer {
                   title: 'CanAI Canvas Studio MCP',
                   version: '1.0.0',
                 },
-                instructions: SERVER_INSTRUCTIONS,
+                instructions,
               },
             }
           }

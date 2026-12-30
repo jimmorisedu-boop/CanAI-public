@@ -400,13 +400,14 @@
   background: transparent;
 }
 
-.prompt-bar textarea:focus {
+.prompt-bar textarea:focus:not(:focus-visible) {
   box-shadow: none;
-  outline: none !important;
+  outline: none;
 }
 
 .prompt-bar textarea:focus-visible {
-  outline: none !important;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .prompt-bar textarea::placeholder {

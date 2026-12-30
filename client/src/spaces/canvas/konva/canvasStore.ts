@@ -238,6 +238,7 @@ export class CanvasStore implements CanvasMutationPort {
       getViewportCenter: () => this.getViewportCenter(),
       bbox: (ids) => this.bbox(ids),
       ensureVisible: (r) => this.ensureVisible(r),
+      ensureGenerationBoundsVisible: (r) => this.ensureGenerationBoundsVisible(r),
       centerOn: (wx, wy) => this.centerOn(wx, wy),
       canMutateItems: (ids) => this.canMutateItems(ids),
       capture: (pendingIds) => this.capture(pendingIds),
@@ -856,6 +857,28 @@ export class CanvasStore implements CanvasMutationPort {
     const sy = r.y * s + this.camera.y
     const outside = sx < 0 || sy < 0 || sx + r.w * s > this.container.w || sy + r.h * s > this.container.h
     if (outside) this.centerOn(r.x + r.w / 2, r.y + r.h / 2)
+  }
+
+  private ensureGenerationBoundsVisible(r: { x: number; y: number; w: number; h: number }): void {
+    const viewport = this.generationSafeViewport
+    const screen = {
+      x: r.x * this.camera.scale + this.camera.x,
+      y: r.y * this.camera.scale + this.camera.y,
+      w: r.w * this.camera.scale,
+      h: r.h * this.camera.scale,
+    }
+    const fits = screen.x >= viewport.x
+      && screen.y >= viewport.y
+      && screen.x + screen.w <= viewport.x + viewport.w
+      && screen.y + screen.h <= viewport.y + viewport.h
+    if (fits) return
+
+    const target = fitSeriesCamera(this.camera, r, viewport, 16)
+    if (target) {
+      this.setCamera(target)
+      return
+    }
+    this.ensureVisible(r)
   }
 
   // свежепоявившиеся объекты (результат генерации/редактора): CanvasItems один
@@ -1689,8 +1712,8 @@ export class CanvasStore implements CanvasMutationPort {
     dismissPendingByIdImpl(this.internals, id)
   }
 
-  failPendingByJob(jobId: string, error: string, placeholderId?: string): boolean {
-    return failPendingByJobImpl(this.internals, jobId, error, placeholderId)
+  failPendingByJob(jobId: string, error: string, placeholderId?: string, cloudJobId?: string): boolean {
+    return failPendingByJobImpl(this.internals, jobId, error, placeholderId, cloudJobId)
   }
 
   failPendingById(id: string, error: string): boolean {
@@ -2059,8 +2082,23 @@ export class CanvasStore implements CanvasMutationPort {
     },
     rect: { x: number; y: number; w: number; h: number },
     select = true,
+    captureHistory = true,
   ): string {
-    return addImportedRectImpl(this.internals, file, rect, select)
+    return addImportedRectImpl(this.internals, file, rect, select, captureHistory)
+  }
+
+  /** A batch import is one undo step and one collaboration transaction. */
+  addImportedBatch(entries: ReadonlyArray<{
+    file: Parameters<CanvasStore['addImportedRect']>[0]
+    rect: { x: number; y: number; w: number; h: number }
+  }>): string[] {
+    if (entries.length === 0) return []
+    this.capture()
+    const ids: string[] = []
+    this.collectMutations(() => {
+      for (const entry of entries) ids.push(this.addImportedRect(entry.file, entry.rect, false, false))
+    })
+    return ids
   }
 }
 

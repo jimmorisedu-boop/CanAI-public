@@ -72,12 +72,12 @@ export function AssistantTaskDraft({ projectId, conversationId, messageId, task,
     <p role="status">{t(status === 'applied' ? 'Draft applied' : status === 'discarded' ? 'Draft discarded' : terminal ? task.state === 'succeeded' ? 'Draft ready for review' : 'Draft stopped: review or discard' : 'Working in a private draft')}
       {status !== 'applied' && status !== 'discarded' && !view?.pendingRequestId && <small>{t('Original files and canvas stay unchanged until you apply the draft.')}</small>}
     </p>
-    {terminal && <button className="ui-btn quiet" disabled={Boolean(busy)} aria-expanded={expanded} onClick={() => { setExpanded(true); void load() }}>{busy === 'review' ? t('Loading task changes…') : t('Review draft')}</button>}
+    {terminal && <button type="button" className="ui-btn quiet" disabled={Boolean(busy)} aria-expanded={expanded} onClick={() => { setExpanded(true); void load() }}>{busy === 'review' ? t('Loading task changes…') : t('Review draft')}</button>}
     {error && <p role="alert" className="assistant-file-change-error">{error}</p>}
     {expanded && view && <>
       {view.conflict && <p role="alert" className="assistant-file-change-conflict">{t('Your manual changes are preserved.')} {view.conflict}</p>}
       {view.pendingRequestId && <p role="status">{t('Application is saved. Resume it using the same request after resolving the conflict.')}
-        <button className="ui-btn quiet" disabled={Boolean(busy)} onClick={() => { void load() }}>{t('Resume task change')}</button>
+        <button type="button" className="ui-btn quiet" disabled={Boolean(busy)} onClick={() => { void load() }}>{t('Resume task change')}</button>
       </p>}
       {view.packageSelection&&<section aria-label={t('Package material selection')}>
         <h4>{t('Choose materials to Apply')}</h4>
@@ -85,8 +85,8 @@ export function AssistantTaskDraft({ projectId, conversationId, messageId, task,
         <ul>{view.packageSelection.materials.map(material=><li key={material.itemId}>
           <strong>{material.name}</strong> · {material.formats.join(', ')} · {t(material.selected?'Included in Apply':'Original version kept')}
           {view.packageSelection!.canSelect&&<div>
-            <button className="ui-btn quiet" disabled={Boolean(busy)||material.selected} onClick={()=>void act('include-material',material.itemId)}>{t('Accept material · {0}',{0:material.name})}</button>
-            <button className="ui-btn quiet" disabled={Boolean(busy)||!material.selected} onClick={()=>void act('exclude-material',material.itemId)}>{t('Keep original material · {0}',{0:material.name})}</button>
+            <button type="button" className="ui-btn quiet" disabled={Boolean(busy)||material.selected} onClick={()=>void act('include-material',material.itemId)}>{t('Accept material · {0}',{0:material.name})}</button>
+            <button type="button" className="ui-btn quiet" disabled={Boolean(busy)||!material.selected} onClick={()=>void act('exclude-material',material.itemId)}>{t('Keep original material · {0}',{0:material.name})}</button>
           </div>}
         </li>)}</ul>
       </section>}
@@ -96,21 +96,21 @@ export function AssistantTaskDraft({ projectId, conversationId, messageId, task,
       {view.refinement&&<>
         {view.refinement.conflict&&<p role="alert">{view.refinement.conflict}</p>}
         <p>{t(view.refinement.adopted?'Revision saved. Review the source draft to choose versions and Apply.':'Accept this revision into the source draft. Original files and canvas stay unchanged.')}</p>
-        <button className="ui-btn" disabled={Boolean(busy)||!view.refinement.canAdopt} onClick={()=>void act('adopt-refinement')}>{t('Accept material revision')}</button>
+        <button type="button" className="ui-btn" disabled={Boolean(busy)||!view.refinement.canAdopt} onClick={()=>void act('adopt-refinement')}>{t('Accept material revision')}</button>
       </>}
       <DraftDetails view={view} busy={Boolean(busy)} editable={task.state === 'succeeded' && !task.contentPackage} onKeep={path => { void act('keep', path) }} />
       {view.keptPaths?.length ? <p>{t('Kept your versions: {0}', { 0: view.keptPaths.join(', ') })}</p> : null}
       {status !== 'applied' && status !== 'discarded' && <div className="assistant-task-changes-actions" role="group" aria-label={t('Draft actions')}>
         {view.requiredChecks.length > 0 && <>
           <p>{t(view.checksCurrent ? 'Checks passed for this draft' : 'Draft changed: run checks again')}</p>
-          <button className="ui-btn quiet" disabled={Boolean(busy) || Boolean(view.pendingRequestId) || task.state !== 'succeeded'} onClick={() => { void act('verify') }}>{busy === 'verify' ? t('Working…') : t('Run draft checks')}</button>
-          {busy === 'verify' && <button className="ui-btn quiet" onClick={() => { void api.updateWorkspaceDraft(projectId, conversationId, messageId, 'stop-checks', newId()).catch(reason => setError(String(reason))) }}>{t('Stop checks')}</button>}
+          <button type="button" className="ui-btn quiet" disabled={Boolean(busy) || Boolean(view.pendingRequestId) || task.state !== 'succeeded'} onClick={() => { void act('verify') }}>{busy === 'verify' ? t('Working…') : t('Run draft checks')}</button>
+          {busy === 'verify' && <button type="button" className="ui-btn quiet" onClick={() => { void api.updateWorkspaceDraft(projectId, conversationId, messageId, 'stop-checks', newId()).catch(reason => setError(String(reason))) }}>{t('Stop checks')}</button>}
         </>}
-        {!view.refinement&&<button className="ui-btn" disabled={Boolean(busy) || qualityPending || !view.canApply} onClick={() => { void act('apply') }}>{busy === 'apply' ? t('Working…') : t('Apply draft')}</button>}
-        <button className="ui-btn quiet" disabled={Boolean(busy) || !view.canDiscard} onClick={() => { void act('discard') }}>{t('Discard draft')}</button>
+        {!view.refinement&&<button type="button" className="ui-btn" disabled={Boolean(busy) || qualityPending || !view.canApply} onClick={() => { void act('apply') }}>{busy === 'apply' ? t('Working…') : t('Apply draft')}</button>}
+        <button type="button" className="ui-btn quiet" disabled={Boolean(busy) || !view.canDiscard} onClick={() => { void act('discard') }}>{t('Discard draft')}</button>
       </div>}
       {status === 'applied' && <AssistantTaskChanges projectId={projectId} conversationId={conversationId} messageId={messageId} task={{ ...task, filesystemChanges: Boolean(view.directories?.length || view.files.length), canvasItemIds: view.canvas.map(row => row.itemId) }} operations={operations} onMutationComplete={() => { void read().then(setView).catch(() => {}) }} />}
-      {status === 'applied' && view.appliedChanges?.status === 'applied' && view.canvas.length > 0 && onRevealCanvasItems && <button className="ui-btn quiet" onClick={() => onRevealCanvasItems(view.canvas.map(row => row.itemId))}>{t('Show results on canvas')}</button>}
+      {status === 'applied' && view.appliedChanges?.status === 'applied' && view.canvas.length > 0 && onRevealCanvasItems && <button type="button" className="ui-btn quiet" onClick={() => onRevealCanvasItems(view.canvas.map(row => row.itemId))}>{t('Show results on canvas')}</button>}
       {view.history.length > 0 && <details><summary>{t('Change history')}</summary><ol>{view.history.map(entry => <li key={`${entry.id}:${entry.status}`}>
         {t(entry.action === 'apply' ? 'Apply draft' : 'Discard draft')} · {t(entry.status === 'done' ? 'Done' : entry.status === 'error' ? 'Failed' : 'In progress')} · {new Date(entry.at).toLocaleString()}{entry.message && ` · ${entry.message}`}
       </li>)}</ol></details>}

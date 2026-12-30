@@ -177,16 +177,33 @@ export async function importFilesAt(
     world,
     layout,
   )
-  const importedIds: string[] = []
+  const importedFiles: Array<{
+    file: Parameters<CanvasStore['addImportedRect']>[0]
+    rect: { x: number; y: number; w: number; h: number }
+    index: number
+    peaksSrc?: string
+  } | undefined> = []
+  let batchFinalized = false
   const uploadPendingIds: Array<string | undefined> = []
+  const addSuccessfulEntries = (readyEntries: NonNullable<typeof importedFiles[number]>[]): string[] => {
+    const ready = readyEntries.flatMap((entry) => {
+      const pendingId = uploadPendingIds[entry.index]
+      const pending = pendingId ? store.getPending().find((item) => item.id === pendingId) : null
+      return [{ ...entry, rect: pending
+        ? { x: pending.x, y: pending.y, w: pending.w, h: pending.h }
+        : entry.rect }]
+    })
+    const ids = store.addImportedBatch(ready.map(({ file, rect }) => ({ file, rect })))
+    ready.forEach((entry, index) => {
+      const pendingId = uploadPendingIds[entry.index]
+      if (pendingId) store.dismissPendingById(pendingId)
+      if (entry.file.kind === 'audio' && entry.peaksSrc) void attachPeaks(store, ids[index], entry.peaksSrc)
+    })
+    return ids
+  }
   const results = await Promise.allSettled(readable.map(({ file, kind }, index) =>
     startImport(file, async (queueSignal, progress) => {
-      // ⚠️ «Повторить» в панели загрузок вызывает эту же операцию заново, а
-      // карточку загрузки прошлая попытка при сбое уже убрала (finally ниже).
-      // Без новой карточки проверка «карточку удалили — файл не воскрешаем»
-      // молча выбрасывала залитый файл: трафик потрачен, объекта нет, слова
-      // тоже нет (находка Ф-3 аудита 24.09.2026). Повтор — осознанное
-      // действие человека, поэтому карточка встаёт на прежнее место.
+      // Retry is a fresh, intentional upload attempt. Recreate its board card if the previous failure removed it.
       try {
         const uploadSignal = linkedSignal(queueSignal, signal)
         uploadSignal.throwIfAborted()
@@ -204,13 +221,10 @@ export async function importFilesAt(
         uploadSignal.throwIfAborted()
         const pendingId = uploadPendingIds[index]
         const pending = pendingId ? store.getPending().find((item) => item.id === pendingId) : null
-        // Удалённая во время передачи карточка не должна воскресать готовым
-        // файлом. Если её перенесли/изменили, файл встаёт на новое место.
         if (pendingId && !pending) return
         const finalRect = pending
           ? { x: pending.x, y: pending.y, w: pending.w, h: pending.h }
           : rects[index]
-        if (pendingId) store.dismissPendingById(pendingId)
         const uploadedAsset = uploaded as {
           src?: string
           url?: string
@@ -219,8 +233,8 @@ export async function importFilesAt(
           assetRevision?: number
           assetChecksum?: string
         }
-        importedIds[index] = store.addImportedRect(
-          {
+        importedFiles[index] = {
+          file: {
             kind,
             src: uploadedAsset.src ?? uploadedAsset.url ?? '',
             mime: uploadedAsset.mime,
@@ -232,26 +246,29 @@ export async function importFilesAt(
             naturalH: sizes[index].h,
             duration: sizes[index].duration,
           },
-          finalRect,
-          false,
-        )
-        // Волну считает сервер, и ждать её незачем: объект должен появиться
-        // сразу, а картинка догонит. Шагом истории это НЕ становится — иначе
-        // первый Ctrl+Z отменял бы появление волны, а не импорт файла.
-        if (kind === 'audio' && 'url' in uploaded) {
-          void attachPeaks(store, importedIds[index], uploaded.url)
+          rect: finalRect,
+          index,
+          peaksSrc: 'url' in uploaded ? uploaded.url : undefined,
+        }
+        if (pendingId && !batchFinalized) {
+          store.updatePending(pendingId, { stage: 'Prepared' }, { system: true })
+        }
+        // A retry can finish after the initial batch was finalized. Keep that success as a separate undoable action.
+        if (batchFinalized) {
+          const [id] = addSuccessfulEntries([importedFiles[index]!])
+          if (id) store.setSelection([id])
         }
       } finally {
-        if (uploadPendingIds[index]) store.dismissPendingById(uploadPendingIds[index])
+        if (uploadPendingIds[index] && !importedFiles[index]) store.dismissPendingById(uploadPendingIds[index])
       }
     }),
   ))
-  const selectedIds = importedIds.filter(Boolean)
+  const successful = importedFiles.filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
+  batchFinalized = true
+  const selectedIds = addSuccessfulEntries(successful)
   if (selectedIds.length > 0) store.setSelection(selectedIds)
   const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failure) throw failure.reason
-  // Про отброшенные говорим ПОСЛЕ того, как остальные встали на доску: сначала
-  // работа, потом объяснение, чего в ней не хватает.
   if (unreadable.length > 0) throw new Error(unreadableMessage(unreadable))
   return selectedIds
 }

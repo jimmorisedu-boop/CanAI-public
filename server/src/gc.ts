@@ -78,12 +78,42 @@ async function collectFromFile(
     return false
   }
   try {
-    JSON.parse(text)
+    const document = JSON.parse(text) as unknown
+    collectMediaReferences(document, referenced)
   } catch {
     return false
   }
-  for (const m of text.matchAll(/\/media\/([A-Za-z0-9._-]+)/g)) referenced.add(m[1])
   return true
+}
+
+/** Preserve every Unicode spelling and URL-decoded form used by a durable ref. */
+function collectMediaReferences(value: unknown, referenced: Set<string>): void {
+  const pending: unknown[] = [value]
+  const add = (name: string): void => {
+    if (!name) return
+    referenced.add(name)
+    referenced.add(name.normalize('NFC'))
+    referenced.add(name.normalize('NFD'))
+  }
+  while (pending.length > 0) {
+    const current = pending.pop()
+    if (typeof current === 'string') {
+      const full = /^(?:https?:\/\/[^/]+)?\/media\/([^?#]*)(?:[?#].*)?$/iu.exec(current)
+      if (full?.[1]) {
+        add(full[1])
+        try { add(decodeURIComponent(full[1])) } catch { /* keep the original spelling */ }
+      }
+      for (const match of current.matchAll(/\/media\/([A-Za-z0-9._-]+)/g)) add(match[1])
+      continue
+    }
+    if (Array.isArray(current)) {
+      for (const child of current) pending.push(child)
+      continue
+    }
+    if (current && typeof current === 'object') {
+      for (const [key, child] of Object.entries(current)) pending.push(key, child)
+    }
+  }
 }
 
 async function collectReferenced(): Promise<Set<string> | null> {
@@ -113,6 +143,7 @@ async function collectReferenced(): Promise<Set<string> | null> {
     path.join(dataDir, 'macro-runs.json'),
     path.join(dataDir, 'edit-sessions.json'),
     config.jobsFile,
+    `${config.jobsFile}.bak`,
     config.mediaImportsFile,
     config.agentTasksFile,
   ]

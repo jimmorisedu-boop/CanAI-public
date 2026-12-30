@@ -128,6 +128,9 @@ export const canvasTools: RegisteredMcpTool[] = [
           h: { type: 'number' },
           name: { type: 'string' },
           mark: { type: 'number' },
+          isVoiceNote: { type: 'boolean', description: 'Mark imported audio as a board voice note (default false).' },
+          voiceTranscript: { type: 'string', description: 'Optional transcript text for an imported voice note.' },
+          targetItemId: { type: 'string', description: 'Optional target board item ID to attach an imported voice note to.' },
           nearItemId: { type: 'string' },
           allowOverlap: { type: 'boolean', description: 'Allow placing on top of existing items or pending placeholders (default false).' },
         },
@@ -140,6 +143,9 @@ export const canvasTools: RegisteredMcpTool[] = [
         y: args.y,
         w: args.w,
         h: args.h,
+        isVoiceNote: args.isVoiceNote,
+        voiceTranscript: args.voiceTranscript,
+        targetItemId: args.targetItemId,
       })
       const board = await resolveBoard(args.boardId)
       const media = await ingestMediaToStorage({
@@ -148,6 +154,7 @@ export const canvasTools: RegisteredMcpTool[] = [
         base64: typeof args.base64 === 'string' ? args.base64 : undefined,
         mimeType: typeof args.mimeType === 'string' ? args.mimeType : undefined,
         mediaSrc: typeof args.mediaSrc === 'string' ? args.mediaSrc : undefined,
+        isVoiceNote: args.isVoiceNote === true,
       })
 
       const id = randomUUID()
@@ -167,6 +174,9 @@ export const canvasTools: RegisteredMcpTool[] = [
             h: args.h,
             name: args.name,
             mark: args.mark,
+            isVoiceNote: args.isVoiceNote,
+            voiceTranscript: args.voiceTranscript,
+            targetItemId: args.targetItemId,
             nearItemId: args.nearItemId,
             allowOverlap: args.allowOverlap,
           })
@@ -292,6 +302,9 @@ export const canvasTools: RegisteredMcpTool[] = [
                 name: { type: 'string' },
                 mark: { type: ['number', 'null'] },
                 muted: { type: 'boolean' },
+                isVoiceNote: { type: 'boolean' },
+                voiceTranscript: { type: ['string', 'null'] },
+                targetItemId: { type: ['string', 'null'] },
               },
               required: ['itemId'],
               additionalProperties: false,

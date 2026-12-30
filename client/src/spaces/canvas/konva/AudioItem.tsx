@@ -1,6 +1,7 @@
 import Konva from 'konva'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Group, Line, Rect, Text as KonvaText } from 'react-konva'
+import { useT } from '../../../i18n/context.js'
 import { MarkBadge } from './MarkBadge'
 import { CANVAS_MONO_FONT, CANVAS_SANS_FONT } from './fonts'
 import { AUDIO_ITEM_MIN_WIDTH, audioTitle, formatDuration } from './audioMeta'
@@ -8,6 +9,12 @@ import { nextAudioTime, timeFromWaveRatio } from './audioSeek'
 import { getCompareSession } from '../compare/compareBus'
 import { onTimelineTarget, timelineBlocksCanvas } from '../timeline/timelineBus'
 import { createCanvasVideoPlaybackCommands, type CanvasVideoPlaybackCommands } from './videoPlaybackCoordinator'
+import {
+  deleteVoiceNote,
+  getVoiceModelProgress,
+  resolveFiniteDuration,
+  subscribeVoiceModelProgress,
+} from './voiceNoteRecorder'
 import {
   onCanvasItemDragMove,
   onCanvasItemDragStart,
@@ -45,9 +52,13 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
   const listenersCleanupRef = useRef<(() => void) | null>(null)
   const durationRef = useRef(item.duration)
   durationRef.current = item.duration
+  const t = useT()
+  const modelProgress = useSyncExternalStore(subscribeVoiceModelProgress, getVoiceModelProgress)
   const tc = useThemeColors()
   const [playing, setPlaying] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [hovered, setHovered] = useState(false)
+  const [closeHovered, setCloseHovered] = useState(false)
   useArrival(store, item.id, () => groupRef.current, true)
 
   function releaseAudioElement(): void {
@@ -98,10 +109,12 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
     let el = audioRef.current
     if (!el) {
       el = new Audio(item.src)
+      el.muted = false
+      el.volume = 1
       const playback = createCanvasVideoPlaybackCommands(store, item.id, el, {
         setPlaying,
         setCurrentTime(value) {
-          const total = el?.duration ?? durationRef.current ?? 0
+          const total = resolveFiniteDuration(el?.duration, durationRef.current)
           setProgress(total > 0 ? Math.min(1, value / total) : 0)
         },
         redraw() {
@@ -109,7 +122,7 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
         },
       })
       const onTimeUpdate = () => {
-        const total = el?.duration ?? durationRef.current ?? 0
+        const total = resolveFiniteDuration(el?.duration, durationRef.current)
         setProgress(total > 0 ? Math.min(1, (el?.currentTime ?? 0) / total) : 0)
       }
       const onEnded = () => {
@@ -138,7 +151,7 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
   function seekTo(time: number): void {
     const el = ensureAudio()
     if (!el) return
-    const total = el.duration || item.duration || 0
+    const total = resolveFiniteDuration(el.duration, item.duration)
     el.currentTime = time
     setProgress(total > 0 ? Math.min(1, time / total) : 0)
   }
@@ -159,7 +172,7 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
       if (!el) return
       seekTo(nextAudioTime({
         current: el.currentTime,
-        duration: el.duration || item.duration || 0,
+        duration: resolveFiniteDuration(el.duration, item.duration),
         direction: e.key === 'ArrowLeft' ? -1 : 1,
         shiftKey: e.shiftKey,
       }))
@@ -180,7 +193,7 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
     if (!node || !pos) return
     const local = node.getAbsoluteTransform().copy().invert().point(pos)
     const ratio = (local.x - textX) / Math.max(1, textW)
-    seekTo(timeFromWaveRatio(ratio, audioRef.current?.duration || item.duration || 0))
+    seekTo(timeFromWaveRatio(ratio, resolveFiniteDuration(audioRef.current?.duration, item.duration)))
   }
 
   function togglePlay(e: KEvent): void {
@@ -198,11 +211,27 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
 
   const w = Math.max(AUDIO_ITEM_MIN_WIDTH, item.w)
   const h = item.h
+  const transcriptText = item.voiceTranscript?.trim() || ''
+  const downloadPct = Math.max(0, Math.min(99, modelProgress.percent))
+  const statusLine = item.voiceTranscriptStatus === 'downloading'
+    ? t('Waiting for GigaAM model: {0}%', { 0: downloadPct })
+    : item.voiceTranscriptStatus === 'transcribing'
+      ? t('Transcribing voice note…')
+      : item.voiceTranscriptStatus === 'silent'
+        ? t('No sound recorded — check microphone')
+        : item.voiceTranscriptStatus === 'failed'
+          ? t('Could not transcribe voice note')
+          : transcriptText
+  const showSubLine = Boolean(statusLine) && h >= 112
   const iconCx = PAD + ICON / 2
-  const iconCy = h / 2
+  const iconCy = showSubLine ? PAD + 26 : h / 2
   const textX = PAD + ICON + 12
   const textW = Math.max(20, w - textX - PAD)
-  const barY = h - PAD - 4
+  const isVoiceNote = Boolean(item.isVoiceNote)
+  const titleW = isVoiceNote ? Math.max(20, textW - (item.mark != null ? 52 : 26)) : textW
+  const showCloseBtn = isVoiceNote && draggable && (hovered || Boolean(selected))
+  const closeBtnX = item.mark != null ? w - 50 : w - 28
+  const barY = showSubLine ? PAD + 52 : h - PAD - 4
 
   return (
     <Group
@@ -222,6 +251,8 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
       onTransformEnd={() => groupRef.current && onTransformEnd(store, item.id, groupRef.current)}
       onClick={(e) => selectOnClick(store, item.id, e)}
       onTap={(e) => selectOnClick(store, item.id, e as unknown as KEvent)}
+      onMouseEnter={isVoiceNote ? () => setHovered(true) : undefined}
+      onMouseLeave={isVoiceNote ? () => { setHovered(false); setCloseHovered(false) } : undefined}
     >
       <Rect
         width={w}
@@ -261,7 +292,7 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
       <KonvaText
         x={textX}
         y={PAD}
-        width={textW}
+        width={titleW}
         text={audioTitle(item.name)}
         fontSize={14}
         fontFamily={CANVAS_SANS_FONT}
@@ -334,6 +365,102 @@ export const AudioItem = memo(function AudioItem({ item, store, draggable, selec
             />
           )}
         </>
+      )}
+
+      {showSubLine && (
+        <>
+          <KonvaText
+            x={PAD}
+            y={barY + 14}
+            width={w - PAD * 2}
+            height={Math.max(18, h - (barY + 14) - 8)}
+            text={statusLine}
+            fontSize={12}
+            lineHeight={1.25}
+            fontFamily={CANVAS_SANS_FONT}
+            fill={item.voiceTranscriptStatus === 'silent' ? '#e5484d' : tc.textColor}
+            opacity={item.voiceTranscriptStatus ? 0.92 : 0.84}
+            wrap="word"
+            ellipsis
+            listening={false}
+          />
+          {item.voiceTranscriptStatus === 'downloading' && (
+            <>
+              <Rect
+                x={PAD}
+                y={h - 10}
+                width={w - PAD * 2}
+                height={3}
+                fill={tc.textBorder}
+                cornerRadius={1.5}
+                listening={false}
+              />
+              <Rect
+                x={PAD}
+                y={h - 10}
+                width={Math.max(6, ((w - PAD * 2) * downloadPct) / 100)}
+                height={3}
+                fill={tc.spinnerColor}
+                cornerRadius={1.5}
+                listening={false}
+              />
+            </>
+          )}
+        </>
+      )}
+
+      {showCloseBtn && (
+        <Group
+          x={closeBtnX}
+          y={8}
+          onMouseDown={(e) => { e.cancelBubble = true }}
+          onTouchStart={(e) => { e.cancelBubble = true }}
+          onClick={(e) => {
+            e.cancelBubble = true
+            if (e.evt && e.evt.button !== undefined && e.evt.button !== 0) return
+            playbackRef.current?.pause()
+            deleteVoiceNote(store, item.id)
+          }}
+          onTap={(e) => {
+            e.cancelBubble = true
+            playbackRef.current?.pause()
+            deleteVoiceNote(store, item.id)
+          }}
+          onMouseEnter={(e) => {
+            setCloseHovered(true)
+            const c = e.target.getStage()?.container()
+            if (c) c.style.cursor = 'pointer'
+          }}
+          onMouseLeave={(e) => {
+            setCloseHovered(false)
+            const c = e.target.getStage()?.container()
+            if (c) c.style.cursor = ''
+          }}
+        >
+          <Rect
+            width={22}
+            height={22}
+            cornerRadius={11}
+            fill={closeHovered ? 'rgba(229,72,77,0.16)' : 'transparent'}
+            stroke={closeHovered ? '#e5484d' : 'transparent'}
+            strokeWidth={1}
+            perfectDrawEnabled={false}
+          />
+          <Line
+            points={[7, 7, 15, 15]}
+            stroke={closeHovered ? '#e5484d' : tc.timerColor}
+            strokeWidth={1.6}
+            lineCap="round"
+            listening={false}
+          />
+          <Line
+            points={[15, 7, 7, 15]}
+            stroke={closeHovered ? '#e5484d' : tc.timerColor}
+            strokeWidth={1.6}
+            lineCap="round"
+            listening={false}
+          />
+        </Group>
       )}
 
       {item.mark != null && <MarkBadge mark={item.mark} store={store} itemW={w} />}

@@ -397,3 +397,21 @@ test('isCanvasSnapshot validates ink items and rejects malformed ink or archived
   assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...validInk, src: '/media/x.png' }] }), false)
   assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [], archive: [validInk] }), false)
 })
+
+test('isCanvasSnapshot validates voiceTranscriptStatus strictly on audio items', () => {
+  const audioBase = {
+    id: 'voice-status-1',
+    kind: 'audio',
+    x: 0,
+    y: 0,
+    w: 340,
+    h: 132,
+    src: '/media/voice.weba',
+    mime: 'audio/webm',
+    isVoiceNote: true,
+    voiceTranscriptStatus: 'downloading',
+  }
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [audioBase] }), true)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ ...audioBase, voiceTranscriptStatus: 'bogus' }] }), false)
+  assert.equal(isCanvasSnapshot({ version: 1, camera: baseCamera, items: [{ id: 'txt-v', kind: 'text', x: 0, y: 0, w: 100, h: 40, text: 'hi', voiceTranscriptStatus: 'downloading' }] }), false)
+})

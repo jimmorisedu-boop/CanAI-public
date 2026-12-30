@@ -28,6 +28,7 @@ The Together/Each choice applies to image generation only; video and text use th
 
 - Each can create multiple paid calls. Review the quote before confirming.
 - System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.
+- Demo mode clearly labels test results and does not call an AI provider or charge for generation.
 
 ## Related topics
 

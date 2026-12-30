@@ -23,6 +23,7 @@ import { commitGestureWithLease } from './gestureCommit'
 import {
   altKeyBelongsToCanvas, commitAltCopy, holdUncopied, isAltCopying, releaseAltCopy, syncAltCopy, wantsAltCopy,
 } from './altDragCopy'
+import { attachedVoiceNoteIds } from './voiceNoteRecorder'
 export { createGestureAdmission, type GestureAdmission } from './gestureAdmission'
 export { stepTextTransform, type TextTransformState } from './textTransform'
 import { stepTextTransform, type TextTransformState } from './textTransform'
@@ -109,6 +110,11 @@ export function cancelActiveCanvasDrag(store: CanvasStore): void {
   cancelActiveDrag(store)
 }
 
+function expandEditableAttached(store: CanvasStore, baseIds: readonly string[]): string[] {
+  const attached = attachedVoiceNoteIds(store.getItems(), baseIds).filter((id) => store.looksEditable([id]))
+  return attached.length > 0 ? [...baseIds, ...attached] : [...baseIds]
+}
+
 function beginCanvasGroupDrag(store: CanvasStore, id: string, target: Konva.Node, alt: boolean): void {
   // ⚠️ У жеста ОДНА сессия. Transformer шлёт dragstart каждой выделенной ноде,
   // и раньше каждый такой вызов перезаписывал сессию: лидером оказывалась
@@ -118,7 +124,7 @@ function beginCanvasGroupDrag(store: CanvasStore, id: string, target: Konva.Node
   // отмены, сколько объектов в выделении.
   if (groupDrag && groupDragStore === store) return
   const selected = store.getSelectedIds()
-  const ids = new Set([...selected, id])
+  const ids = new Set(expandEditableAttached(store, [...selected, id]))
   const layer = target.getLayer()
   const nodes = layer
     ? [...ids].map((nodeId) => layer.find((node: Konva.Node) => node.id() === nodeId)[0]).filter((node): node is Konva.Node => Boolean(node))
@@ -199,7 +205,8 @@ export function onCanvasItemDragStart(store: CanvasStore, id: string, e: DragKEv
   // (нода размонтирована кульингом), его id не должен молчать вечно.
   if (!groupDrag) settledByGroupDrag = new Set()
   const selected = store.getSelectedIds()
-  const movingIds = selected.has(id) && selected.size > 1 ? [...selected] : [id]
+  const baseIds = selected.has(id) && selected.size > 1 ? [...selected] : [id]
+  const movingIds = expandEditableAttached(store, baseIds)
   const pending = pendingCanvasDrags.get(store)
   if (pending?.node === e.target) {
     if (pending.cancelled) {
@@ -410,7 +417,7 @@ export function onCanvasItemDragMove(
       })))
     }
   }
-  publishDragOffset(store, id, e.target)
+  publishDragOffset(store, id, e.target, copying)
   const point = clientPoint(e)
   const drop = createPromptChatDropResult(store.getItem(id))
   notifyPromptChatDropHover(
@@ -430,11 +437,21 @@ export function onCanvasItemDragMove(
  * Стор во время жеста не трогаем (иначе каждый кадр стал бы шагом отмены),
  * поэтому панель над объектом узнаёт о переезде только отсюда.
  */
-function publishDragOffset(store: CanvasStore, id: string, node: Konva.Node): void {
+function publishDragOffset(
+  store: CanvasStore,
+  id: string,
+  node: Konva.Node,
+  copying = false,
+): void {
   const origin = store.getItem(id) ?? store.getPending().find((candidate) => candidate.id === id)
   if (!origin) return
-  const selected = store.getSelectedIds()
-  const ids = selected.has(id) && selected.size > 1 ? [...selected] : [id]
+  const session = activeSession(store)
+  const ids = session
+    ? session.origins.filter((o) => !(copying && o.attachedFollower)).map((o) => o.id)
+    : (() => {
+        const selected = store.getSelectedIds()
+        return selected.has(id) && selected.size > 1 ? [...selected] : [id]
+      })()
   publishCanvasDrag({ ids, dx: node.x() - origin.x, dy: node.y() - origin.y })
 }
 
@@ -477,7 +494,9 @@ export function onDragEnd(
     // Attaching references does not mutate the board or need an edit lease.
     // Deliver the frozen group once: Transformer need not emit every dragend.
     const group = session && isGroupDragMember(session, id) ? session : null
-    const ids = group ? group.origins.map((origin) => origin.id) : movingIds
+    const ids = group
+      ? group.origins.filter((origin) => !origin.attachedFollower).map((origin) => origin.id)
+      : movingIds
     const event = createPromptChatGroupDrop(store, ids)
     if (event && requestPromptChatDrop(event)) {
       if (group) settledByGroupDrag = new Set(groupDragFollowers(group, id))
@@ -556,11 +575,12 @@ export function onDragEnd(
       : pending
         ? () => store.updatePending(id, dropped)
         : null
+  const leaseIds = groupPositions ? groupPositions.map((p) => p.id) : movingIds
   groupDrag = null
   groupDragStore = null
   clearActiveDrag(store)
   store.getCollaboration()?.setPreview(null)
-  if (commit) commitGestureWithLease(store, movingIds, commit, revert)
+  if (commit) commitGestureWithLease(store, leaseIds, commit, revert)
 }
 
 // пересчёт scale трансформера в ширину/высоту. Базовый размер берём из СТОРА

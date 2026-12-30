@@ -259,6 +259,7 @@ export interface McpStatusInfo {
   nodeExecutable: string
   skillPath?: string
   dataDir?: string | null
+  authToken?: string
   toolCount: number
   activeSessions: McpSessionInfo[]
 }

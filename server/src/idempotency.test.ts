@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { JobStore } from './jobs.js'
 import type { Job } from './jobs.js'
 import { type GenerationRoute } from './generationGate.js'
-import { findIdempotentReplay, idempotencyAppliesTo } from './idempotency.js'
+import { findGenerationReplay, findIdempotentReplay, generationRequestHash, idempotencyAppliesTo } from './idempotency.js'
 
 // Пункт плана аудита 4: серверная идемпотентность POST /api/generate для
 // локальных/legacy-generations. Повтор запроса с тем же idempotencyKey обязан
@@ -88,9 +88,34 @@ test('без доски повтор матчит по ключу и маршр�
   )
 })
 
-test('повтор-ловля применима только к локальному маршруту', () => {
+test('legacy job without a digest replays the exact no-target request and conflicts on changed prompt', () => {
+  const existing = fakeJob({
+    id: 'legacy-no-target',
+    generationRoute: 'local',
+    idempotencyKey: 'legacy-key',
+    kind: 'text',
+    prompt: 'same prompt',
+    refs: [],
+  })
+  const hash = generationRequestHash({
+    kind: 'text',
+    prompt: 'same prompt',
+    refs: [],
+    model: '',
+    params: {},
+    projectId: undefined,
+    source: 'local',
+  })
+  assert.equal(findGenerationReplay([existing], { key: 'legacy-key', route: 'local', hash })?.kind, 'replay')
+  const changedHash = generationRequestHash({
+    kind: 'text', prompt: 'changed prompt', refs: [], model: '', params: {}, projectId: undefined, source: 'local',
+  })
+  assert.equal(findGenerationReplay([existing], { key: 'legacy-key', route: 'local', hash: changedHash }).kind, 'conflict')
+})
+
+test('повтор-ловля применима к локальному и демонстрационному маршрутам', () => {
   assert.equal(idempotencyAppliesTo('local'), true)
-  assert.equal(idempotencyAppliesTo('mock'), false)
+  assert.equal(idempotencyAppliesTo('mock'), true)
 })
 
 test('ключ идемпотентности переживает перезапуск сервера (jobs.json)', async (t) => {

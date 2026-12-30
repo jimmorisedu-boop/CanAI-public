@@ -142,6 +142,26 @@ test('buyer preflight rejects env, data, and node_modules in a clean package', a
   )
 })
 
+test('buyer preflight rejects migration backups at any depth', async (t) => {
+  const root = await buyerFixture(t)
+  const backupDirectory = path.join(root, 'server', 'nested', 'deeper', 'data-до-переноса-2026-12-26_12-34-56', 'projects')
+  await fs.mkdir(backupDirectory, { recursive: true })
+  await fs.writeFile(path.join(backupDirectory, 'private-board.json'), '{}')
+  await assert.rejects(
+    () => assertBuyerPackageShape(root, { platform: 'windows', installed: false }),
+    /migration backup data.*data-до-переноса/u,
+  )
+
+  await fs.rm(path.join(root, 'server', 'nested', 'deeper', 'data-до-переноса-2026-12-26_12-34-56'), { recursive: true })
+  const nestedEnv = path.join(root, 'server', 'nested', 'credentials')
+  await fs.mkdir(nestedEnv, { recursive: true })
+  await fs.writeFile(path.join(nestedEnv, '.env-до-переноса-2026-12-26_12-34-56'), 'synthetic-only')
+  await assert.rejects(
+    () => assertBuyerPackageShape(root, { platform: 'macos', installed: false }),
+    /environment file.*\.env-до-переноса/u,
+  )
+})
+
 test('installed mode requires buyer modules and prepares only buyer lock markers', async (t) => {
   const root = await buyerFixture(t)
   await fs.mkdir(path.join(root, 'server', 'node_modules'), { recursive: true })

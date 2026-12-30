@@ -113,7 +113,9 @@ export function addPendingRowImpl(
     })
   }
   store.pending = [...store.pending, ...created]
-  store.ensureVisible({ x: startX, y: baseBottom - h, w: totalW, h })
+  const bounds = { x: startX, y: baseBottom - h, w: totalW, h }
+  if (anchor) store.ensureVisible(bounds)
+  else store.ensureGenerationBoundsVisible(bounds)
   store.notifyContent()
   for (const pending of created) {
     if (pending.transient) continue
@@ -288,8 +290,11 @@ export function failPendingByJobImpl(
   jobId: string,
   error: string,
   placeholderId?: string,
+  cloudJobId?: string,
 ): boolean {
-  const p = store.pending.find((x) => x.jobId === jobId)
+  const matchesJob = (candidate: string | undefined): boolean => candidate === jobId
+    || Boolean(cloudJobId && candidate?.startsWith('cloud-job~') && candidate.endsWith(`~${cloudJobId}`))
+  const p = store.pending.find((x) => matchesJob(x.jobId))
   if (p) {
     updatePendingImpl(store, p.id, { status: 'error', error }, { system: true })
     return true
@@ -408,7 +413,9 @@ export async function resolveJobImpl(
     || Boolean(cloudJobId && candidate?.startsWith('cloud-job~') && candidate.endsWith(`~${cloudJobId}`))
   const alreadyPlaced = (): boolean => store.items.some((item) => sameJob(item.sourceJobId))
     || store.archive.some((item) => sameJob(item.sourceJobId))
-  const pendingAtStart = store.pending.find((pending) => pending.jobId === jobId)
+  const pendingMatchesJob = (candidate: string | undefined): boolean => candidate === jobId
+    || Boolean(cloudJobId && candidate?.startsWith('cloud-job~') && candidate.endsWith(`~${cloudJobId}`))
+  const pendingAtStart = store.pending.find((pending) => pendingMatchesJob(pending.jobId))
   // Местный результат существует только вместе со своей заглушкой. После
   // завершения или отмены повторный callback не должен воскрешать объект.
   if (jobId.startsWith('local:') && !pendingAtStart) return
@@ -416,7 +423,7 @@ export async function resolveJobImpl(
   const hadPending = pendingAtStart != null
   const currentPending = (): Placeholder | undefined => (
     pendingId
-      ? store.pending.find((pending) => pending.id === pendingId && pending.jobId === jobId)
+      ? store.pending.find((pending) => pending.id === pendingId && pendingMatchesJob(pending.jobId))
       : undefined
   )
 
@@ -427,7 +434,7 @@ export async function resolveJobImpl(
     // row is still around, converge it through the same atomic operation;
     // never route this cleanup through the user-facing dismiss action.
     if (existingItem && pendingAtStart) {
-      completePendingResultImpl(store, pendingAtStart.id, jobId, existingItem, {
+      completePendingResultImpl(store, pendingAtStart.id, currentPending()?.jobId ?? pendingAtStart.jobId, existingItem, {
         notify: true, publish: true, fresh: false,
       })
     }
@@ -441,7 +448,10 @@ export async function resolveJobImpl(
     return
   }
 
-  const sourceJobId = jobId.startsWith('local:') ? undefined : jobId
+  const sourceJobIdFor = (pending?: Placeholder): string | undefined => {
+    if (jobId.startsWith('local:')) return undefined
+    return pending?.jobId && !pending.jobId.startsWith('local:') ? pending.jobId : jobId
+  }
   if (!result.url) {
     const p = currentPending()
     // The user deleted/cancelled this row while an earlier delivery was in
@@ -449,7 +459,7 @@ export async function resolveJobImpl(
     if (hadPending && !p) return
     if (!result.text) return
     if (!p) {
-      store.placeText(result.text, undefined, sourceJobId)
+      store.placeText(result.text, undefined, sourceJobIdFor(p))
       return
     }
     const fontSize = DEFAULT_FONT_SIZE
@@ -458,7 +468,7 @@ export async function resolveJobImpl(
     completePendingResultImpl(
       store,
       p.id,
-      jobId,
+      p.jobId,
       {
         id: p.id,
         kind: 'text',
@@ -472,7 +482,7 @@ export async function resolveJobImpl(
         prompt: p.prompt,
         modelId: p.modelId,
         referenceIds: p.referenceIds,
-        sourceJobId,
+        sourceJobId: sourceJobIdFor(p),
         sourceLaunch: p.launch,
       },
       { notify: true, publish: true, fresh: true },
@@ -509,7 +519,7 @@ export async function resolveJobImpl(
           name,
           prompt: options.prompt,
           modelId: options.modelId,
-          sourceJobId,
+          sourceJobId: sourceJobIdFor(p),
         },
         { select: true, fresh: true },
       )
@@ -520,7 +530,7 @@ export async function resolveJobImpl(
     const completed = completePendingResultImpl(
       store,
       p.id,
-      jobId,
+      p.jobId,
       {
         id: p.id,
         kind: 'audio',
@@ -537,7 +547,7 @@ export async function resolveJobImpl(
         prompt: p.prompt,
         modelId: p.modelId,
         referenceIds: p.referenceIds,
-        sourceJobId,
+        sourceJobId: sourceJobIdFor(p),
       },
       { notify: true, publish: true, fresh: true },
     )
@@ -585,7 +595,7 @@ export async function resolveJobImpl(
     if (alreadyPlaced()) return
     store.placeMedia({
       kind: isVideo ? 'video' : 'image', src: result.url, assetId: result.assetId, assetRevision: result.assetRevision, assetChecksum: result.assetChecksum,
-      mime, name, naturalW: natW, naturalH: natH, prompt: options.prompt, modelId: options.modelId, sourceJobId,
+      mime, name, naturalW: natW, naturalH: natH, prompt: options.prompt, modelId: options.modelId, sourceJobId: sourceJobIdFor(currentPending()),
     })
     return
   }
@@ -610,7 +620,7 @@ export async function resolveJobImpl(
     prompt: p.prompt,
     modelId: p.modelId,
     referenceIds: p.referenceIds,
-    sourceJobId,
+    sourceJobId: sourceJobIdFor(p),
     sourceLaunch: p.launch,
     naturalWidth: natW,
     naturalHeight: natH,
@@ -618,7 +628,7 @@ export async function resolveJobImpl(
   const completed = completePendingResultImpl(
     store,
     p.id,
-    jobId,
+    p.jobId,
     completedItem,
     { notify: true, publish: true, fresh: true },
   )
@@ -628,10 +638,10 @@ export async function resolveJobImpl(
       natW,
       natH,
       pendingId: p.id,
-      sourceJobId,
+      sourceJobId: sourceJobIdFor(p),
       completedItem,
       findCurrent: () => store.items.find((item) => item.id === p.id
-        && item.src === result.url && item.sourceJobId === sourceJobId),
+        && item.src === result.url && item.sourceJobId === sourceJobIdFor(p)),
       onCorrected: (patch) => store.updateItem(p.id, patch, false),
     })
   }

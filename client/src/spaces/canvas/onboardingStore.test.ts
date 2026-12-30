@@ -36,6 +36,7 @@ function createDeps(overrides: Partial<OnboardingStoreDeps> = {}): OnboardingSto
   const announcements: string[] = []
   const announcementPriorities: Array<'polite' | 'assertive'> = []
   let offlineNotifications = 0
+  let persisted = document()
   return {
     patches,
     scheduled,
@@ -47,9 +48,10 @@ function createDeps(overrides: Partial<OnboardingStoreDeps> = {}): OnboardingSto
     load: async () => document(),
     patch: async (patch) => {
       patches.push(patch)
-      if ('reset' in patch) return document()
-      if ('view' in patch) return document({ view: patch.view })
-      return document({ steps: { ...document().steps, [patch.step.id]: patch.step.state } })
+      if ('reset' in patch) persisted = document()
+      else if ('view' in patch) persisted = { ...persisted, view: patch.view }
+      else persisted = { ...persisted, steps: { ...persisted.steps, [patch.step.id]: patch.step.state } }
+      return structuredClone(persisted)
     },
     schedule: (run, delayMs) => {
       scheduled.push({ run, delayMs })
@@ -80,6 +82,23 @@ test('success events complete only their matching step and are idempotent', asyn
   assert.equal(store.getSnapshot().document?.steps['reference-generation'], 'done')
   assert.equal(deps.patches.length, 1)
   assert.equal(store.getSnapshot().document?.steps['first-generation'], 'pending')
+})
+
+test('first generated result collapses expanded onboarding and leaves the user free to reopen it', async () => {
+  const deps = createDeps()
+  const store = createOnboardingStore(deps)
+  await store.load()
+
+  await store.complete('first-generation')
+  assert.equal(store.getSnapshot().document?.steps['first-generation'], 'done')
+  assert.equal(store.getSnapshot().document?.view, 'collapsed')
+  assert.deepEqual(deps.patches.slice(-2), [
+    { step: { id: 'first-generation', state: 'done' } },
+    { view: 'collapsed' },
+  ])
+
+  await store.setView('expanded')
+  assert.equal(store.getSnapshot().document?.view, 'expanded', 'явный выбор человека сохраняется')
 })
 
 test('failed save stays optimistic and retries at increasing delays', async () => {
@@ -180,10 +199,12 @@ test('new local updates invalidate superseded retry timers', async () => {
 
   await store.complete('first-generation')
   await store.setView('compact')
+  const patchCountBeforeStaleRetry = patches.length
   deps.scheduled[0]?.run()
   await settle()
 
-  assert.equal(patches.length, 2)
+  assert.equal(patchCountBeforeStaleRetry, 3, 'first result stores progress, automatic collapse, then explicit compact view')
+  assert.equal(patches.length, patchCountBeforeStaleRetry, 'superseded retry does not write again')
 })
 
 test('load error exposes fallback state without inventing progress', async () => {
@@ -384,6 +405,7 @@ test('dismiss keeps progress and persists the exact hidden view', async () => {
   assert.equal(store.getSnapshot().document?.view, 'dismissed')
   assert.deepEqual(deps.patches, [
     { step: { id: 'first-generation', state: 'done' } },
+    { view: 'collapsed' },
     { view: 'dismissed' },
   ])
 })

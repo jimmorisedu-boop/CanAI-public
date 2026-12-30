@@ -48,7 +48,9 @@ let owedAltRelease = false
 
 /** Что из ведомого жестом копируется: объекты доски. Карточки генерации — нет. */
 export function altCopyIds(store: Pick<CanvasStore, 'getItem'>, session: GroupDragSession): string[] {
-  return session.origins.map((origin) => origin.id).filter((id) => Boolean(store.getItem(id)))
+  return session.origins
+    .filter((origin) => !origin.attachedFollower && Boolean(store.getItem(origin.id)))
+    .map((origin) => origin.id)
 }
 
 /**
@@ -80,7 +82,7 @@ function showGhosts(store: Pick<CanvasStore, 'getItem'>, session: GroupDragSessi
   for (const origin of session.origins) {
     if (ghosts.length >= ALT_COPY_GHOST_LIMIT) break
     // Карточка генерации стоит на месте сама (holdUncopied) — призрак ей не нужен.
-    if (!store.getItem(origin.id)) continue
+    if (origin.attachedFollower || !store.getItem(origin.id)) continue
     const node = origin.node as Konva.Node | null
     const parent = node?.getParent?.()
     if (!node || !parent || typeof node.clone !== 'function') continue
@@ -143,7 +145,7 @@ export function releaseAltCopy(): void {
 export function holdUncopied(store: Pick<CanvasStore, 'getItem'>, session: GroupDragSession): void {
   for (const origin of session.origins) {
     if (!origin.node || origin.node === session.leader) continue
-    if (store.getItem(origin.id)) continue
+    if (!origin.attachedFollower && store.getItem(origin.id)) continue
     origin.node.position({ x: origin.x, y: origin.y })
   }
 }

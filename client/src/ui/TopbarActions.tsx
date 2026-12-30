@@ -8,6 +8,11 @@ import { getMacroRuns, subscribeMacroRuns } from '../spaces/canvas/macroRuns'
 import { IconHelp, IconMoon, IconSettings, IconSun } from './icons'
 import { OverflowMenu } from './OverflowMenu'
 import { useT } from '../i18n/context.js'
+import {
+  desktopUpdateController,
+  hasAvailableDesktopUpdate,
+  runPassiveDesktopUpdateCheck,
+} from '../settings/desktopUpdateController'
 
 
 interface TopbarAttentionInput {
@@ -41,6 +46,18 @@ function useMissingComponents(): string[] {
   return missing
 }
 
+function useAvailableUpdateVersion(): string | null {
+  const status = useSyncExternalStore(
+    (listener) => desktopUpdateController.subscribe(listener),
+    () => desktopUpdateController.getSnapshot(),
+    () => null,
+  )
+  useEffect(() => {
+    void runPassiveDesktopUpdateCheck(desktopUpdateController)
+  }, [])
+  return hasAvailableDesktopUpdate(status) ? status.latest.version : null
+}
+
 export function TopbarActions({
   compact,
   save,
@@ -70,14 +87,24 @@ export function TopbarActions({
 }) {
   const t = useT()
   const missingComponents = useMissingComponents()
+  const updateVersion = useAvailableUpdateVersion()
+  const updateHint = updateVersion ? t(' Update {0} is available.', { 0: updateVersion }) : ''
+  const hasSettingsDot = missingComponents.length > 0 || Boolean(updateVersion)
+  const settingsAriaLabel = missingComponents.length > 0 && updateVersion
+    ? t('Settings, missing components: {0}, update {1} available', { 0: missingComponents.length, 1: updateVersion })
+    : missingComponents.length > 0
+      ? t('Settings, missing components: {0}', { 0: missingComponents.length })
+      : updateVersion
+        ? t('Settings, update {0} available', { 0: updateVersion })
+        : t('Settings')
   const settings = (
-    <Tooltip title={t('Settings')} hint={missingComponents.length > 0
+    <Tooltip title={t('Settings')} hint={(missingComponents.length > 0
       ? t('fal.ai key, external editor, and more. Missing: {0}.', { 0: missingComponents.join(', ') })
-      : t('fal.ai key, external editor, and other app settings.')}>
-      <button type="button" className="tab settings-button icon-btn" aria-label={t('Settings')} onClick={onSettings}>
+      : t('fal.ai key, external editor, and other app settings.')) + updateHint}>
+      <button type="button" className="tab settings-button icon-btn" aria-label={settingsAriaLabel} onClick={onSettings}>
         <IconSettings />
         {compact && <span>{t('Settings')}</span>}
-        {missingComponents.length > 0 && <span className="settings-dot" aria-hidden="true" />}
+        {hasSettingsDot && <span className="settings-dot" aria-hidden="true" />}
       </button>
     </Tooltip>
   )

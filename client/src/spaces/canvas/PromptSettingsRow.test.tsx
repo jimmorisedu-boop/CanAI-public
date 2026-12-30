@@ -7,6 +7,8 @@ import { PromptSettingsRow } from './PromptSettingsRow'
 import { promptParamPresentation } from './promptParamPresentation'
 import { ParamControls } from '../../ui/ParamControls'
 import { changeParameter } from '../../../../packages/model-catalog/parameterRules'
+import { LanguageProvider } from '../../i18n/context.js'
+import { LANGUAGE_STORAGE_KEY, createLanguageStore } from '../../i18n/language.js'
 import { paramOptionLabel } from '../../ui/paramPresentation'
 
 const promptCss = readFileSync(new URL('../../styles/prompt-bar.css', import.meta.url), 'utf8')
@@ -385,4 +387,85 @@ test('negative prompt starts as one labelled row with a placeholder and an expan
   const html = renderToStaticMarkup(<ParamControls params={[{ name: 'system_prompt', label: 'System', widget: 'textarea' }]} values={{}} onChange={() => {}} />)
   assert.match(html, /rows="3"/)
   assert.doesNotMatch(html, /is-compact|What to exclude/)
+})
+
+test('PromptSettingsRow hides ref-only video models when empty and limits to video-capable models when video selected', () => {
+  const videoCatalog: CatalogModel[] = [
+    { id: 'minimax-h3', name: 'MiniMax H3', kind: 'video', refs: false, pairId: 'minimax-h3-i2v', params: [] },
+    { id: 'minimax-h3-i2v', name: 'MiniMax H3 I2V', kind: 'video', refs: true, maxImageRefs: 2, params: [] },
+    { id: 'minimax-h3-refs', name: 'H3 Max Reference to Video', kind: 'video', refs: true, minImageRefs: 1, maxImageRefs: 9, videoRefs: true, maxVideoRefs: 3, params: [] },
+    { id: 'happy-wan-reference', name: 'Happy Wan Reference', kind: 'video', refs: false, pairId: 'happy-wan-reference-refs', videoPairId: 'happy-wan-reference-refs', minTotalRefs: 1, params: [] },
+    { id: 'happy-wan-reference-refs', name: 'Happy Wan Reference — by reference', kind: 'video', refs: true, videoRefs: true, maxImageRefs: 50, maxVideoRefs: 10, params: [] },
+    { id: 'seedance-2-5', name: 'ByteDance Seedance 2.5', kind: 'video', refs: false, pairId: 'seedance-2-5-i2v', videoPairId: 'seedance-2-5-refs', params: [] },
+    { id: 'seedance-2-5-i2v', name: 'ByteDance Seedance 2.5 — i2v', kind: 'video', refs: true, maxImageRefs: 2, params: [] },
+    { id: 'seedance-2-5-refs', name: 'ByteDance Seedance 2.5 — refs', kind: 'video', refs: true, videoRefs: true, maxImageRefs: 30, maxVideoRefs: 10, params: [] },
+  ]
+  const renderFor = (refs: Array<{ kind: 'image' | 'video' }>) => renderToStaticMarkup(
+    <PromptSettingsRow
+      models={videoCatalog}
+      kind="video"
+      modelId="__canai_auto_model__"
+      onModelChange={() => {}}
+      count={1}
+      onCountChange={() => {}}
+      panel={[]}
+      params={{}}
+      onParamsChange={() => {}}
+      hasMediaRefs={refs.length > 0}
+      imageReferenceCount={refs.filter((r) => r.kind === 'image').length}
+      refs={refs}
+      autoEnabled
+    />,
+  )
+
+  const emptyHtml = renderFor([])
+  assert.match(emptyHtml, /MiniMax H3/)
+  assert.match(emptyHtml, /ByteDance Seedance 2\.5/)
+  assert.doesNotMatch(emptyHtml, /H3 Max Reference to Video/)
+  assert.doesNotMatch(emptyHtml, /Happy Wan Reference/)
+
+  const imageHtml = renderFor([{ kind: 'image' }])
+  assert.match(imageHtml, /H3 Max Reference to Video/)
+  assert.match(imageHtml, /Happy Wan Reference/)
+
+  const videoHtml = renderFor([{ kind: 'video' }])
+  assert.match(videoHtml, /Happy Wan Reference/)
+  assert.match(videoHtml, /ByteDance Seedance 2\.5/)
+  assert.doesNotMatch(videoHtml, /MiniMax H3/)
+  assert.doesNotMatch(videoHtml, /H3 Max Reference to Video/)
+})
+
+test('negative prompt placeholder matches generation kind in EN and RU, including compact mode', () => {
+  const ruStore = createLanguageStore({
+    getItem(key) { return key === LANGUAGE_STORAGE_KEY ? 'ru' : null },
+    setItem() {},
+  })
+  const negative: ParamSpec = { name: 'negative_prompt', label: 'Negative prompt', widget: 'textarea', default: '' }
+  const system: ParamSpec = { name: 'system_prompt', label: 'System prompt', widget: 'textarea', default: '' }
+  const cases: Array<{ kind: 'image' | 'video' | 'audio' | 'other' | undefined; en: string; ru: string }> = [
+    { kind: 'audio', en: 'What to exclude from the audio', ru: 'Что исключить из аудио' },
+    { kind: 'video', en: 'What to exclude from the video', ru: 'Что исключить из видео' },
+    { kind: 'image', en: 'What to exclude from the image', ru: 'Что исключить из изображения' },
+    { kind: 'other', en: 'What to exclude', ru: 'Что исключить' },
+    { kind: undefined, en: 'What to exclude', ru: 'Что исключить' },
+  ]
+  for (const entry of cases) {
+    for (const compact of [false, true]) {
+      const enHtml = renderToStaticMarkup(
+        <ParamControls kind={entry.kind} compact={compact} params={[negative, system]} values={{}} onChange={() => {}} />,
+      )
+      const ruHtml = renderToStaticMarkup(
+        <LanguageProvider store={ruStore}>
+          <ParamControls kind={entry.kind} compact={compact} params={[negative, system]} values={{}} onChange={() => {}} />
+        </LanguageProvider>,
+      )
+      assert.ok(enHtml.includes(`placeholder="${entry.en}"`), `EN kind=${entry.kind} compact=${compact}`)
+      assert.ok(ruHtml.includes(`placeholder="${entry.ru}"`), `RU kind=${entry.kind} compact=${compact}`)
+      if (entry.kind === 'audio') {
+        assert.doesNotMatch(ruHtml, /изображен/i)
+      }
+      assert.doesNotMatch(enHtml, /aria-label="System prompt"[^>]*placeholder=/)
+      assert.doesNotMatch(ruHtml, /aria-label="System prompt"[^>]*placeholder=/)
+    }
+  }
 })

@@ -89,11 +89,9 @@ export function createRemoteApp(): express.Express {
     res.json({ ok: true, instanceId: localRuntimeInstanceId() })
   })
 
-  app.use(express.json({ limit: '50mb' }))
-
   const clientKeyOf = (req: Request): string => req.socket.remoteAddress ?? 'unknown'
 
-  app.post('/api/remote/login', asyncHandler(async (req, res) => {
+  app.post('/api/remote/login', express.json({ limit: '16kb' }), asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as { pin?: unknown; device?: unknown }
     const pin = typeof body.pin === 'string' ? body.pin : ''
     const device = typeof body.device === 'string' ? body.device : 'device'
@@ -166,6 +164,24 @@ export function createRemoteApp(): express.Express {
     next()
   }))
 
+  const remoteSnapshotJson = express.json({ limit: '50mb' })
+  const remoteApiJson = express.json({ limit: '4mb' })
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.path.startsWith('/remote/')
+      || req.path === '/assets/upload'
+      || /^\/assistants\/[^/]+\/docs\/?$/u.test(req.path)
+    ) {
+      next()
+      return
+    }
+    if (req.path === '/project' || req.path === '/assets') {
+      remoteSnapshotJson(req, res, next)
+      return
+    }
+    remoteApiJson(req, res, next)
+  })
+
   app.use('/api', apiRouter)
 
   // Экранное превью картинки. Полноразмерные растры — главная причина, по
@@ -219,9 +235,10 @@ export function createRemoteApp(): express.Express {
     attachTabletHelpAssets(app, path.join(TABLET_DIST, 'help'))
     app.use('/assets', express.static(path.join(TABLET_DIST, 'assets'), { maxAge: '365d', immutable: true }))
     app.use('/fonts', express.static(path.join(CLIENT_DIST, 'fonts'), { maxAge: '365d', immutable: true }))
-    // Движок сравнения лиц просит свои файлы по '/ort/' (см. faceSimilarity:
-    // ort.env.wasm.wasmPaths). Без этой строки сравнение на планшете молча не
-    // поднимается: страница есть, кнопка есть, а движок отвечает «no backend».
+    // LAN-планшет использует общий `/ort/` runtime из корня desktop dist.
+    // Второй mount оставлен для распаковок со старой структурой, где Vite
+    // складывал копию в `client/dist/tablet/ort`.
+    app.use('/ort', express.static(path.join(CLIENT_DIST, 'ort'), { maxAge: '365d', immutable: true }))
     app.use('/ort', express.static(path.join(TABLET_DIST, 'ort'), { maxAge: '365d', immutable: true }))
     app.get(['/favicon.svg'], (_req, res) => {
       res.type('image/svg+xml').sendFile(path.join(CLIENT_DIST, 'favicon.svg'))
@@ -249,8 +266,21 @@ export function createRemoteApp(): express.Express {
     })
   }
 
-  app.use((_err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (res.headersSent) return
+    const status = typeof (err as { status?: unknown })?.status === 'number'
+      ? (err as { status: number }).status
+      : typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+        ? (err as { statusCode: number }).statusCode
+        : 500
+    if (status === 413) {
+      res.status(413).json({ error: 'Request payload is too large' })
+      return
+    }
+    if (status === 400 && err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Invalid JSON payload' })
+      return
+    }
     res.status(500).json({ error: 'Internal server error' })
   })
 

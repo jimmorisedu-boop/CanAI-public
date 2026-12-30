@@ -1,13 +1,17 @@
+import { useSyncExternalStore } from 'react'
 import {
   IconCursor,
   IconEraser,
   IconEye,
   IconEyeOff,
   IconHighlighter,
+  IconMicrophone,
   IconSketch,
+  IconStopCircle,
   IconToBack,
   IconToFront,
   IconTrash,
+  IconClose,
 } from '../../../ui/icons'
 import { useT } from '../../../i18n/context.js'
 import type { CanvasStore } from './canvasStore'
@@ -22,6 +26,13 @@ import { runWithBoardLease } from './boardLeaseActions'
 import { useCanvasTheme } from './canvasTheme'
 import { useCanvasAnchor } from './useCanvasAnchor'
 import { useCameraVersion } from './useStore'
+import {
+  formatVoiceTimer,
+  getVoiceModelProgress,
+  subscribeVoiceModelProgress,
+  type VoiceAudioDevice,
+  type VoiceRecorderState,
+} from './voiceNoteRecorder'
 import type { CanvasItem, InkColor, InkTool } from './types'
 
 export type DrawToolMode = 'select' | 'pen' | 'highlighter' | 'eraser'
@@ -39,6 +50,9 @@ export function CanvasDrawBar({
   onColor,
   onSizeIndex,
   onToggleVisible,
+  voiceState = 'idle',
+  voiceElapsedSec = 0,
+  onToggleVoice,
 }: {
   mode: DrawToolMode
   color: InkColor
@@ -49,6 +63,9 @@ export function CanvasDrawBar({
   onColor: (color: InkColor) => void
   onSizeIndex: (index: number) => void
   onToggleVisible: () => void
+  voiceState?: VoiceRecorderState
+  voiceElapsedSec?: number
+  onToggleVoice?: () => void
 }) {
   const t = useT()
   const theme = useCanvasTheme()
@@ -70,19 +87,39 @@ export function CanvasDrawBar({
           <button
             type="button"
             className="canvas-draw-toggle"
-            title={t('Draw notes (P)')}
-            aria-label={t('Draw notes')}
+            data-tooltip={t('Draw notes (P)')}
+            aria-label={t('Draw notes (P)')}
             aria-pressed={false}
             onClick={() => onMode('pen')}
           >
             <IconSketch size={16} />
-            <span>{t('Draw')}</span>
           </button>
+          {onToggleVoice && (
+            <button
+              type="button"
+              className={`canvas-draw-toggle canvas-draw-voice${voiceState === 'recording' || voiceState === 'connecting' ? ' is-recording' : ''}${voiceState === 'processing' ? ' is-processing' : ''}`}
+              data-tooltip={
+                voiceState === 'recording'
+                  ? `${t('Stop voice note')} (${formatVoiceTimer(voiceElapsedSec)})`
+                  : voiceState === 'connecting'
+                    ? t('Connecting microphone…')
+                    : voiceState === 'processing'
+                      ? t('Transcribing voice note…')
+                      : t('Voice note (hold S)')
+              }
+              aria-label={voiceState === 'recording' ? t('Stop voice note') : t('Voice note (hold S)')}
+              aria-pressed={voiceState === 'recording'}
+              disabled={voiceState === 'processing' || voiceState === 'connecting'}
+              onClick={onToggleVoice}
+            >
+              {voiceState === 'recording' ? <IconStopCircle size={16} /> : <IconMicrophone size={16} />}
+            </button>
+          )}
           {showEye && (
             <button
               type="button"
               className={`canvas-draw-eye${!inkVisible ? ' is-hidden-ink' : ''}`}
-              title={inkVisible ? t('Hide notes') : t('Show notes')}
+              data-tooltip={inkVisible ? t('Hide notes') : t('Show notes')}
               aria-label={inkVisible ? t('Hide notes') : t('Show notes')}
               aria-pressed={!inkVisible}
               onClick={onToggleVisible}
@@ -336,6 +373,154 @@ export function InkSelectionToolbar({
       >
         <IconTrash size={16} />
       </button>
+    </div>
+  )
+}
+
+export function VoiceRecordingHud({
+  state,
+  elapsedSec,
+  levels,
+  devices,
+  activeDeviceId,
+  activeDeviceLabel,
+  noSignalWarning,
+  holdMode = false,
+  attachedLabel = null,
+  onStop,
+  onCancel,
+  onSwitchDevice,
+}: {
+  state: VoiceRecorderState
+  elapsedSec: number
+  levels: readonly number[]
+  devices: readonly VoiceAudioDevice[]
+  activeDeviceId: string
+  activeDeviceLabel: string
+  noSignalWarning: boolean
+  holdMode?: boolean
+  attachedLabel?: string | null
+  onStop: () => void
+  onCancel: () => void
+  onSwitchDevice: (deviceId: string) => void
+}) {
+  const t = useT()
+  const modelProgress = useSyncExternalStore(
+    subscribeVoiceModelProgress,
+    getVoiceModelProgress,
+    getVoiceModelProgress,
+  )
+  if (state === 'idle') return null
+
+  const statusText = state === 'connecting'
+    ? t('Connecting microphone…')
+    : state === 'processing'
+      ? t('Transcribing voice note…')
+      : t('Recording voice note')
+  const showHoldHint = holdMode && (state === 'connecting' || state === 'recording')
+  const showAttached = attachedLabel !== null && attachedLabel !== undefined
+
+  return (
+    <div
+      className="voice-recording-hud"
+      role="status"
+      aria-live="polite"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <div className="voice-hud-header">
+        <div className="voice-hud-status">
+          <span className={`voice-hud-dot${state === 'recording' ? ' is-live' : ''}`} aria-hidden="true" />
+          <span className="voice-hud-label">{statusText}</span>
+        </div>
+        <div className="voice-hud-actions">
+          <span className="voice-hud-timer">{formatVoiceTimer(elapsedSec)}</span>
+          {state === 'recording' && (
+            <button
+              type="button"
+              className="voice-hud-stop"
+              title={t('Stop and save')}
+              aria-label={t('Stop and save')}
+              onClick={onStop}
+            >
+              <IconStopCircle size={15} />
+            </button>
+          )}
+          {state !== 'processing' && (
+            <button
+              type="button"
+              className="voice-hud-cancel"
+              title={t('Cancel recording')}
+              aria-label={t('Cancel recording')}
+              onClick={onCancel}
+            >
+              <IconClose size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="voice-hud-meter" aria-hidden="true">
+        {levels.map((lvl, idx) => {
+          const pct = Math.max(12, Math.min(100, Math.round(lvl * 100)))
+          const active = lvl > 0.08
+          return (
+            <span
+              key={idx}
+              className={`voice-hud-bar${active ? ' is-active' : ''}`}
+              style={{ height: `${pct}%` }}
+            />
+          )
+        })}
+      </div>
+
+      {noSignalWarning && state === 'recording' && (
+        <div className="voice-hud-warning">
+          {t('Microphone hears no sound — try another input')}
+        </div>
+      )}
+
+      {(showHoldHint || showAttached) && (
+        <div className="voice-hud-meta">
+          {showAttached && (
+            <span className="voice-hud-attached">
+              {attachedLabel ? t('Attached to: {0}', { 0: attachedLabel }) : t('Attached to selected item')}
+            </span>
+          )}
+          {showHoldHint && (
+            <span className="voice-hud-hint">{t('Release S to save')}</span>
+          )}
+        </div>
+      )}
+
+      {devices.length > 0 ? (
+        <label className="voice-hud-device-row">
+          <IconMicrophone size={13} />
+          <select
+            className="voice-hud-device"
+            value={activeDeviceId || devices[0]?.deviceId || ''}
+            disabled={state === 'processing'}
+            onChange={(e) => onSwitchDevice(e.target.value)}
+          >
+            {devices.map((d) => (
+              <option key={d.deviceId || d.label} value={d.deviceId}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : activeDeviceLabel ? (
+        <div className="voice-hud-device-row">
+          <IconMicrophone size={13} />
+          <span className="voice-hud-device-text">{activeDeviceLabel}</span>
+        </div>
+      ) : null}
+
+      {modelProgress.state === 'downloading' && (
+        <div className="voice-hud-model">
+          {t('Downloading GigaAM model: {0}%', { 0: Math.max(0, Math.min(99, modelProgress.percent)) })}
+        </div>
+      )}
     </div>
   )
 }

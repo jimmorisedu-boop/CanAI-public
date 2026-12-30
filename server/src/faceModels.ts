@@ -70,7 +70,7 @@ export class FaceModels {
   constructor(deps: FaceModelsDeps) {
     this.dir = path.join(deps.runtimeDir, 'face-models')
     this.fetchAsset = deps.fetchAsset ?? (async (url) => {
-      const response = await fetch(url, { redirect: 'follow' })
+      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
       const length = Number(response.headers.get('content-length'))
       return {
         ok: response.ok,

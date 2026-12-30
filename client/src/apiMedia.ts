@@ -131,5 +131,68 @@ export const mediaApi = {
   ffmpegState: () => request<FfmpegStateResponse>('/api/media-tools/ffmpeg'),
   prepareFfmpeg: () => post<FfmpegStateResponse>('/api/media-tools/ffmpeg/prepare', {}),
 
+  voiceNoteStatus: () => request<{
+    engine: 'gigaam-v3-onnx'
+    state: 'ready' | 'missing' | 'downloading' | 'failed'
+    percent?: number
+    message?: string
+    fallbackAvailable: boolean
+  }>('/api/voice-notes/status'),
+
+  prepareVoiceNotes: () => post<{
+    engine: 'gigaam-v3-onnx'
+    state: 'ready' | 'missing' | 'downloading' | 'failed'
+    percent?: number
+    message?: string
+    fallbackAvailable: boolean
+  }>('/api/voice-notes/prepare', {}),
+
+  async transcribeVoiceNote(
+    blob: Blob,
+    options?: { fallback?: boolean },
+  ): Promise<{
+    text: string
+    engine: 'gigaam-v3-onnx' | 'fal-whisper' | 'downloading' | 'silent' | 'unavailable' | 'mock'
+    silent?: boolean
+    peakDb?: number
+    duration: number
+    modelState: {
+      engine?: string
+      state: 'ready' | 'missing' | 'downloading' | 'failed'
+      percent?: number
+      message?: string
+      fallbackAvailable?: boolean
+    }
+  }> {
+    const query = options?.fallback ? '?fallback=1' : ''
+    const res = await fetch(`/api/voice-notes/transcribe${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type || 'audio/webm' },
+      body: blob,
+    })
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+    if (!res.ok || !body) {
+      throw new ApiError(
+        typeof body?.error === 'string' ? body.error : `Transcription failed (HTTP ${res.status})`,
+        undefined,
+        res.status,
+      )
+    }
+    return body as {
+      text: string
+      engine: 'gigaam-v3-onnx' | 'fal-whisper' | 'downloading' | 'silent' | 'unavailable' | 'mock'
+      silent?: boolean
+      peakDb?: number
+      duration: number
+      modelState: {
+        engine?: string
+        state: 'ready' | 'missing' | 'downloading' | 'failed'
+        percent?: number
+        message?: string
+        fallbackAvailable?: boolean
+      }
+    }
+  },
+
   revealFile: editionRevealFile,
 }

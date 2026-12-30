@@ -130,6 +130,17 @@ export function mutateAddText(
   return { item: created, ...(pos.adjusted ? { adjustedPosition: pos.adjusted } : {}) }
 }
 
+const SAFE_TARGET_ID_RE = /^[A-Za-z0-9_-]{1,160}$/u
+
+function assertValidVoiceTranscript(value: unknown, label = 'voiceTranscript'): void {
+  if (typeof value !== 'string') {
+    throw new McpToolError(`${label} must be a string`, 'INVALID_ARGS')
+  }
+  if (value.length > 50_000) {
+    throw new McpToolError(`${label} exceeds 50000 characters limit`, 'INVALID_ARGS')
+  }
+}
+
 export interface AddMediaGeometryInput {
   id?: string
   x?: unknown
@@ -140,6 +151,9 @@ export interface AddMediaGeometryInput {
   mark?: unknown
   nearItemId?: unknown
   allowOverlap?: unknown
+  isVoiceNote?: unknown
+  voiceTranscript?: unknown
+  targetItemId?: unknown
 }
 
 export function validateAddMediaGeometry(input: AddMediaGeometryInput): void {
@@ -158,6 +172,21 @@ export function validateAddMediaGeometry(input: AddMediaGeometryInput): void {
   if ((finiteNumber(input.x) !== undefined) !== (finiteNumber(input.y) !== undefined)) {
     throw new McpToolError('Provide both x and y coordinates, or omit both', 'INVALID_ARGS')
   }
+  if (input.isVoiceNote !== undefined && typeof input.isVoiceNote !== 'boolean') {
+    throw new McpToolError('isVoiceNote must be a boolean', 'INVALID_ARGS')
+  }
+  if (input.voiceTranscript !== undefined) {
+    assertValidVoiceTranscript(input.voiceTranscript)
+  }
+  if (input.targetItemId !== undefined) {
+    if (typeof input.targetItemId !== 'string' || !input.targetItemId.trim()) {
+      throw new McpToolError('targetItemId must be a non-empty string', 'INVALID_ARGS')
+    }
+    const trimmed = input.targetItemId.trim()
+    if (!trimmed.startsWith('$') && !SAFE_TARGET_ID_RE.test(trimmed)) {
+      throw new McpToolError('targetItemId contains invalid characters', 'INVALID_ARGS')
+    }
+  }
 }
 
 export function mutateAddPreparedMedia(
@@ -166,14 +195,25 @@ export function mutateAddPreparedMedia(
   input: AddMediaGeometryInput,
 ): { item: Record<string, unknown>; adjustedPosition?: PlacementAdjustment } {
   validateAddMediaGeometry(input)
-  const defaultW = media.kind === 'audio' ? 320 : 440
+  const isVoiceNote = media.kind === 'audio' && input.isVoiceNote === true
+  const voiceTranscript = media.kind === 'audio' && typeof input.voiceTranscript === 'string' && input.voiceTranscript.trim()
+    ? input.voiceTranscript.trim()
+    : undefined
+  const targetItemId = media.kind === 'audio' && typeof input.targetItemId === 'string' && input.targetItemId.trim()
+    ? input.targetItemId.trim()
+    : undefined
+  if (targetItemId && !SAFE_TARGET_ID_RE.test(targetItemId)) {
+    throw new McpToolError('targetItemId contains invalid characters', 'INVALID_ARGS')
+  }
+
+  const defaultW = media.kind === 'audio' ? (isVoiceNote ? 340 : 320) : 440
   const ratio = media.naturalWidth && media.naturalHeight && media.naturalWidth > 0
     ? media.naturalHeight / media.naturalWidth
     : (media.kind === 'audio' ? 96 / 320 : 1)
   const w = finiteNumber(input.w) ? Math.max(40, Number(input.w)) : defaultW
   const h = finiteNumber(input.h)
     ? Math.max(30, Number(input.h))
-    : (media.kind === 'audio' ? 96 : Math.max(40, Math.round(w * ratio)))
+    : (media.kind === 'audio' ? (isVoiceNote ? (voiceTranscript ? 132 : 92) : 96) : Math.max(40, Math.round(w * ratio)))
   const id = input.id?.trim() || randomUUID()
 
   const pos = placeNearOrFree([...snap.items, ...snap.pending], { width: w, height: h }, {
@@ -182,6 +222,7 @@ export function mutateAddPreparedMedia(
     nearItemId: typeof input.nearItemId === 'string' && input.nearItemId.trim() ? input.nearItemId.trim() : undefined,
     allowOverlap: input.allowOverlap === true,
   })
+  const defaultName = isVoiceNote ? 'Voice note' : media.kind
   const created: Record<string, unknown> = {
     id,
     kind: media.kind,
@@ -191,10 +232,13 @@ export function mutateAddPreparedMedia(
     h,
     src: media.src,
     mime: media.mime,
-    name: typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 200) : media.kind,
+    name: typeof input.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 200) : defaultName,
     ...(media.naturalWidth ? { naturalWidth: media.naturalWidth } : {}),
     ...(media.naturalHeight ? { naturalHeight: media.naturalHeight } : {}),
     ...(media.duration !== undefined ? { duration: media.duration } : {}),
+    ...(isVoiceNote ? { isVoiceNote: true } : {}),
+    ...(voiceTranscript ? { voiceTranscript } : {}),
+    ...(targetItemId ? { targetItemId } : {}),
     ...(finiteNumber(input.mark) !== undefined ? { mark: Math.max(1, Math.min(999, Math.round(Number(input.mark)))) } : {}),
   }
   snap.items.push(created)
@@ -270,6 +314,21 @@ export function validateUpdateItemsInput(input: UpdateItemsInput): Array<Record<
     }
     if (typeof rawPatch.text === 'string' && rawPatch.text.length > 50_000) {
       throw new McpToolError('text exceeds 50000 characters limit', 'INVALID_ARGS')
+    }
+    if (rawPatch.isVoiceNote !== undefined && typeof rawPatch.isVoiceNote !== 'boolean') {
+      throw new McpToolError('isVoiceNote must be a boolean', 'INVALID_ARGS')
+    }
+    if (rawPatch.voiceTranscript !== undefined && rawPatch.voiceTranscript !== null) {
+      assertValidVoiceTranscript(rawPatch.voiceTranscript)
+    }
+    if (rawPatch.targetItemId !== undefined && rawPatch.targetItemId !== null) {
+      if (typeof rawPatch.targetItemId !== 'string' || !rawPatch.targetItemId.trim()) {
+        throw new McpToolError('targetItemId must be a non-empty string or null', 'INVALID_ARGS')
+      }
+      const trimmedTarget = rawPatch.targetItemId.trim()
+      if (!trimmedTarget.startsWith('$') && !SAFE_TARGET_ID_RE.test(trimmedTarget)) {
+        throw new McpToolError('targetItemId contains invalid characters', 'INVALID_ARGS')
+      }
     }
   }
   return input.updates as Array<Record<string, unknown>>
@@ -385,6 +444,56 @@ export function mutateUpdateItems(
         if (Boolean(target.muted) !== rawPatch.muted) { target.muted = rawPatch.muted; applied = true }
       } else {
         ignored.push('muted')
+      }
+    }
+    if (typeof rawPatch.isVoiceNote === 'boolean') {
+      if (target.kind === 'audio') {
+        if (rawPatch.isVoiceNote) {
+          if (target.isVoiceNote !== true) { target.isVoiceNote = true; applied = true }
+        } else if ('isVoiceNote' in target) {
+          delete target.isVoiceNote
+          applied = true
+        }
+      } else {
+        ignored.push('isVoiceNote')
+      }
+    }
+    if (rawPatch.voiceTranscript === null) {
+      if (target.kind === 'audio') {
+        if ('voiceTranscript' in target) { delete target.voiceTranscript; applied = true }
+        if ('voiceTranscriptStatus' in target) { delete target.voiceTranscriptStatus; applied = true }
+      } else {
+        ignored.push('voiceTranscript')
+      }
+    } else if (typeof rawPatch.voiceTranscript === 'string') {
+      if (target.kind === 'audio') {
+        const cleaned = rawPatch.voiceTranscript.trim()
+        if (cleaned) {
+          if (target.voiceTranscript !== cleaned) { target.voiceTranscript = cleaned; applied = true }
+        } else if ('voiceTranscript' in target) {
+          delete target.voiceTranscript
+          applied = true
+        }
+        if ('voiceTranscriptStatus' in target) { delete target.voiceTranscriptStatus; applied = true }
+      } else {
+        ignored.push('voiceTranscript')
+      }
+    }
+    if (rawPatch.targetItemId === null) {
+      if (target.kind === 'audio') {
+        if ('targetItemId' in target) { delete target.targetItemId; applied = true }
+      } else {
+        ignored.push('targetItemId')
+      }
+    } else if (typeof rawPatch.targetItemId === 'string') {
+      if (target.kind === 'audio') {
+        const nextTargetId = rawPatch.targetItemId.trim()
+        if (!SAFE_TARGET_ID_RE.test(nextTargetId)) {
+          throw new McpToolError('targetItemId contains invalid characters', 'INVALID_ARGS')
+        }
+        if (target.targetItemId !== nextTargetId) { target.targetItemId = nextTargetId; applied = true }
+      } else {
+        ignored.push('targetItemId')
       }
     }
     if (ignored.length > 0) {
@@ -549,7 +658,7 @@ export function mutateDeleteItems(
       activeImportIds.push(item.link.activeImportId)
     }
     if (mode === 'archive') {
-      if (item.kind === 'ink') {
+      if (item.kind === 'ink' || item.isVoiceNote === true) {
         nonArchivableDeletedIds.push(id)
       } else {
         snap.archive = [

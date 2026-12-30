@@ -18,7 +18,7 @@ import {
   usesImageParamAdapter,
 } from './imageParams.js'
 import { appendProgressStep, extractStreamingPreview } from '../../packages/prompt-chat/streaming.js'
-import { deliverCanvasJob, isCanvasTarget, markMcpCanvasJobFailed } from './canvasDelivery.js'
+import { deliverCanvasJob, isCanvasTarget, markMcpCanvasJobFailed, type CanvasJobTarget } from './canvasDelivery.js'
 import { jobs, type Job } from './jobs.js'
 import { logError } from './log.js'
 
@@ -26,7 +26,7 @@ function setJobProgress(job: Job, text: string): void {
   job.progressText = text
   job.progressSteps = appendProgressStep(job.progressSteps, text)
 }
-import { mockCompactionText, mockImage, mockText, mockVideo } from './mock.js'
+import { mockAudio, mockCompactionText, mockImage, mockText, mockVideo } from './mock.js'
 import { resolveRefs, withTextContext, withTextSuffix } from './refs.js'
 import { parseCanvasActionPreparationResponse } from './canvasActionPreparation.js'
 import { probeLocalMediaDimensions, saveBuffer, saveFromUrl } from './storage.js'
@@ -48,6 +48,7 @@ import type { AgentHost } from './agents/host.js'
 import { workspaceReply, workspaceReplyActions } from './agents/workspace-chat.js'
 import { workspaceScenarioResult } from './agents/workspace-scenario.js'
 import { withWorkspaceMedia } from './workspaceMediaPort.js'
+import { isEditionMcpCloudTarget, withEditionMcpCloudBoardScope } from './routesEditionAdapter.js'
 import { assertWorkspaceJobAuthority,workspaceJobRepository } from './workspaceJobAuthority.js'
 import {withWorkspaceBoardPort} from './workspaceBoardPort.js'
 import { workspaceChatTaskView } from './promptChatWorkspaceTasks.js'
@@ -344,7 +345,16 @@ async function runReal(
   }
 
   ensureActive(job)
-  const { imageUrls, videoUrls, audioUrls, textParts } = await resolveRefs(refsInput, progress)
+  const isFlux2Edit = model.endpoint === 'fal-ai/flux-2-pro/edit' || model.endpoint === 'fal-ai/flux-2-max/edit'
+  const imageRefCount = refsInput.filter((r) => r.kind === 'image').length
+  const firstImageMaxPixels = isFlux2Edit
+    ? (imageRefCount >= 2 ? 990_000 : 1_980_000)
+    : undefined
+  const { imageUrls, videoUrls, audioUrls, textParts } = await resolveRefs(
+    refsInput,
+    progress,
+    firstImageMaxPixels ? { firstImageMaxPixels } : undefined,
+  )
   ensureActive(job)
   // сначала переводим @n-ссылки на референсы в синтаксис модели (или убираем,
   // если не поддерживает), затем дописываем текст-референсы в конец промпта
@@ -436,6 +446,9 @@ async function runMock(
       mime: saved.mime,
       seed: mockSeed,
     }
+  } else if (model.kind === 'audio') {
+    const saved = await saveBuffer(mockAudio(), 'audio/wav', job.id)
+    job.result = { url: saved.url, width: 0, height: 0, mime: saved.mime }
   } else {
     const mock = await mockVideo(job.id)
     job.result = { url: mock.url, width: mock.width, height: mock.height, mime: 'video/mp4' }
@@ -697,9 +710,14 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
       ? resolveCatalogPreset(job.modelSnapshot)
       : resolveForRefs(job.model, job.kind, prepared.refs)
 
+    // ⚠️ Задача с сохранённым маршрутом идёт по нему: у отправленной на
+    // сервер задачи повторный локальный запуск списал бы деньги дважды.
+    const route = effectiveGenerationRoute(job)
+
     // Каталог командной доски принадлежит серверу. Неизвестный локально id
     // модели не должен добавлять в v3-запрос параметры локального пресета:
     // формат кадра, размер, формат файла и другие значения по умолчанию.
+    // Для локального/mock маршрута (в т.ч. MCP на cloud-доске) адаптер нужен.
     {
       // Фактический endpoint важнее исходного id: ref-вариант должен получить
       // параметры своей edit-схемы, а не базового пресета.
@@ -713,10 +731,6 @@ async function executeJob(job: Job, remoteAccepted?: () => void): Promise<void> 
         job.params = mergedParams
       }
     }
-
-    // ⚠️ Задача с сохранённым маршрутом идёт по нему: у отправленной на
-    // сервер задачи повторный локальный запуск списал бы деньги дважды.
-    const route = effectiveGenerationRoute(job)
 
     if (route === 'mock') {
       if (generationGate.shuttingDown) throw new JobDeferredForShutdownError()
@@ -953,17 +967,26 @@ async function deliverJobResultInScope(job:Job):Promise<void>{
   if (!job.target || job.deliveredAt !== undefined) return
   try {
     if (isCanvasTarget(job.target)) {
-      if (job.status === 'error' && job.target.origin === 'mcp') {
-        await markMcpCanvasJobFailed(job, job.target)
+      const target: CanvasJobTarget = job.target
+      const isMcpCloud = isEditionMcpCloudTarget(target)
+      if (job.status === 'error' && target.origin === 'mcp') {
+        if (isMcpCloud) {
+          await withEditionMcpCloudBoardScope(target.projectId, 'canvas_generate', () => markMcpCanvasJobFailed(job, target))
+        } else {
+          await markMcpCanvasJobFailed(job, target)
+        }
         const recoverable = !job.cancelled
           && Boolean(job.paidResult || (job.falEndpoint && job.falRequestId))
         if (recoverable) return
       }
       // Ошибка не является доставкой на холст: paidResult/requestId ещё нужны
       // restoreJobs для получения уже оплаченного результата.
-      if (job.status !== 'done' && job.target.origin !== 'mcp') return
+      if (job.status !== 'done' && target.origin !== 'mcp') return
       if (job.status === 'done' && (!job.result?.url && !job.result?.text)) return
       await deliverCanvasJob(job, job.target)
+      if (isMcpCloud) {
+        await withEditionMcpCloudBoardScope(target.projectId, 'canvas_generate', () => deliverCanvasJob(job, target))
+      }
     } else if (job.target.kind === 'canvas-action') {
       // Preparation is review-only. There is intentionally no board delivery,
       // pending-card mutation, or implicit follow-up media launch.
@@ -984,6 +1007,7 @@ async function deliverJobResultInScope(job:Job):Promise<void>{
     deliveryRetryAttempts.delete(job.id)
     job.deliveryFailures = undefined
     await jobs.persistNow()
+    jobs.expireLater(job.id)
   } catch (error) {
     job.deliveryFailures = (job.deliveryFailures ?? 0) + 1
     await jobs.persistNow().catch(() => {})
@@ -1171,14 +1195,17 @@ export async function restoreJobs(): Promise<{ restored: number; failed: number 
   // воскрешаем задачу: повторного submit не будет, только ожидание той же
   // очереди и скачивание. Без этого рестарт навсегда хоронил оплаченное.
   for (const job of jobs.all()) {
+    const savedPaidResult = Boolean(job.paidResult && !job.result)
     if (
       job.status !== 'error'
-      || job.cancelled
+      || (job.cancelled && !savedPaidResult)
       || job.result
       || (job.deliveredAt !== undefined && !isCanvasTarget(job.target))
     ) continue
-    const route = effectiveGenerationRoute(job)
-    if (!job.paidResult && !(job.falEndpoint && job.falRequestId)) continue
+    // A canceled task may resume only a URL already captured as paid. Do not
+    // resume a provider request after cancellation, even when it has a requestId.
+    if (job.cancelled && !savedPaidResult) continue
+    if (!job.paidResult && (job.cancelled || !(job.falEndpoint && job.falRequestId))) continue
     // Воскрешение лечит сбой сети или CDN, и нескольких запусков ему хватает с
     // запасом. Дальше это уже не сбой: так 18 задач от 07.09 при каждом запуске
     // ходили в fal со сменившимся ключом — и слышали отказ снова (17–26.09).

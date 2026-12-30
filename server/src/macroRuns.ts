@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { retryJournalFileOperation } from './agents/journal-file-operation.js'
+import { retryJournalFileOperation } from './atomicFileOperation.js'
 import { config } from './config.js'
 import { freeSpotFor, placedItem, probeCanvasResultSize, type CanvasJobTarget } from './canvasDelivery.js'
 import { boxesOverlap, findNearestFreeOffset, itemAabb, toObstacleBox } from './mcp/boardHelpers.js'

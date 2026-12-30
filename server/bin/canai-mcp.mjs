@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
+import http from 'node:http'
+import https from 'node:https'
 import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +11,12 @@ const serverDir = path.resolve(scriptDir, '..')
 
 const MAX_IN_FLIGHT = 16
 const REQUEST_TIMEOUT_MS = 180_000
+const INIT_TIMEOUT_MS = Number(process.env.CANAI_MCP_INIT_TIMEOUT_MS) > 0
+  ? Number(process.env.CANAI_MCP_INIT_TIMEOUT_MS)
+  : 5_000
 const REINIT_TIMEOUT_MS = 15_000
+const PROBE_TIMEOUT_MS = 750
+const DEFAULT_PROBE_PORTS = Array.from({ length: 10 }, (_, i) => 8787 + i)
 
 const SAFE_READ_METHODS = new Set([
   'initialize',
@@ -25,7 +32,9 @@ const SAFE_READ_METHODS = new Set([
 const SAFE_READ_TOOLS = new Set([
   'canvas_get_guide',
   'canvas_status',
+  'canvas_team_status',
   'canvas_list_boards',
+  'canvas_list_team_boards',
   'canvas_list_versions',
   'canvas_get_board',
   'canvas_get_item',
@@ -44,20 +53,33 @@ function cliUrlArg() {
   return null
 }
 
-function discoverRuntimePort() {
+function discoverRuntimeControl() {
   const dataRoot = process.env.CANAI_DATA_DIR?.trim()
     ? path.resolve(process.env.CANAI_DATA_DIR.trim())
     : path.join(serverDir, 'data')
   const controlFile = path.join(dataRoot, 'runtime-control.json')
   try {
     const raw = JSON.parse(fs.readFileSync(controlFile, 'utf8'))
-    if (raw && typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port > 0) {
-      return raw.port
-    }
+    const port = raw && typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port > 0
+      ? raw.port
+      : Number(process.env.PORT || 8787)
+    const mcpToken = raw && typeof raw.mcpToken === 'string' && raw.mcpToken.trim()
+      ? raw.mcpToken.trim()
+      : null
+    return { port, mcpToken }
   } catch {
     // Fall back to default port when runtime-control.json is absent
   }
-  return Number(process.env.PORT || 8787)
+  return { port: Number(process.env.PORT || 8787), mcpToken: null }
+}
+
+function discoverRuntimePort() {
+  return discoverRuntimeControl().port
+}
+
+function discoverMcpToken() {
+  if (process.env.CANAI_MCP_TOKEN?.trim()) return process.env.CANAI_MCP_TOKEN.trim()
+  return discoverRuntimeControl().mcpToken
 }
 
 function resolveMcpEndpoint() {
@@ -68,6 +90,175 @@ function resolveMcpEndpoint() {
     return `${process.env.CANAI_SERVER_URL.trim().replace(/\/+$/u, '')}/mcp`
   }
   return `http://127.0.0.1:${discoverRuntimePort()}/mcp`
+}
+
+function hasExplicitEndpointConfig() {
+  return Boolean(
+    cliUrlArg()
+    || process.env.CANAI_MCP_URL?.trim()
+    || process.env.CANAI_SERVER_URL?.trim(),
+  )
+}
+
+function parseProbePorts() {
+  const raw = process.env.CANAI_MCP_PROBE_PORTS?.trim()
+  if (!raw) return DEFAULT_PROBE_PORTS
+  const ports = raw
+    .split(',')
+    .map((part) => Number(part.trim()))
+    .filter((port) => Number.isInteger(port) && port >= 1 && port <= 65535)
+  return ports
+}
+
+function allowLoopbackPortProbe() {
+  if (process.env.CANAI_MCP_PROBE_PORTS?.trim()) return true
+  return !hasExplicitEndpointConfig() && !process.env.PORT?.trim()
+}
+
+function samePath(left, right) {
+  const a = path.resolve(left)
+  const b = path.resolve(right)
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+function requestLocalHttp(rawUrl, { method = 'GET', headers = {}, body = null, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  return new Promise((resolve, reject) => {
+    let parsed
+    try {
+      parsed = new URL(rawUrl)
+    } catch (err) {
+      reject(err)
+      return
+    }
+    const transport = parsed.protocol === 'https:' ? https : http
+    const outgoingHeaders = { ...headers }
+    const bodyBuf = body !== null && body !== undefined ? Buffer.from(body, 'utf8') : null
+    if (bodyBuf !== null) {
+      outgoingHeaders['Content-Length'] = String(bodyBuf.length)
+    }
+
+    let settled = false
+    let timer = null
+    const finish = (fn, value) => {
+      if (settled) return
+      settled = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      fn(value)
+    }
+
+    const req = transport.request(
+      parsed,
+      { method, headers: outgoingHeaders, agent: false },
+      (res) => {
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => {
+          const status = res.statusCode ?? 0
+          const rawHeaders = res.headers
+          const bodyText = Buffer.concat(chunks).toString('utf8')
+          finish(resolve, {
+            status,
+            ok: status >= 200 && status < 300,
+            headers: {
+              get(name) {
+                const value = rawHeaders[String(name).toLowerCase()]
+                if (Array.isArray(value)) return value.join(', ')
+                return typeof value === 'string' ? value : null
+              },
+            },
+            text: async () => bodyText,
+            json: async () => JSON.parse(bodyText),
+          })
+        })
+        res.on('error', (err) => finish(reject, err))
+      },
+    )
+
+    timer = setTimeout(() => {
+      req.destroy(new Error(`Request timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
+    timer.unref?.()
+
+    req.on('error', (err) => finish(reject, err))
+    if (bodyBuf !== null) req.end(bodyBuf)
+    else req.end()
+  })
+}
+
+function parsePortFromUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.port) {
+      const port = Number(parsed.port)
+      return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null
+    }
+    return parsed.protocol === 'https:' ? 443 : 80
+  } catch {
+    return null
+  }
+}
+
+async function isLiveCanaiMcpPort(port) {
+  try {
+    const statusRes = await requestLocalHttp(`http://127.0.0.1:${port}/api/status`, {
+      timeoutMs: PROBE_TIMEOUT_MS,
+    })
+    if (!statusRes.ok) return false
+    const status = await statusRes.json()
+    if (!status || typeof status.falConfigured !== 'boolean' || status.mockMode !== false) {
+      return false
+    }
+    const mcpRes = await requestLocalHttp(`http://127.0.0.1:${port}/api/mcp/status`, {
+      timeoutMs: PROBE_TIMEOUT_MS,
+    })
+    if (!mcpRes.ok) return false
+    const mcp = await mcpRes.json()
+    if (!mcp || typeof mcp.enabled !== 'boolean') return false
+
+    const configuredDataDir = process.env.CANAI_DATA_DIR?.trim()
+    if (configuredDataDir) {
+      const expectedDataDir = path.resolve(configuredDataDir)
+      const remoteDataDir = typeof mcp.dataDir === 'string' && mcp.dataDir.trim()
+        ? path.resolve(mcp.dataDir.trim())
+        : typeof mcp.stdioScriptPath === 'string' && mcp.stdioScriptPath.trim()
+          ? path.resolve(path.dirname(mcp.stdioScriptPath.trim()), '..', 'data')
+          : null
+      if (!process.env.CANAI_MCP_PROBE_PORTS?.trim()) {
+        if (remoteDataDir === null || !samePath(expectedDataDir, remoteDataDir)) return false
+      } else if (remoteDataDir !== null && !samePath(expectedDataDir, remoteDataDir)) {
+        return false
+      }
+    }
+
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function probeLocalCanaiEndpoint(excludeUrl = null) {
+  if (!allowLoopbackPortProbe()) return null
+  const excludePort = excludeUrl ? parsePortFromUrl(excludeUrl) : null
+  const candidates = parseProbePorts().filter((port) => port !== excludePort)
+  if (candidates.length === 0) return null
+  const results = await Promise.all(
+    candidates.map(async (port) => ((await isLiveCanaiMcpPort(port)) ? port : null)),
+  )
+  const matchedPort = results.find((port) => port !== null)
+  return matchedPort ? `http://127.0.0.1:${matchedPort}/mcp` : null
+}
+
+async function discoverReplacementEndpoint(currentUrl) {
+  const refreshed = resolveMcpEndpoint()
+  if (refreshed !== currentUrl) return refreshed
+  if (allowLoopbackPortProbe()) {
+    const probed = await probeLocalCanaiEndpoint(currentUrl)
+    if (probed && probed !== currentUrl) return probed
+  }
+  return null
 }
 
 let endpointUrl = resolveMcpEndpoint()
@@ -139,13 +330,15 @@ async function postToCanai(url, bodyText, { includeSession = true, timeoutMs = R
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
   }
+  const authToken = discoverMcpToken()
+  if (authToken) headers.Authorization = `Bearer ${authToken}`
   if (includeSession && sessionId) headers['Mcp-Session-Id'] = sessionId
   if (negotiatedProtocolVersion) headers['MCP-Protocol-Version'] = negotiatedProtocolVersion
-  const response = await fetch(url, {
+  const response = await requestLocalHttp(url, {
     method: 'POST',
     headers,
     body: bodyText,
-    signal: AbortSignal.timeout(timeoutMs),
+    timeoutMs,
   })
   const nextSid = response.headers.get('mcp-session-id')
   if (nextSid) sessionId = nextSid
@@ -162,10 +355,28 @@ async function reinitializeSession(staleSessionId = null) {
     negotiatedProtocolVersion = null
     endpointUrl = resolveMcpEndpoint()
     if (!lastInitializeBody) return
-    const initResp = await postToCanai(endpointUrl, lastInitializeBody, {
-      includeSession: false,
-      timeoutMs: REINIT_TIMEOUT_MS,
-    })
+    let initResp
+    let initErr = null
+    try {
+      initResp = await postToCanai(endpointUrl, lastInitializeBody, {
+        includeSession: false,
+        timeoutMs: INIT_TIMEOUT_MS,
+      })
+    } catch (err) {
+      initErr = err
+    }
+    if (initErr || (!initResp.ok && initResp.status !== 403)) {
+      const replacement = await discoverReplacementEndpoint(endpointUrl)
+      if (replacement && replacement !== endpointUrl) {
+        endpointUrl = replacement
+        initResp = await postToCanai(endpointUrl, lastInitializeBody, {
+          includeSession: false,
+          timeoutMs: INIT_TIMEOUT_MS,
+        })
+        initErr = null
+      }
+    }
+    if (initErr) throw initErr
     if (!initResp.ok) {
       throw new Error(`Re-initialize failed (${initResp.status})`)
     }
@@ -237,7 +448,10 @@ async function emitResponsePayload(response, parsed, rpcId, expectsResponse) {
     }
   } catch {
     if (expectsResponse) {
-      writeConnectionError(parsed, rpcId, true, `Invalid response from CanAI (${response.status})`)
+      const message = response.status === 404
+        ? `CanAI MCP endpoint returned HTTP 404 at ${endpointUrl} (another app or an older CanAI build may be using this port; check Settings → MCP)`
+        : `Invalid response from CanAI at ${endpointUrl} (${response.status})`
+      writeConnectionError(parsed, rpcId, true, message)
     }
   }
 }
@@ -265,7 +479,9 @@ async function handleLine(line) {
     ? parsed.some((m) => m && typeof m === 'object' && !Array.isArray(m) && 'id' in m && m.id !== undefined)
     : hasId
   const isInit = containsInitialize(parsed)
+  const requestTimeoutMs = isInit ? INIT_TIMEOUT_MS : REQUEST_TIMEOUT_MS
   if (isInit) {
+    endpointUrl = resolveMcpEndpoint()
     lastInitializeBody = extractInitializePayload(parsed, trimmed)
     sessionId = null
     negotiatedProtocolVersion = null
@@ -291,13 +507,16 @@ async function handleLine(line) {
   let sentSessionId = null
   try {
     sentSessionId = !isInit ? sessionId : null
-    response = await postToCanai(endpointUrl, trimmed, { includeSession: !isInit })
+    response = await postToCanai(endpointUrl, trimmed, {
+      includeSession: !isInit,
+      timeoutMs: requestTimeoutMs,
+    })
   } catch (firstErr) {
     // Re-discover runtime port once when CanAI restarted on a new port (safe/idempotent requests only)
-    const refreshed = resolveMcpEndpoint()
-    const endpointChanged = refreshed !== endpointUrl
+    const replacement = await discoverReplacementEndpoint(endpointUrl)
+    const endpointChanged = Boolean(replacement && replacement !== endpointUrl)
     if (endpointChanged) {
-      endpointUrl = refreshed
+      endpointUrl = replacement
       sessionId = null
       negotiatedProtocolVersion = null
     }
@@ -307,7 +526,10 @@ async function handleLine(line) {
           await reinitializeSession()
         }
         sentSessionId = !isInit ? sessionId : null
-        response = await postToCanai(endpointUrl, trimmed, { includeSession: !isInit })
+        response = await postToCanai(endpointUrl, trimmed, {
+          includeSession: !isInit,
+          timeoutMs: requestTimeoutMs,
+        })
       } catch (secondErr) {
         writeConnectionError(
           parsed,
@@ -328,7 +550,28 @@ async function handleLine(line) {
     }
   }
 
-  if (response.status === 404 && sentSessionId && !isInit) {
+  if (isInit && !response.ok && response.status !== 403) {
+    const replacement = await discoverReplacementEndpoint(endpointUrl)
+    if (replacement && replacement !== endpointUrl) {
+      endpointUrl = replacement
+      sessionId = null
+      negotiatedProtocolVersion = null
+      try {
+        response = await postToCanai(endpointUrl, trimmed, {
+          includeSession: false,
+          timeoutMs: requestTimeoutMs,
+        })
+      } catch (retryErr) {
+        writeConnectionError(
+          parsed,
+          rpcId,
+          expectsResponse,
+          `Cannot connect to CanAI MCP server at ${endpointUrl}. Make sure CanAI is running (${retryErr instanceof Error ? retryErr.message : String(retryErr)}).`,
+        )
+        return
+      }
+    }
+  } else if (response.status === 404 && sentSessionId && !isInit) {
     try {
       await reinitializeSession(sentSessionId)
       response = await postToCanai(endpointUrl, trimmed, { includeSession: true })
@@ -340,6 +583,37 @@ async function handleLine(line) {
         `Cannot connect to CanAI MCP server at ${endpointUrl}. Make sure CanAI is running (${retryErr instanceof Error ? retryErr.message : String(retryErr)}).`,
       )
       return
+    }
+  } else if (!isInit && !response.ok && response.status !== 403) {
+    const replacement = await discoverReplacementEndpoint(endpointUrl)
+    if (replacement && replacement !== endpointUrl) {
+      endpointUrl = replacement
+      sessionId = null
+      negotiatedProtocolVersion = null
+      if (isSafeToRetryOnReconnect(parsed)) {
+        try {
+          if (lastInitializeBody) {
+            await reinitializeSession()
+          }
+          response = await postToCanai(endpointUrl, trimmed, { includeSession: true })
+        } catch (retryErr) {
+          writeConnectionError(
+            parsed,
+            rpcId,
+            expectsResponse,
+            `Cannot connect to CanAI MCP server at ${endpointUrl}. Make sure CanAI is running (${retryErr instanceof Error ? retryErr.message : String(retryErr)}).`,
+          )
+          return
+        }
+      } else {
+        writeConnectionError(
+          parsed,
+          rpcId,
+          expectsResponse,
+          `CanAI MCP endpoint moved to ${endpointUrl}; please retry the request.`,
+        )
+        return
+      }
     }
   }
 
@@ -393,13 +667,16 @@ async function closeRemoteSession() {
   const sid = sessionId
   if (!sid) return
   sessionId = null
-  await fetch(endpointUrl, {
+  const headers = {
+    'Mcp-Session-Id': sid,
+    Connection: 'close',
+  }
+  const authToken = discoverMcpToken()
+  if (authToken) headers.Authorization = `Bearer ${authToken}`
+  await requestLocalHttp(endpointUrl, {
     method: 'DELETE',
-    headers: {
-      'Mcp-Session-Id': sid,
-      Connection: 'close',
-    },
-    signal: AbortSignal.timeout(1000),
+    headers,
+    timeoutMs: 1000,
   }).catch(() => undefined)
 }
 

@@ -8,7 +8,7 @@ Open the local studio, connect a provider, and make one small result.
 
 ### 1. Open CanAI
 
-Choose New board → Local to keep a board here. Search and Sort find boards; Actions opens rename, pin, versions, and Trash. Theme switches light/dark. The top bar aligns with the gallery content. On narrow screens, search has its own row.
+Choose New board to create a local board. Search and Sort find boards; Actions opens rename, pin, versions, and Trash. Theme switches light/dark. The top bar aligns with the gallery content. On narrow screens, search has its own row.
 
 ![Light studio gallery with a red New board button, search, sorting, and Theme in the top bar](../../client/public/help/quick-start-1.svg)
 
@@ -33,9 +33,10 @@ Open Help, search for a task or choose a category, then select a guide. Use Shor
 ## Notes
 
 - Generation needs a provider connection. You can still explore boards and edit local content without one.
-- Notices and error tooltips use English. Your own content can use any language.
+- Interface labels and common notices follow the selected language; board names, prompts, and content keep their original language.
 - Missing media shows an English notice. Restore the file, then retry loading.
 - System labels follow the selected interface language; board names, prompts, and generated content keep their original language.
+- The top bar displays the CanAI brand mark beside your board navigation.
 
 ## Related topics
 

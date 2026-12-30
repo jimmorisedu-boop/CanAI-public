@@ -22,6 +22,11 @@ server/data/
 /Копия сетевых досок/
 /Copy network boards/
 /dogfood-output/
+# Миграция оставляет прежнюю установку рядом с новым каталогом data.
+# В резерве могут быть личные доски, медиа, задачи и настройки.
+server/data-до-переноса-*/
+# Резервный .env содержит пользовательский ключ fal.
+server/.env-до-переноса-*
 /output/
 /outputs/
 /dist-package/
@@ -51,3 +56,13 @@ Thumbs.db
 
 # Номер сборки кладёт make-dist в ПОСТАВКУ (пункт 5.1); в репозитории ему не место.
 /build-info.json
+
+# Android client
+android/.gradle/
+android/.kotlin/
+android/**/build/
+android/local.properties
+android/.idea/
+android/*.keystore
+android/*.jks
+android/keystore.properties

@@ -107,10 +107,10 @@ export function PromptResult({
         <button type="button" className="prompt-chat-action icon-tab primary" onClick={fill} title={t('Insert into the Prompt tab without generating')}>
           <IconEdit size={16} />  {t('Use prompt')}
         </button>
-        <button className="prompt-chat-action icon-tab" onClick={() => void copy()}>
+        <button type="button" className="prompt-chat-action icon-tab" onClick={() => void copy()}>
           <IconCopy size={16} />  {t('Copy')}
         </button>
-        <button
+        <button type="button"
           className="prompt-chat-action icon-tab"
           onClick={() => { store.placeText(suggestion.prompt); onCanvasAction?.() }}
           title={t('Add as text to canvas')}
@@ -404,7 +404,7 @@ export function AssistantMessage({
       {(message.status === 'error' || message.status === 'cancelled') && (
         <div className={`prompt-chat-message-state ${message.status}`} role="alert">
           <span>{statusLabel(message, elapsed, t)}</span>
-          <button
+          <button type="button"
             className="prompt-chat-inline-action icon-tab"
             disabled={promptChatRetryDisabled(message)}
             title={promptChatRetryDisabled(message) ? t('Stopping…') : undefined}

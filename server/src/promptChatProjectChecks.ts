@@ -1,4 +1,5 @@
 import type { Request, Response, Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import type { WorkspaceCheckRunView } from '../../packages/workspace-checks/contract.js'
 import type { AgentTaskJournal } from './agents/journal.js'
 import type { PromptChatRepository } from './promptChatStorage.js'
@@ -34,7 +35,7 @@ export function mountPromptChatProjectCheckRoutes(router: Router, options: {
   requireProject(req: Request, res: Response): Promise<string | null>
   sendError(res: Response, error: unknown): void
 }): void {
-  router.get('/prompt-chats/:conversationId/messages/:messageId/project-checks', async (req, res) => {
+  router.get('/prompt-chats/:conversationId/messages/:messageId/project-checks', asyncHandler(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     if (res.locals.remoteTablet === true) {
       res.status(403).json({ error: 'Project checks are available only on this computer', code: 'WORKSPACE_CHECK_LOCAL_ONLY' }); return
@@ -43,5 +44,5 @@ export function mountPromptChatProjectCheckRoutes(router: Router, options: {
     if (!projectId) return
     try { res.json({ runs: await options.checks.list({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId }) }) }
     catch (error) { options.sendError(res, error) }
-  })
+  }))
 }

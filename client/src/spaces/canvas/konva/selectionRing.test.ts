@@ -74,3 +74,10 @@ test('рамка карточки при выделении не краснее�
     assert.doesNotMatch(await source(name), /stroke=\{selected \?/, `${name}: вышла бы двойная красная линия`)
   }
 })
+
+test('InkItem задаёт width и height на Shape, чтобы ручки Transformer не слипались в углу', async () => {
+  const text = await source('InkItem.tsx')
+  assert.match(text, /selectionFrame=\{\{ x: 0, y: 0, w: item\.w, h: item\.h, radius: 6 \}\}/)
+  assert.match(text, /width=\{item\.w\}/)
+  assert.match(text, /height=\{item\.h\}/)
+})

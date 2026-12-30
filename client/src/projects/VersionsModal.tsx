@@ -72,7 +72,7 @@ export function VersionsList({
                     : pluralWithCount(version.items, OBJECTS)}
               </small>
             </div>
-            <button className="version-action" disabled={busyId !== null} onClick={() => onRestore(version)}>
+            <button type="button" className="version-action" disabled={busyId !== null} onClick={() => onRestore(version)}>
               <IconRestore size={15} /> {busyId === version.id ? t('Restoring…') : t('Restore')}
             </button>
           </article>

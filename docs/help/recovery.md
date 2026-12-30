@@ -24,20 +24,21 @@ Choose Retry only after reading the task status; it starts a new provider call.
 
 ![Recover after a restart: Use Retry deliberately](../../client/public/help/recovery-3.svg)
 
-### 4. Review a recovered backup
+### 4. Review a recovery warning
 
-Seeing Recovered data needs review? Keep a copy of the whole app folder. Compare boards and Tasks before retrying; repair missing work before resuming cleanup.
+A restored-backup warning asks you to compare boards and Tasks. If the task queue cannot be safely read, new generations stay blocked. Keep a copy of the whole app folder and ask for help before retrying.
 
-![Recovered data warning with known requests resumed and uncertain requests held for review](../../client/public/help/recovery-4.svg)
+![Recovery status explains whether a backup was restored or new generations are blocked](../../client/public/help/recovery-4.svg)
 
 ## Notes
 
 - A cancelled job does not resume. Keep the app folder intact so saved boards and tasks remain available.
-- If both the main state file and its backup are unreadable, CanAI stops with a recovery message instead of replacing your data with an empty state.
-- Desktop and tablet errors use English. Your board names, prompts, and content keep their original language. An unfamiliar server error points to Diagnostics.
+- If both the main state file and its backup are unreadable, CanAI keeps the app available and blocks new generations instead of replacing your data with an empty state.
+- Board names, prompts, and content keep their original language. An unfamiliar server error points to Diagnostics.
 - System labels follow the selected interface language; saved results and task state remain unchanged.
 - Cached team settings and advisory prompt guides reload automatically after restart and clear cleanly on sign-out.
 - Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed.
+- Optional-prompt media jobs (such as video-to-SFX) restore with their reference parameters intact.
 
 ## Related topics
 

@@ -26,6 +26,16 @@ const NANO_IDS = new Set([
   'nano-banana-pro-edit',
 ])
 const KREA_IDS = new Set(['krea-v3-edit'])
+const FLUX2_IDS = new Set(['flux-2-pro-edit', 'flux-2-max-edit'])
+const MUSE_IDS = new Set(['muse-image-2-edit'])
+const FLUX2_MAX_PIXELS = 4_000_000
+const FLUX2_4MP_PRESETS: Record<string, { width: number; height: number }> = {
+  '1:1': { width: 2000, height: 2000 },
+  '4:3': { width: 2304, height: 1728 },
+  '3:4': { width: 1728, height: 2304 },
+  '16:9': { width: 2560, height: 1440 },
+  '9:16': { width: 1440, height: 2560 },
+}
 const KREA_IMAGE_SIZE_OPTIONS = new Set([
   'auto',
   'square_hd',
@@ -71,6 +81,8 @@ export function usesImageParamAdapter(preset: CatalogModel): boolean {
     || SEEDREAM_55_IDS.has(preset.id)
     || NANO_IDS.has(preset.id)
     || KREA_IDS.has(preset.id)
+    || FLUX2_IDS.has(preset.id)
+    || MUSE_IDS.has(preset.id)
 }
 
 function specDefault(preset: CatalogModel, name: string): unknown {
@@ -455,6 +467,69 @@ function prepareKrea(
   return { ...input, image_size: fitKreaCustomSize(custom.width, custom.height) }
 }
 
+function fitFlux2MaxAspect(aspect: number): { width: number; height: number } {
+  if (!Number.isFinite(aspect) || aspect <= 0) {
+    throw new Error(`Unsupported FLUX.2 aspect ratio: ${aspect}`)
+  }
+  if (Math.abs(aspect - 16 / 9) < 0.015) return { width: 2560, height: 1440 }
+  if (Math.abs(aspect - 9 / 16) < 0.015) return { width: 1440, height: 2560 }
+  let width = Math.max(16, Math.floor(Math.sqrt(FLUX2_MAX_PIXELS * aspect) / 16) * 16)
+  let height = Math.max(16, Math.floor(Math.sqrt(FLUX2_MAX_PIXELS / aspect) / 16) * 16)
+  while (width * height > FLUX2_MAX_PIXELS) {
+    if (width >= height) width -= 16
+    else height -= 16
+  }
+  return { width, height }
+}
+
+function prepareFlux2OrMuse(
+  preset: CatalogModel,
+  input: Record<string, unknown>,
+  refs: IncomingRef[],
+  allowAutoString: boolean,
+): Record<string, unknown> {
+  const hasSyntheticSize = input.aspect_ratio !== undefined || input.resolution !== undefined
+  if (hasSyntheticSize) {
+    const aspect = String(selected(preset, input, 'aspect_ratio'))
+    const rawRes = String(selected(preset, input, 'resolution')).toUpperCase()
+    const resolution = rawRes === '4MP' ? '4MP' : rawRes
+    if (resolution !== '1K' && resolution !== '2K' && resolution !== '4MP') {
+      throw new Error(`Unsupported FLUX.2 resolution: ${resolution}`)
+    }
+    const refAspect = firstRefAspect(refs)
+    let imageSize: string | { width: number; height: number } | undefined
+    if (aspect === 'auto') {
+      if (resolution === '4MP') {
+        imageSize = fitFlux2MaxAspect(refAspect ?? 1)
+      } else if (resolution === '1K' || refAspect !== null) {
+        imageSize = fitKreaAspect(refAspect ?? 1, resolution)
+      } else {
+        imageSize = allowAutoString ? 'auto' : undefined
+      }
+    } else if (KREA_ASPECT_TO_IMAGE_SIZE[aspect]) {
+      imageSize = resolution === '4MP'
+        ? (FLUX2_4MP_PRESETS[aspect] ?? fitFlux2MaxAspect(parseAspect(aspect)))
+        : fitKreaAspectSize(aspect, resolution)
+    } else {
+      throw new Error(`Unsupported FLUX.2 aspect ratio: ${aspect}`)
+    }
+    const output: Record<string, unknown> = { ...input }
+    delete output.aspect_ratio
+    delete output.resolution
+    if (imageSize !== undefined) output.image_size = imageSize
+    else delete output.image_size
+    return output
+  }
+
+  const out = prepareKrea(preset, input, refs)
+  if (!allowAutoString && out.image_size === 'auto') {
+    const clean = { ...out }
+    delete clean.image_size
+    return clean
+  }
+  return out
+}
+
 export function prepareImageParams(
   preset: CatalogModel,
   input: Record<string, unknown>,
@@ -465,5 +540,7 @@ export function prepareImageParams(
   if (SEEDREAM_55_IDS.has(preset.id)) return prepareSeedream55(preset, input, refs)
   if (NANO_IDS.has(preset.id)) return prepareNano(preset, input, refs)
   if (KREA_IDS.has(preset.id)) return prepareKrea(preset, input, refs)
+  if (FLUX2_IDS.has(preset.id)) return prepareFlux2OrMuse(preset, input, refs, true)
+  if (MUSE_IDS.has(preset.id)) return prepareFlux2OrMuse(preset, input, refs, false)
   return { ...input }
 }

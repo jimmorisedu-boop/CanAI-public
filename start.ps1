@@ -341,7 +341,27 @@ function Get-CanAiShutdownTrackedPids([int]$ServerPid) {
     if ($ServerPid -le 0 -or $ServerPid -eq $PID) { return @() }
     if ($null -eq (Get-Process -Id $ServerPid -ErrorAction SilentlyContinue)) { return @() }
     try {
-        if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) { return @() }
+        if (-not (Get-Command Get-CimInstance -ErrorAction SilentlyContinue)) {
+            # PowerShell on macOS/Linux does not ship Win32 CIM. Read only the
+            # command line for this exact control-file PID and track it only
+            # when it names this copy's server entry or server node_modules.
+            # This branch never signals or terminates a process.
+            # `ps` is an alias for Get-Process in PowerShell. Resolve only the
+            # external executable so this read-only fallback works on Unix.
+            $psCommand = Get-Command ps -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($null -eq $psCommand) { return @() }
+            $processCommand = (& $psCommand.Source -p $ServerPid -o command= 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($processCommand)) { return @() }
+            if ($processCommand -match '(?i)(?:^|\s)--test(?:\s|$)|launcher\.test\.ts') { return @() }
+            $serverEntry = [IO.Path]::GetFullPath((Join-Path $root 'server\src\index.ts'))
+            $serverModules = [IO.Path]::GetFullPath((Join-Path $root 'server\node_modules'))
+            if (
+                $processCommand.IndexOf($serverEntry, [StringComparison]::Ordinal) -ge 0 -or
+                $processCommand.IndexOf($serverModules, [StringComparison]::Ordinal) -ge 0
+            ) { return @($ServerPid) }
+            return @()
+        }
         $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $ServerPid" -ErrorAction SilentlyContinue
         if ($null -eq $proc) { return @() }
         $cmd = [string]$proc.CommandLine

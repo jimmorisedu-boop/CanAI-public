@@ -6,12 +6,12 @@ import { ParamControls } from '../ui/ParamControls'
 import { PriceBadge } from '../ui/PriceBadge'
 import { priceBadgeTitle } from '../ui/quotePresentation'
 import { IconClose, IconCollapse, IconExpand, IconImage, IconKeyboard, IconSettings, IconVideo, IconSound } from '../ui/icons'
-import { baseModels, panelParams, useCatalogModels } from '../spaces/canvas/genOptions'
+import { panelParams, useCatalogModels } from '../spaces/canvas/genOptions'
 import type { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import { toGenRefs, type SelectionRef } from '../spaces/canvas/konva/selection'
 import { useSelectedItemIds, useSelectionRefs } from '../spaces/canvas/konva/useStore'
 import { useModelSelection } from '../spaces/canvas/useModelSelection'
-import { AUTO_MODEL_ID, isAutoModelId, selectableModelId } from '../spaces/canvas/smartModelSelection'
+import { AUTO_MODEL_ID, isAutoModelId, pickableModelsForRefs, selectableModelId } from '../spaces/canvas/smartModelSelection'
 import { autoOptionLabel } from '../spaces/canvas/smartModelMessages'
 import { usePromptDraft } from '../spaces/canvas/continuity/usePromptDraft'
 import { draftModelCatalog } from '../spaces/canvas/continuity/sessionDraftModel'
@@ -177,6 +177,8 @@ export function TabletPrompt({
   latestPrompt.current = prompt
   const [previousPrompt, setPreviousPrompt] = useState<string | null>(null)
   const [kind, setKind] = useState<'image' | 'video' | 'audio'>('image')
+  const kindRef = useRef<'image' | 'video' | 'audio'>(kind)
+  kindRef.current = kind
   const [count, setCount] = useState(1)
   const [batchMode, setBatchMode] = useState<ActionBatchMode>('together')
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -397,7 +399,10 @@ export function TabletPrompt({
   const displayRequest = actionBatchPreview.requests[0]
   // Показана модель первого запроса плана. Плана нет (набор не проходит) — на
   // виду остаются ручки модели из подбора, а цены нет: запускать нечего.
-  const displayModel = displayRequest?.plan.model ?? dockPreview.selection.panelModel
+  const noMatchingAutoModel = isAutoModelId(modelId) && !dockPreview.selection.model
+  const displayModel = noMatchingAutoModel
+    ? null
+    : (displayRequest?.plan.model ?? dockPreview.selection.panelModel)
   const displayedPrice = actionBatchPreview.totalCost
   const { launch, error, setError, busy } = useTabletGeneration(store, projectId, ready, projectSource)
   const scenarioProgress = useRef(new Map<string, Set<number>>())
@@ -414,9 +419,11 @@ export function TabletPrompt({
       const restoredId = selectableModelId(models, request.modelId)
       const model = restoredId ? models.find((entry) => entry.id === restoredId) : undefined
       if (model && (model.kind === 'image' || model.kind === 'video' || model.kind === 'audio')) {
+        kindRef.current = model.kind
         setKind(model.kind)
         chooseModel(model.id, undefined, model.kind)
       } else if (item.kind === 'image' || item.kind === 'video' || item.kind === 'audio') {
+        kindRef.current = item.kind
         setKind(item.kind)
         resetForKind(item.kind)
         if (request.modelId) setError('The saved model is unavailable. Check the selected model before running.')
@@ -565,7 +572,8 @@ export function TabletPrompt({
     apply: {
       setPrompt,
       applyKind: (next) => {
-        if (next === kind) return
+        if (next === kindRef.current) return
+        kindRef.current = next
         setKind(next)
         resetForKind(next)
         setCount(1)
@@ -580,7 +588,8 @@ export function TabletPrompt({
   // Выделили видео — генерация сама переключается на видео (как на компьютере).
   const selectionHasVideo = refs.some((ref) => ref.kind === 'video')
   useEffect(() => {
-    if (!selectionHasVideo || kind === 'video') return
+    if (!selectionHasVideo || kindRef.current === 'video' || kindRef.current === 'audio') return
+    kindRef.current = 'video'
     setKind('video')
     resetForKind('video')
     setCount(1)
@@ -588,7 +597,7 @@ export function TabletPrompt({
   }, [selectionHasVideo])
 
   const panel = panelParams(displayModel, hasImageRefs)
-  const pickable = baseModels(models, kind)
+  const pickable = pickableModelsForRefs({ models, kind, refs: leadRefsFor(kind) })
 
   async function submit(): Promise<void> {
     if (readOnly) return
@@ -761,6 +770,7 @@ export function TabletPrompt({
       return
     }
     if (resolved.pickerModelId) {
+      kindRef.current = 'video'
       setKind('video')
       chooseModel(resolved.pickerModelId, resolved.target.params, 'video')
     }
@@ -908,7 +918,7 @@ export function TabletPrompt({
               .finally(() => setChangingAssistantModel(false))
           }}
         >
-          {assistantModelOptions({ models, selectedModelId: chat.active?.meta.selectedModelId, chatLoadState: chat.loadState }).map((option) => (
+          {assistantModelOptions({ models, selectedModelId: chat.active?.meta.selectedModelId, chatLoadState: chat.loadState, refs }).map((option) => (
             <option key={option.value} value={option.value} disabled={option.disabled} title={option.title}>{option.label}</option>
           ))}
         </select>}
@@ -1011,6 +1021,7 @@ export function TabletPrompt({
                 setRevisionChat(chat.activeId)
                 setError(null)
                 if (draft.model) {
+                  kindRef.current = draft.model.kind
                   setKind(draft.model.kind)
                   chooseModel(draft.model.pickerId, draft.model.params, draft.model.kind)
                 }
@@ -1045,6 +1056,7 @@ export function TabletPrompt({
                   const restoredId = selectableModelId(models, target.modelId)
                   if (!restoredId) { setError(t('The prepared model is unavailable. Ask Assistant to review the prompt for another model.')); return }
                   setError(null)
+                  kindRef.current = target.kind
                   setKind(target.kind)
                   chooseModel(restoredId, target.params, target.kind)
                 }
@@ -1236,7 +1248,7 @@ export function TabletPrompt({
             type="button"
             className="ui-btn primary tablet-create paid-action"
             aria-label={tabletActionText(createLabel, displayedPrice, 2, displayModel?.pricingMode, displayModel?.meteredUncapped)}
-            disabled={busy || readOnly}
+            disabled={busy || readOnly || Boolean(dockPreview.selection.error)}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => void submit()}
           >
@@ -1270,7 +1282,8 @@ export function TabletPrompt({
                     aria-checked={kind === entry.id}
                     className={kind === entry.id ? 'on' : ''}
                     onClick={() => {
-                      if (kind === entry.id) return
+                      if (kindRef.current === entry.id) return
+                      kindRef.current = entry.id
                       setKind(entry.id)
                       resetForKind(entry.id)
                       setCount(1)
@@ -1349,7 +1362,7 @@ export function TabletPrompt({
           </label>
           {pricingNote && <p className="tablet-pricing-note" role="note">{pricingNote}</p>}
           {panel.length > 0 && (
-            <ParamControls params={panel} values={params} onChange={updateParams} compact comfortable />
+            <ParamControls kind={kind} params={panel} values={params} onChange={updateParams} compact comfortable />
           )}
         </div>
       )}

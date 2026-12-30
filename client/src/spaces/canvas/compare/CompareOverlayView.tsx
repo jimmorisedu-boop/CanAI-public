@@ -216,7 +216,7 @@ export function CompareOverlayView({
         )}
 
         {zoomed && (
-          <button className="compare-zoom-reset" onClick={reset}>
+          <button type="button" className="compare-zoom-reset" onClick={reset}>
 
             {t('Fit')}
           </button>

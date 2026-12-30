@@ -73,7 +73,7 @@ export function ParamTextEditor({
           <span className="param-editor-count">
             {t('{0} characters · {1} lines', { 0: characters, 1: lines })}
           </span>
-          <button className="param-editor-close" aria-label={t('Close (Esc)')} title={t('Esc')} onClick={onClose}>
+          <button type="button" className="param-editor-close" aria-label={t('Close (Esc)')} title={t('Esc')} onClick={onClose}>
             <IconClose size={16} />
           </button>
         </header>

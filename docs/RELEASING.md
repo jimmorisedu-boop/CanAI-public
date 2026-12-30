@@ -7,8 +7,8 @@ This file is the public release guide. A clean public export places it at
 
 | Role | Maintainer checkout | GitHub repository |
 | --- | --- | --- |
-| Development | `F:\Exp\CanAI` | `jimmorisedu-boop/CanAI` |
-| Production and releases | `F:\Exp\CanAI-public` | `jimmorisedu-boop/CanAI-public` |
+| Development | `<authoring-checkout>` | `jimmorisedu-boop/CanAI` |
+| Production and releases | `<public-checkout>` | `jimmorisedu-boop/CanAI-public` |
 
 The production repository contains the generated **local edition** for public
 distribution. Its name does not grant permission to change GitHub visibility;
@@ -91,8 +91,8 @@ its `publicCommit` must match production HEAD. Verify a clean production
 checkout, its origin, and the repository visibility before pushing:
 
 ```powershell
-git -C F:\Exp\CanAI-public status --short
-git -C F:\Exp\CanAI-public remote get-url origin
+git -C <public-checkout> status --short
+git -C <public-checkout> remote get-url origin
 gh repo view jimmorisedu-boop/CanAI-public --json nameWithOwner,visibility
 ```
 
@@ -102,7 +102,7 @@ visibility must match the owner's approved publication plan. Keep any legacy
 archive private. Push only the generated `main` branch:
 
 ```powershell
-git -C F:\Exp\CanAI-public push origin main
+git -C <public-checkout> push origin main
 ```
 
 Create a version tag on the checked `publicCommit`. Attach the source ZIP,

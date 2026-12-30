@@ -123,7 +123,7 @@ export function useTabletGeneration(
       setError(batch.admission.error)
       return false
     }
-    if (batch.requests.length === 0 || batch.requests.some((request) => !request.plan.text)) {
+    if (batch.requests.length === 0 || batch.requests.some((request) => !request.plan.text && !request.plan.model?.promptOptional)) {
       setError('Nothing to run: enter a prompt or select text on the board.')
       return false
     }

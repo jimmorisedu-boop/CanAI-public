@@ -28,6 +28,7 @@ Right-click an asset to unpin it. The Canvas item and local file remain availabl
 
 - The shelf is per board. Assets do not become a second copy of your media file.
 - System labels follow the selected interface language; source filenames and clip names remain as entered.
+- Imported media remains file-backed in the local library. A completed multi-file import uses one Undo step, and successful files remain when another file fails.
 
 ## Related topics
 

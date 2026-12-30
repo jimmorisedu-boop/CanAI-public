@@ -55,7 +55,7 @@ export function ComparePickerBar({
       </span>
 
       {notYetTaken.length > 0 && (
-        <button
+        <button type="button"
           className="chip-btn"
           onClick={(event) => {
             event.currentTarget.blur()
@@ -66,7 +66,7 @@ export function ComparePickerBar({
         </button>
       )}
 
-      <button
+      <button type="button"
         className="chip-btn primary"
         disabled={session.candidateIds.length === 0}
         title={t('Enter')}
@@ -76,7 +76,7 @@ export function ComparePickerBar({
         {t('Compare')}
       </button>
 
-      <button className="icon-btn compare-dismiss" aria-label={t('Cancel comparison')} onClick={closeCompare}>
+      <button type="button" className="icon-btn compare-dismiss" aria-label={t('Cancel comparison')} onClick={closeCompare}>
         <IconClose size={15} />
       </button>
     </div>

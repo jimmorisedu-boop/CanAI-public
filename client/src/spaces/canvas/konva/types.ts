@@ -96,6 +96,11 @@ export interface CanvasItem {
   // высоты столбиков волны 0..100, считает сервер один раз (см. audioPeaks.ts);
   // может не быть — тогда плашка рисуется без волны, и это норма
   peaks?: number[]
+  /** Голосовая заметка режиссёра с авторасшифровкой. */
+  isVoiceNote?: boolean
+  voiceTranscript?: string
+  voiceTranscriptStatus?: 'downloading' | 'transcribing' | 'silent' | 'failed'
+  targetItemId?: string
   // видео без звука: кнопка на самом объекте. Поле обычное, поэтому состояние
   // переживает и уход объекта за край экрана (культинг размонтирует фигуру),
   // и перезагрузку доски

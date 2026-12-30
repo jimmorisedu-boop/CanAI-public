@@ -422,8 +422,11 @@ export function parseGeneratedResult(model: ResolvedModel, data: unknown): Gener
   }
 
   if (model.kind === 'audio') {
-    // Lyria и обе модели ElevenLabs отдают {audio:{url}} (сверено по openapi).
-    const audio = (data as { audio?: { url?: string; content_type?: string } })?.audio
+    // Lyria, ElevenLabs и Seed Audio отдают {audio:{url}}; Mirelo SFX 2.1 — массив {audio:[{url}]}.
+    const rawAudio = (data as {
+      audio?: { url?: string; content_type?: string } | Array<{ url?: string; content_type?: string }>
+    })?.audio
+    const audio = Array.isArray(rawAudio) ? rawAudio[0] : rawAudio
     if (audio?.url) {
       console.log('[fal] ← audio')
       return { url: audio.url, width: 0, height: 0, mime: audio.content_type ?? 'audio/mpeg' }
@@ -720,11 +723,20 @@ export function buildAudioInput(
   prompt: string,
   audioUrls: string[],
   params: Record<string, unknown>,
+  videoUrls: string[] = [],
+  imageUrls: string[] = [],
 ): Record<string, unknown> {
   const input: Record<string, unknown> = { ...params }
-  if (model.promptInput) input[model.promptInput] = prompt
+  if (input.negative_prompt === '') delete input.negative_prompt
+  if (model.promptInput && prompt.trim()) input[model.promptInput] = prompt
   if (model.audioInput && audioUrls.length) {
     input[model.audioInput] = model.audioInput.endsWith('_urls') ? audioUrls : audioUrls[0]
+  }
+  if (model.videoInput && videoUrls.length) {
+    input[model.videoInput] = model.videoInput.endsWith('_urls') ? videoUrls : videoUrls[0]
+  }
+  if (model.refs && model.imageInput && imageUrls.length) {
+    input[model.imageInput] = model.imageInput.endsWith('_urls') ? imageUrls : imageUrls[0]
   }
   return input
 }
@@ -764,7 +776,9 @@ export function mergeFalParams(
   const base = cleaned.image_size !== undefined
     ? Object.fromEntries(Object.entries(defaults).filter(([k]) => k !== 'aspect_ratio' && k !== 'resolution'))
     : defaults
-  return { ...base, ...cleaned }
+  const merged = { ...base, ...cleaned }
+  if (merged.system_prompt === '') delete merged.system_prompt
+  return merged
 }
 
 // input = prompt + дефолты модели + настройки с ноды (userParams) + референсы.
@@ -859,7 +873,7 @@ export async function generateByModel(
   }
 
   if (model.kind === 'audio') {
-    const input = buildAudioInput(model, prompt, audioUrls, params)
+    const input = buildAudioInput(model, prompt, audioUrls, params, videoUrls, imageUrls)
     const data = await subscribe(model.endpoint, input, onProgress, timeoutMs, onEnqueued)
     return parseGeneratedResult(model, data)
   }

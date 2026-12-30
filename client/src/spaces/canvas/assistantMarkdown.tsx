@@ -306,13 +306,13 @@ export function renderMarkdown(
               стилей у `.prompt-chat-action` больше нет (сведены в controls.css),
               и без класса кнопка рисовалась браузерным прямоугольником. */}
           <div className="chat-code-block-actions">
-            {allowPrompt && <button className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => fillCode(trimmedCode)}>
+            {allowPrompt && <button type="button" className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => fillCode(trimmedCode)}>
               <IconEdit size={14} /> {translate('Use prompt')}
             </button>}
-            <button className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => void copyCode(trimmedCode)}>
+            <button type="button" className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => void copyCode(trimmedCode)}>
               <IconCopy size={14} /> {translate('Copy')}
             </button>
-            <button className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => { store.placeText(trimmedCode); onCanvasAction?.() }}>
+            <button type="button" className="ui-btn quiet prompt-chat-action icon-tab" onClick={() => { store.placeText(trimmedCode); onCanvasAction?.() }}>
               <IconToCanvas size={14} /> {translate('Add to canvas')}
             </button>
           </div>

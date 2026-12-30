@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { requestTimelineLeave } from '../spaces/canvas/timeline/timelineLeaveGuard'
+import { BrandMark } from '../ui/BrandMark'
 import { InlineNotice } from '../ui/InlineNotice'
 import { GlobalNotifications } from '../ui/GlobalNotifications'
 import { deviceName } from '../spaces/canvas/continuity/deviceIdentity'
@@ -13,6 +14,7 @@ import type { TabletProject, TabletRuntime } from './runtime'
 import { useTabletUiScale } from './useTabletUiScale'
 import { tabletSystemMessage } from './tabletSystemMessage'
 import { useT } from '../i18n/context.js'
+import { notify } from '../spaces/canvas/notifications'
 
 
 type Screen = { kind: 'gallery' } | { kind: 'board'; project: TabletProject }
@@ -41,6 +43,7 @@ function LoginScreen({ onDone }: { onDone(state: RemoteSessionState): void }) {
   return (
     <div className="tablet-login">
       <div className="tablet-login-card">
+        <BrandMark size={40} className="tablet-login-mark" />
         <h1>CanAI</h1>
         <p>{t('Enter the access code from your computer — Settings → Tablet access.')}</p>
         <input
@@ -122,13 +125,14 @@ function Screens({
   setScreen(screen: Screen): void
 }) {
   const t = useT()
+  const [checking, setChecking] = useState(false)
   if (!session) {
     if (!unreachable) return <p className="tablet-state">{t('Connecting…')}</p>
     return (
       <div className="tablet-login">
         <div className="tablet-login-card">
           <h1>{t('Server is not responding')}</h1>
-          <p>Could not reach the local CanAI app. Check the tablet connection and try again.</p>
+          <p>{t('Could not reach the computer. Check the tablet connection and try again.')}</p>
           <button type="button" className="ui-btn primary" onClick={onRetry}>{t('Try again')}</button>
         </div>
       </div>
@@ -140,9 +144,23 @@ function Screens({
       : (
         <div className="tablet-login">
           <div className="tablet-login-card">
+            <BrandMark size={40} className="tablet-login-mark" />
             <h1>CanAI</h1>
             <p>{t('Tablet access is not set up yet. On your computer, open Settings → Tablet access, set a code, and enable access.')}</p>
-            <button type="button" className="ui-btn" onClick={() => void readRemoteSession().then(setSession)}>{t('Check again')}</button>
+            <button
+              type="button"
+              className="ui-btn"
+              disabled={checking}
+              onClick={() => {
+                setChecking(true)
+                void readRemoteSession()
+                  .then(setSession)
+                  .catch((error: unknown) => {
+                    notify({ kind: 'error', message: tabletSystemMessage(error, t('Could not reach the computer. Check the tablet connection and try again.')) })
+                  })
+                  .finally(() => setChecking(false))
+              }}
+            >{checking ? t('Checking…') : t('Check again')}</button>
           </div>
         </div>
       )

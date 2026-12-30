@@ -187,3 +187,43 @@ test('scoped boundary keeps top bar clickable while blocking canvas siblings, an
   assert.equal(canvasBg.inert, false)
   assert.equal(topBar.inert, false)
 })
+
+test('registered modal root without aria-modal still traps focus, inert, and Escape', async () => {
+  const doc = new Doc()
+  docForObserver = doc
+  const background = new Element(doc)
+  const opener = new Element(doc, 'BUTTON')
+  background.append(opener)
+  doc.body.append(background)
+  opener.focus()
+  const dialog = new Element(doc, 'DIV', false)
+  const btn = new Element(doc, 'BUTTON')
+  dialog.append(btn)
+  doc.body.append(dialog)
+
+  let dismissed = 0
+  const close = activateModalFocus(asHtml(dialog), () => dismissed++)
+  assert.equal(background.inert, true)
+  assert.equal(doc.activeElement, btn)
+  doc.key('Escape')
+  assert.equal(dismissed, 1)
+
+  const nested = new Element(doc, 'DIV', true)
+  const nestedBtn = new Element(doc, 'BUTTON')
+  nested.append(nestedBtn)
+  doc.body.append(nested)
+  doc.mutate()
+  assert.equal(dialog.inert, true)
+  assert.equal(doc.activeElement, nestedBtn)
+
+  nested.remove()
+  doc.mutate()
+  assert.equal(dialog.inert, false)
+  assert.equal(doc.activeElement, btn)
+
+  close()
+  dialog.remove()
+  await Promise.resolve()
+  assert.equal(background.inert, false)
+  assert.equal(doc.activeElement, opener)
+})

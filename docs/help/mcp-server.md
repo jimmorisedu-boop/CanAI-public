@@ -14,7 +14,7 @@ Open Settings → MCP to turn the local MCP server on or off and control whether
 
 ### 2. Copy the HTTP URL or JSON config
 
-Choose Cursor / HTTP or Antigravity to copy the Streamable HTTP endpoint and config, or choose Claude Desktop (stdio) to copy the JSON snippet using the local bridge.
+Choose Cursor / HTTP or Antigravity (HTTP) for a direct Streamable HTTP endpoint, or choose Antigravity (stdio) or Claude Desktop (stdio) to copy the auto-port local bridge config.
 
 ![MCP connection format switcher showing the HTTP endpoint and stdio JSON configuration](../../client/public/help/mcp-server-2.svg)
 
@@ -33,7 +33,9 @@ While CanAI is running, external models read boards, render previews, arrange it
 - Idle MCP sessions expire automatically after 1 hour, and you can reset all active sessions anytime via Disconnect all in Settings → MCP.
 - Settings → MCP is available on the desktop app only; LAN tablet browsers still show live board changes made by external AI.
 - Open boards automatically reconnect their live MCP event stream after sleep or transient disconnects and refresh uncached snapshots so external changes appear without reloading the tab.
-- If you move or upgrade a portable CanAI folder, copy the Claude Desktop (stdio) JSON snippet again so the script path stays current.
+- The stdio bridge (used by Antigravity (stdio) and Claude Desktop) connects directly over loopback 127.0.0.1 and automatically tracks CanAI's active port when port 8787 is busy and CanAI switches to a fallback port such as 8788.
+- If you move or upgrade a portable CanAI folder, copy the Antigravity (stdio) or Claude Desktop (stdio) JSON snippet again so the script path stays current.
+- HTTP requests to /mcp require the local Bearer token shown in Settings → MCP; the stdio bridge loads it automatically from runtime-control.json.
 
 ## Related topics
 

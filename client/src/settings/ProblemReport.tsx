@@ -47,9 +47,19 @@ export function ProblemReport({ serverBuildLine }: { serverBuildLine: string }) 
     <textarea className="ui-field problem-report-text" aria-labelledby="problem-report-title" rows={3} maxLength={4000}
       placeholder={t('Example: around 14:20, a generated image disappeared from the “Untitled” board')}
       value={description} onChange={event => setDescription(event.target.value)} />
-    <div className="diag-actions"><button type="button" className="ui-btn" disabled={saving} onClick={() => { void saveFile() }}>
-      {saving ? t('Saving…') : t('Save report as file')}
-    </button></div>
+    <div className="diag-actions">
+      <button type="button" className="ui-btn" disabled={saving} onClick={() => { void saveFile() }}>
+        {saving ? t('Saving…') : t('Save report as file')}
+      </button>
+      <a
+        className="ui-btn quiet"
+        href="https://github.com/jimmorisedu-boop/CanAI-public/issues"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        {t('Open GitHub Issues')}
+      </a>
+    </div>
     {view && <InlineNotice tone={view.tone} title={view.title} detail={view.detail} onDismiss={() => setOutcome(null)} />}
   </section>
 }

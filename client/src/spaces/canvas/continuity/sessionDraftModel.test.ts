@@ -154,3 +154,29 @@ test('настройки видео и модель возвращаются п�
     'model:video:seedance-2:{"duration":"5","aspect_ratio":"16:9"}',
   ])
 })
+
+test('черновик вкладки Audio с выделенным видео восстанавливает тип audio раньше выделения', () => {
+  const calls: string[] = []
+  restoreSessionDraft({
+    draft: { kind: 'audio', selection: ['vid-1'], prompt: 'cartoon footsteps' },
+    current: { prompt: '', kind: 'image', pane: 'prompt' },
+    target: {
+      setPrompt: (value) => calls.push(`prompt:${value}`),
+      applyKind: (value) => calls.push(`kind:${value}`),
+      setCount: (value) => calls.push(`count:${value}`),
+      chooseModel: (id, _params, kind) => calls.push(`model:${kind}:${id}`),
+      setManualRefs: () => calls.push('refs'),
+      setSelection: (ids) => calls.push(`selection:${ids.join(',')}`),
+    },
+    catalog: {
+      selectableId: (id) => id,
+      defaultModelId: () => 'sam-audio-separate',
+    },
+  })
+  assert.deepEqual(calls, [
+    'kind:audio',
+    'model:audio:__canai_auto_model__',
+    'selection:vid-1',
+    'prompt:cartoon footsteps',
+  ])
+})

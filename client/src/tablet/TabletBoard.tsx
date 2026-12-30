@@ -2,7 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { IconDrag } from '../ui/icons'
 import { setExportBoardName } from '../spaces/canvas/konva/zipExport'
 import { setBoardUploadTarget } from '../spaces/canvas/konva/boardUploader'
-import { ApiError, isLocalServiceUnavailable } from '../api'
+import { ApiError } from '../api'
+import {
+  SAVE_NOTE,
+  classifyTabletBoardLoadError,
+  type TabletBoardLoadErrorKind,
+  type TabletBoardLoadFailure,
+} from './tabletBoardErrors'
+import { RenameDialog } from './TabletRenameDialog'
+import { useTabletInkControls } from './useTabletInkControls'
+
+export {
+  classifyTabletBoardLoadError,
+  type TabletBoardLoadErrorKind,
+  type TabletBoardLoadFailure,
+}
 import type { BoardHolder } from '../types'
 import { CanvasStore } from '../spaces/canvas/konva/canvasStore'
 import { startBoardOwnership, type BoardOwnershipSession } from '../spaces/canvas/continuity/boardOwnership'
@@ -24,14 +38,6 @@ import { TabletRail } from './TabletRail'
 import { TabletTasks } from './TabletTasks'
 import { TabletTopbar } from './TabletTopbar'
 import { TabletInkPalette } from './TabletInkPalette'
-import type { DrawToolMode } from '../spaces/canvas/konva/InkControls'
-import {
-  inkSizesForTool,
-  readInkPrefs,
-  writeInkPrefs,
-  type InkPrefs,
-} from '../spaces/canvas/konva/inkPalette'
-import type { InkColor, InkTool } from '../spaces/canvas/konva/types'
 import { TabletOverlays, type TabletEditor } from './TabletOverlays'
 import { applyTheme, nextTheme, readTheme } from './tabletTheme'
 import { useBoardActions } from './useBoardActions'
@@ -57,7 +63,6 @@ import { tabletSystemMessage } from './tabletSystemMessage'
 import { useT } from '../i18n/context.js'
 import { notify } from '../spaces/canvas/notifications'
 import { registerWorkspaceTransport } from '../projects/workspace/api'
-import { t as translate } from '../i18n/translate.js'
 
 
 // Экран доски на планшете.
@@ -67,68 +72,12 @@ import { t as translate } from '../i18n/translate.js'
 // generationRegistry. Иначе «продолжить на другом устройстве» означало бы
 // «продолжить почти так же», а это худший вид почти.
 //
+// Экран доски на планшете.
+//
+// Всё, что касается сохранения, владения доской и задач генерации, взято у
 // Раскладка ландшафтная и всегда одна: панель сверху, полка слева, инспектор
 // справа по выделению, док создания снизу. Холст не делится ни с чем
 // постоянным — панели приходят по делу и уходят.
-
-const SAVE_NOTE: Record<ReturnType<typeof getSaveStatus>, string> = {
-  idle: 'saved',
-  saving: 'saving…',
-  saved: 'saved',
-  error: 'NOT SAVING',
-}
-
-export type TabletBoardLoadErrorKind = 'auth' | 'network' | 'unknown'
-
-export interface TabletBoardLoadFailure {
-  kind: TabletBoardLoadErrorKind
-  title: string
-  detail: string
-  retryLabel: string
-}
-
-/** Переводит технический отказ открытия в следующий понятный шаг. */
-export function classifyTabletBoardLoadError(error: unknown): TabletBoardLoadFailure {
-  const message = error instanceof Error ? error.message : String(error ?? '')
-  const metadata = error && typeof error === 'object' ? error as { status?: unknown; code?: unknown } : null
-  const status = error instanceof ApiError
-    ? error.status
-    : typeof metadata?.status === 'number' ? metadata.status : undefined
-  const code = error instanceof ApiError
-    ? error.code
-    : typeof metadata?.code === 'string' ? metadata.code : undefined
-  const displayMessage = tabletSystemMessage(error, translate('The server could not open the saved board. Try again.'), code)
-  const auth = status === 401 || status === 403
-    || /AUTH|UNAUTHORIZED|FORBIDDEN|SESSION|LOGIN/u.test(code ?? '')
-    || /требуется вход|сеанс входа|доступ отозван|нет прав|войдите|sign[- ]in required|login required|session expired|access revoked|no permission|permission denied/iu.test(message)
-  if (auth) {
-    return {
-      kind: 'auth',
-      title: translate('Sign-in required'),
-      detail: translate('The session expired or access to this board was revoked. Return to the board list, sign in again, and retry.'),
-      retryLabel: translate('Retry after signing in'),
-    }
-  }
-
-  const network = isLocalServiceUnavailable(error)
-    || (status !== undefined && (status === 408 || status === 429 || status >= 500))
-    || /сеть|соедин|недоступ|таймаут|timeout|network|fetch|offline|временн|unavailable|connection|timed[- ]out/iu.test(message)
-  if (network) {
-    return {
-      kind: 'network',
-      title: translate('Could not open board'),
-      detail: translate('Check the connection to your computer and try again.'),
-      retryLabel: translate('Retry'),
-    }
-  }
-
-  return {
-    kind: 'unknown',
-    title: translate('Board did not load'),
-    detail: message.trim() ? displayMessage : translate('The server could not open the saved board. Try again.'),
-    retryLabel: translate('Retry'),
-  }
-}
 
 export function TabletBoard({
   projectId,
@@ -165,20 +114,25 @@ export function TabletBoard({
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [conflict, setConflict] = useState<ProjectConflictSnapshot | null>(null)
   const [conflictRetrying, setConflictRetrying] = useState(false)
+  const [conflictDiscarding, setConflictDiscarding] = useState(false)
   const [handoff, setHandoff] = useState<BoardHolder | null>(null)
   const [returning, setReturning] = useState(false)
   const [ownershipKey, setOwnershipKey] = useState<string | null>(null)
   const [multiSelect, setMultiSelect] = useState(false)
-  const [drawTool, setDrawTool] = useState<DrawToolMode>('select')
-  const [inkVisible, setInkVisible] = useState(true)
-  const [inkPrefs, setInkPrefs] = useState<InkPrefs>(readInkPrefs)
-  const [fingerDraw, setFingerDraw] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem('canai:tablet-pencil-mode') !== 'pencil-only'
-    } catch {
-      return true
-    }
-  })
+  const {
+    drawTool,
+    setDrawTool,
+    inkVisible,
+    setInkVisible,
+    fingerDraw,
+    activeInkPref,
+    activeInkSizeScreen,
+    toggleDraw,
+    handlePencilDetected,
+    toggleFingerDraw,
+    setInkColor,
+    setInkSizeIndex,
+  } = useTabletInkControls(store, setMultiSelect)
   const [menu, setMenu] = useState<{ itemId: string; at: Point } | null>(null)
   const [clipboardMenu, setClipboardMenu] = useState<ClipboardMenuState | null>(null)
   // ⚠️ Спрятанный интерфейс — состояние ВИДА, а не доски: возвращается
@@ -531,67 +485,7 @@ export function TabletBoard({
     [store, store.getContentVersion()],
   )
 
-  const activeInkTool: InkTool = drawTool === 'highlighter' ? 'highlighter' : 'pen'
-  const activeInkPref = inkPrefs[activeInkTool]
-  const activeInkSizeScreen = inkSizesForTool(activeInkTool)[activeInkPref.sizeIndex] ?? inkSizesForTool(activeInkTool)[1]!
   const hasInkItems = store.getItems().some((item) => item.kind === 'ink')
-
-  const toggleDraw = useCallback(() => {
-    setDrawTool((prev) => {
-      if (prev === 'select') {
-        setMultiSelect(false)
-        setInkVisible(true)
-        store.clearSelection()
-        return 'pen'
-      }
-      return 'select'
-    })
-  }, [store])
-
-  const handlePencilDetected = useCallback(() => {
-    setFingerDraw(false)
-    try {
-      window.sessionStorage.setItem('canai:tablet-pencil-mode', 'pencil-only')
-    } catch {
-      // Ignore restricted sessionStorage
-    }
-  }, [])
-
-  const toggleFingerDraw = useCallback(() => {
-    setFingerDraw((prev) => {
-      const next = !prev
-      try {
-        window.sessionStorage.setItem('canai:tablet-pencil-mode', next ? 'finger' : 'pencil-only')
-      } catch {
-        // Ignore restricted sessionStorage
-      }
-      return next
-    })
-  }, [])
-
-  const setInkColor = useCallback((color: InkColor) => {
-    setInkPrefs((prev) => {
-      const next: InkPrefs = { ...prev, [activeInkTool]: { ...prev[activeInkTool], color } }
-      writeInkPrefs(next)
-      return next
-    })
-  }, [activeInkTool])
-
-  const setInkSizeIndex = useCallback((sizeIndex: number) => {
-    setInkPrefs((prev) => {
-      const next: InkPrefs = { ...prev, [activeInkTool]: { ...prev[activeInkTool], sizeIndex } }
-      writeInkPrefs(next)
-      return next
-    })
-  }, [activeInkTool])
-
-  useEffect(() => {
-    if (inkVisible) return
-    const nonInk = [...store.getSelectedIds()].filter((id) => store.getItem(id)?.kind !== 'ink')
-    if (nonInk.length !== store.getSelectedIds().size) {
-      store.setSelection(nonInk)
-    }
-  }, [inkVisible, store])
 
   const activeTasks = tasks.filter(
     (task) => task.target.kind === 'canvas'
@@ -627,6 +521,25 @@ export function TabletBoard({
       thumb: null,
       permissions: { canRead: true, canEdit, canManage },
     })
+  }
+  const discardConflictCopy = async () => {
+    const copyId = conflict?.recoveryProject?.id
+    if (!copyId || !runtime.archiveProject || conflictDiscarding) {
+      retryLoad()
+      return
+    }
+    setConflictDiscarding(true)
+    try {
+      await runtime.archiveProject(copyId)
+      setConflictDiscarding(false)
+      retryLoad()
+    } catch (error) {
+      setConflictDiscarding(false)
+      notify({
+        kind: 'error',
+        message: tabletSystemMessage(error, t('Failed to remove copy')),
+      })
+    }
   }
   const loadFailure = classifyTabletBoardLoadError(loadError)
 
@@ -722,7 +635,7 @@ export function TabletBoard({
               title={loadFailure.title}
               detail={loadFailure.detail}
               action={{ label: loadFailure.retryLabel, onClick: retryLoad }}
-              secondary={loadFailure.kind === 'auth' ? { label: 'Back to list', onClick: onExit } : undefined}
+              secondary={loadFailure.kind === 'auth' ? { label: t('Back to list'), onClick: onExit } : undefined}
             />
             <p>{t('An empty canvas will not overwrite the saved board.')}</p>
           </div>
@@ -734,10 +647,17 @@ export function TabletBoard({
               phase={loadState === 'conflict-saving' ? 'saving' : 'conflict'}
               conflict={conflict}
               retrying={conflictRetrying}
+              discarding={conflictDiscarding}
               onOpenCopy={openConflictCopy}
-              onUseServer={retryLoad}
+              onUseServer={() => { void discardConflictCopy() }}
               onRetry={() => void retryConflictRecovery()}
-              onRepair={() => boardSession?.resumeInvalidSnapshot?.()}
+              onRepair={() => {
+                if (boardSession?.resumeInvalidSnapshot) {
+                  boardSession.resumeInvalidSnapshot()
+                } else {
+                  notify({ kind: 'info', message: t('Open the board on your computer to repair it') })
+                }
+              }}
               onResumeMcp={() => boardSession?.resumeMcpRebase?.()}
               onDownload={() => conflict && downloadProjectSnapshot(conflict.local)}
             />
@@ -861,8 +781,8 @@ export function TabletBoard({
               {loadState === 'opening'
                 ? t('Connecting to board…')
                 : loadState === 'offline'
-                  ? 'Offline — board is view only'
-                  : 'You have view-only access'}
+                  ? t('Offline — board is view only')
+                  : t('You have view-only access')}
             </div>}
           </>
         )}
@@ -959,47 +879,5 @@ export function TabletBoard({
       )}
     </div>
     </BoardHistoryContext.Provider>
-  )
-}
-
-function RenameDialog({
-  name,
-  onClose,
-  onSave,
-}: {
-  name: string
-  onClose(): void
-  onSave(next: string): Promise<void>
-}) {
-  const t = useT()
-  const [value, setValue] = useState(name)
-  const trimmed = value.trim()
-  return (
-    <TabletDialog
-      title={t('Board name')}
-      onClose={onClose}
-      actions={
-        <>
-          <button type="button" className="ui-btn quiet" onClick={onClose}>{t('Cancel')}</button>
-          <button
-            type="button"
-            className="ui-btn primary"
-            disabled={!trimmed || trimmed === name}
-            onClick={() => void onSave(trimmed)}
-          >
-
-            {t('Save')}
-          </button>
-        </>
-      }
-    >
-      <input
-        className="ui-field tablet-input-line"
-        value={value}
-        aria-label={t('Board name')}
-        autoFocus
-        onChange={(event) => setValue(event.target.value)}
-      />
-    </TabletDialog>
   )
 }

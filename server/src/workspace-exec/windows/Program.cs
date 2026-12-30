@@ -46,9 +46,26 @@ internal static class Program {
       }
     },TaskCreationOptions.LongRunning);
   }
+  private static bool HasMediumIntegrity() {
+    IntPtr token=IntPtr.Zero, buf=IntPtr.Zero;
+    try {
+      if(!Native.OpenProcessToken(Process.GetCurrentProcess().Handle,0x0008,out token)) return false;
+      int len=0; Native.GetTokenInformation(token,25,IntPtr.Zero,0,out len);
+      if(len<=0) return false;
+      buf=Marshal.AllocHGlobal(len);
+      if(!Native.GetTokenInformation(token,25,buf,len,out len)) return false;
+      IntPtr sid=Marshal.ReadIntPtr(buf);
+      byte count=Marshal.ReadByte(Native.GetSidSubAuthorityCount(sid));
+      if(count==0) return false;
+      uint rid=(uint)Marshal.ReadInt32(Native.GetSidSubAuthority(sid,(uint)(count-1)));
+      return rid>=0x2000;
+    } catch { return false; }
+    finally { if(buf!=IntPtr.Zero) Marshal.FreeHGlobal(buf); if(token!=IntPtr.Zero) Native.CloseHandle(token); }
+  }
   public static int Main(string[] args) {
     AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);
     AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false);
+    if(args.Length==1 && args[0]=="--check-integrity") return HasMediumIntegrity() ? 0 : 1;
     if(args.Length==2 && args[0]=="--cleanup" && System.Text.RegularExpressions.Regex.IsMatch(args[1],"\\A[a-f0-9]{32}\\z")) return Native.DeleteAppContainerProfile("CanAI.Workspace."+args[1])<0 ? 1 : 0;
     if(args.Length==4 && args[0]=="--alive") {
       try { using(var process=Process.GetProcessById(Int32.Parse(args[1]))) { return process.StartTime.ToUniversalTime().Ticks.ToString()==args[2] && String.Equals(process.MainModule.FileName,Path.GetFullPath(args[3]),StringComparison.OrdinalIgnoreCase) && !process.HasExited ? 0 : 1; } } catch { return 1; }

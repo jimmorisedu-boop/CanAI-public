@@ -74,6 +74,9 @@
 }
 
 .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-weight: 800;
   font-size: var(--text-title);
   letter-spacing: -0.5px;
@@ -83,6 +86,11 @@
 
 span.brand {
   color: var(--text);
+}
+
+.brand-mark {
+  flex: none;
+  display: block;
 }
 
 /* .tab — базовый вид кнопок топбара (вкладок больше нет, имя историческое) */

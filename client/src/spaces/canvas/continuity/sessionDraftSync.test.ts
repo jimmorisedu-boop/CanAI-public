@@ -76,3 +76,26 @@ test('смена формата сразу сохраняет последний
     else Reflect.deleteProperty(globalThis, 'window')
   }
 })
+
+test('первый черновик со звуком (без previous) сохраняется сразу без ожидания debounce', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const originalSave = api.saveSessionDraft
+  const calls: SessionDraft[] = []
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    setTimeout: () => { throw new Error('debounce timer should not be used for initial audio draft') },
+    clearTimeout: () => undefined,
+  } })
+  api.saveSessionDraft = async (_project, draft) => { calls.push(draft); return { ok: true } }
+  try {
+    resetSessionDraftMemory()
+    const audioDraft: SessionDraft = { kind: 'audio', prompt: 'SFX test', selection: ['vid-1'] }
+    scheduleSessionDraftSave('audio-board', audioDraft, 'local', null)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.deepEqual(calls, [audioDraft])
+  } finally {
+    api.saveSessionDraft = originalSave
+    resetSessionDraftMemory()
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})

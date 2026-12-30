@@ -377,7 +377,7 @@ export function CompareViewer({
       notify({
         kind: 'info',
         message: t('Sent to Archive'),
-        action: { label: t('Cancel'), run: () => store.undo() },
+        action: { label: t('Undo'), run: () => store.undo() },
       })
       if (total <= 1) closeCompare()
       else setCursor((prev) => wrapCursor(prev, total - 1))
@@ -389,7 +389,7 @@ export function CompareViewer({
       <div ref={dialogRef} tabIndex={-1} className="compare-overlay" role="dialog" aria-modal="true" aria-label={t('Comparison')}>
         <div className="compare-empty">
           {t('Comparison objects are no longer available.')}
-          <button className="chip-btn" onClick={closeCompare}>{t('Close')}</button>
+          <button type="button" className="chip-btn" onClick={closeCompare}>{t('Close')}</button>
         </div>
       </div>
     )
@@ -429,9 +429,9 @@ export function CompareViewer({
           ))}
         </div>
         <div className="compare-nav">
-          {candidates.length > 1 && <button className="icon-btn" aria-label={t('Previous')} onClick={() => setCursor((p) => wrapCursor(p - 1, candidates.length))}><IconPrev size={16} /></button>}
+          {candidates.length > 1 && <button type="button" className="icon-btn" aria-label={t('Previous')} onClick={() => setCursor((p) => wrapCursor(p - 1, candidates.length))}><IconPrev size={16} /></button>}
           <span className="compare-cursor">{wrapCursor(cursor, candidates.length) + 1} / {candidates.length}</span>
-          {candidates.length > 1 && <button className="icon-btn" aria-label={t('Next')} onClick={() => setCursor((p) => wrapCursor(p + 1, candidates.length))}><IconNext size={16} /></button>}
+          {candidates.length > 1 && <button type="button" className="icon-btn" aria-label={t('Next')} onClick={() => setCursor((p) => wrapCursor(p + 1, candidates.length))}><IconNext size={16} /></button>}
           {current.mark != null && <span className="compare-mark" title={t('Group-export label')}>{current.mark}</span>}
         </div>
         {/* Раскладка есть только у видео: «Рядом» или «Штора» (у видео
@@ -443,7 +443,7 @@ export function CompareViewer({
               ['side-by-side', 'Side by side'],
               ['overlay', 'Curtain'],
             ] as const).map(([value, title]) => (
-              <button
+              <button type="button"
                 key={value}
                 aria-pressed={layout === value}
                 className={layout === value ? 'on' : ''}
@@ -464,7 +464,7 @@ export function CompareViewer({
               ['toggle', 'Switching'],
               ['diff', 'Difference'],
             ] as const).map(([value, title]) => (
-              <button
+              <button type="button"
                 key={value}
                 aria-pressed={mode === value}
                 className={mode === value ? 'on' : ''}
@@ -528,7 +528,7 @@ export function CompareViewer({
       {candidates.length > 1 && (
         <div className="compare-strip">
           {candidates.map((item, index) => (
-            <button
+            <button type="button"
               key={item.id}
               className={`compare-thumb ${index === wrapCursor(cursor, candidates.length) ? 'on' : ''}`}
               title={panelLabel(item, models, false)}

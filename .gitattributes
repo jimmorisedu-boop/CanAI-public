@@ -1,1 +1,3 @@
 *.bat -text whitespace=cr-at-eol
+packages/model-catalog/*.ts text eol=lf
+packages/model-catalog/*.json text eol=lf

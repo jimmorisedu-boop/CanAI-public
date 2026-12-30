@@ -6,6 +6,7 @@ import { ffmpegBinary } from '../ffmpegTools.js'
 import { assertSafeMediaFile, FFMPEG_INPUT_GUARDS } from '../mediaOps.js'
 import { mediaFilePathAsync } from '../storage.js'
 import { computeBounds, itemAabb, type CanvasBounds, type CanvasSnapshotShape } from './boardHelpers.js'
+import { computeVoiceConnectorPoints } from './noteHelpers.js'
 
 const MAX_RENDERED_IMAGES = 48
 const MAX_VIDEO_POSTER_CACHE = 64
@@ -368,6 +369,21 @@ export async function renderCanvasPreview(
   const posterBudget = { remaining: MAX_FRESH_VIDEO_POSTERS, ffmpegPath: undefined as string | null | undefined }
   let renderedImages = 0
   let truncatedImages = 0
+  const itemById = new Map(snapshot.items.map((entry) => [String(entry.id), entry]))
+  const visibleIds = new Set(visibleItems.map((entry) => String(entry.id)))
+
+  for (const entry of snapshot.items) {
+    if (entry.isVoiceNote !== true || typeof entry.targetItemId !== 'string') continue
+    const target = itemById.get(entry.targetItemId)
+    if (!target) continue
+    if (!visibleIds.has(String(entry.id)) && !visibleIds.has(String(target.id))) continue
+    const [wx1, wy1, wx2, wy2] = computeVoiceConnectorPoints(target, entry)
+    const p1 = toPx(wx1, wy1)
+    const p2 = toPx(wx2, wy2)
+    pendingSvgShapes.push(
+      `<line x1="${p1.px}" y1="${p1.py}" x2="${p2.px}" y2="${p2.py}" stroke="#d33f21" stroke-width="2" stroke-dasharray="6 4" stroke-opacity="0.72"/>`,
+    )
+  }
 
   const flushSvgShapes = () => {
     if (pendingSvgShapes.length === 0) return
@@ -494,11 +510,39 @@ export async function renderCanvasPreview(
         )
       }
     } else if (kind === 'audio') {
-      const label = escapeXml(String(item.name || 'Audio').slice(0, 32))
-      pendingSvgShapes.push(
-        `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>`
-        + `<text x="${px + 12}" y="${py + Math.round(ph / 2) + 4}" font-family="Arial,sans-serif" font-size="12" fill="#1c2730">AUDIO: ${label}</text>`,
-      )
+      if (item.isVoiceNote === true) {
+        const durSec = typeof item.duration === 'number' && Number.isFinite(item.duration) ? Math.max(0, Math.round(item.duration)) : null
+        const header = durSec !== null
+          ? `VOICE · ${Math.floor(durSec / 60)}:${String(durSec % 60).padStart(2, '0')}`
+          : 'VOICE NOTE'
+        const transcriptRaw = typeof item.voiceTranscript === 'string' && item.voiceTranscript.trim()
+          ? item.voiceTranscript.trim()
+          : item.voiceTranscriptStatus === 'silent'
+            ? '(silent)'
+            : item.voiceTranscriptStatus === 'transcribing' || item.voiceTranscriptStatus === 'downloading'
+              ? '(transcribing...)'
+              : ''
+        const bodyFont = Math.max(10, Math.min(14, Math.round(12 * Math.max(0.75, Math.min(1.1, scale)))))
+        const maxCols = Math.max(12, Math.floor((pw - 20) / (bodyFont * 0.56)))
+        const maxLines = Math.max(1, Math.floor((ph - 36) / (bodyFont * 1.3)))
+        const lines = transcriptRaw ? wrapText(transcriptRaw, maxCols, maxLines) : []
+        const tspans = lines
+          .map((line, idx) => `<tspan x="${px + 10}" dy="${idx === 0 ? bodyFont + 2 : Math.round(bodyFont * 1.3)}">${escapeXml(line)}</tspan>`)
+          .join('')
+        pendingSvgShapes.push(
+          `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8" fill="#fff8f6" stroke="#d33f21" stroke-width="1.6"/>`
+          + `<text x="${px + 10}" y="${py + 18}" font-family="Arial,sans-serif" font-size="11" font-weight="bold" fill="#d33f21">${escapeXml(header)}</text>`
+          + (tspans
+            ? `<text x="${px + 10}" y="${py + 22}" font-family="Arial,sans-serif" font-size="${bodyFont}" fill="#1c2730">${tspans}</text>`
+            : ''),
+        )
+      } else {
+        const label = escapeXml(String(item.name || 'Audio').slice(0, 32))
+        pendingSvgShapes.push(
+          `<rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>`
+          + `<text x="${px + 12}" y="${py + Math.round(ph / 2) + 4}" font-family="Arial,sans-serif" font-size="12" fill="#1c2730">AUDIO: ${label}</text>`,
+        )
+      }
     } else if (kind === 'link') {
       const link = (item.link ?? {}) as Record<string, unknown>
       const title = escapeXml(String(link.title || link.url || 'Link').slice(0, 42))

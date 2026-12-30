@@ -14,7 +14,7 @@ import { usePortalTarget } from '../../../ui/usePortalTarget'
 import { readingOrder } from './readingOrder'
 import type { CanvasItem } from './types'
 import { AudioItem, ImageItem, InkItem, PendingItem, TextItem, VideoItem } from './CanvasItems'
-import { CanvasDrawBar, InkSelectionToolbar } from './InkControls'
+import { CanvasDrawBar, InkSelectionToolbar, VoiceRecordingHud } from './InkControls'
 import { useCanvasInkSession } from './useCanvasInkSession'
 import { resolveInkColor } from './inkPalette'
 import { useCanvasTheme } from './itemHelpers'
@@ -44,6 +44,7 @@ import {
   pasteCanvasItems,
   syncInternalClipboardFromSystem,
   clipboardMirrorFailed,
+  clearClipboardMirrorFailure,
 } from './clipboard'
 import { canvasPasteArbiter } from './pasteArbiter'
 import { decidePaste } from './pasteDecision'
@@ -53,6 +54,8 @@ import type { ProjectRef } from '../../../types'
 import { itemAabb, rectIntersects } from './geometry'
 import { isItemToolbarEligible, ItemToolbar } from './ItemToolbar'
 import { SelectionToolbar } from './SelectionToolbar'
+import { computeVoiceAttachmentConnector, isBoardNoteItem, useVoiceNoteRecorder } from './voiceNoteRecorder'
+import { subscribeCanvasDrag } from './itemDragBus'
 import { SequenceAssemblyModal } from '../sequence/SequenceAssemblyModal'
 import { SketchPalette, SWATCHES, type Brush } from './SketchPalette'
 import { TextEditOverlay } from './TextEditOverlay'
@@ -63,6 +66,7 @@ import { pointerToWorld } from './canvasPointer'
 import { GenerationFocusOverlay } from './GenerationFocusOverlay'
 import { GenerationSeriesCues } from './GenerationSeriesCues'
 import { safeViewportFromOcclusions, type SafeEdgeOcclusion } from './canvasSafeArea'
+import { safeEdgeMutationRelevant, syncSafeEdgeResizeObservers } from './safeEdgeObservers'
 import type { Rect as SeriesRect } from './generationSeriesGeometry'
 import { isMacroText } from '../libraryFile'
 import { MACRO_PASTE_HINT, macroRowHovered, routeMacroPaste } from '../macroPasteRoute'
@@ -239,6 +243,41 @@ export function KonvaCanvas({
   // иначе каждая картинка перезапрашивалась бы на каждом кадре зума.
   const previewScale = quantizeScale(cam.scale)
   const selected = store.getSelectedIds()
+  const voiceRecorder = useVoiceNoteRecorder({
+    store,
+    projectRef,
+    getViewportCenter: () => {
+      const c = cameraRef.current
+      const v = sizeRef.current
+      return { x: (v.w / 2 - c.x) / c.scale, y: (v.h / 2 - c.y) / c.scale }
+    },
+  })
+
+  const voiceConnectorLinesRef = useRef(new Map<string, Konva.Line>())
+  const voiceConnectorsRef = useRef<Array<{ id: string; target: CanvasItem; note: CanvasItem; points: [number, number, number, number] }>>([])
+
+  useEffect(() => subscribeCanvasDrag((offset) => {
+    const entries = voiceConnectorsRef.current
+    if (entries.length === 0) return
+    let layer: Konva.Layer | null = null
+    for (const conn of entries) {
+      const line = voiceConnectorLinesRef.current.get(conn.id)
+      if (!line) continue
+      layer ??= line.getLayer()
+      if (!offset) {
+        line.points(conn.points)
+        continue
+      }
+      const targetShifted = offset.ids.includes(conn.target.id)
+        ? { ...conn.target, x: conn.target.x + offset.dx, y: conn.target.y + offset.dy }
+        : conn.target
+      const noteShifted = offset.ids.includes(conn.note.id)
+        ? { ...conn.note, x: conn.note.x + offset.dx, y: conn.note.y + offset.dy }
+        : conn.note
+      line.points(computeVoiceAttachmentConnector(targetShifted, noteShifted))
+    }
+    layer?.batchDraw()
+  }), [])
 
   useEffect(() => () => {
     for (const controller of importControllers.current) controller.abort()
@@ -518,6 +557,14 @@ export function KonvaCanvas({
       canDraw: !readOnly && !sketching && !cropping && !comparePicking && !editingTextId && visible,
       onDrawTool: inkSession.setDrawMode,
     },
+    {
+      canRecord: !readOnly && !sketching && !cropping && !comparePicking && !editingTextId && visible,
+      onVoiceHoldStart: () => {
+        inkSession.showInk()
+        void voiceRecorder.start(undefined, { hold: true })
+      },
+      onVoiceHoldEnd: () => { voiceRecorder.releaseHold() },
+    },
   )
   desiredContentListeningRef.current = interactive && !spaceHeld
   const { safeViewport, obstacles } = generationLayout
@@ -555,7 +602,7 @@ export function KonvaCanvas({
     const el = wrapRef.current
     if (!el) return
     const canvasMain = el.closest('.canvas-main')
-    const safeEdgeElements = canvasMain
+    let safeEdgeElements = canvasMain
       ? [...canvasMain.querySelectorAll<HTMLElement>('[data-canvas-safe-edge]')]
       : []
     let measured = false
@@ -621,7 +668,29 @@ export function KonvaCanvas({
     apply()
     const ro = new ResizeObserver(apply)
     ro.observe(el)
-    safeEdgeElements.forEach((element) => ro.observe(element))
+    let observedSafeEdgeElements = new Set<Element>()
+    const syncSafeEdgeObservers = () => {
+      safeEdgeElements = canvasMain
+        ? [...canvasMain.querySelectorAll<HTMLElement>('[data-canvas-safe-edge]')]
+        : []
+      observedSafeEdgeElements = syncSafeEdgeResizeObservers(ro, observedSafeEdgeElements, safeEdgeElements)
+    }
+    syncSafeEdgeObservers()
+    let safeEdgeUpdateRaf: number | null = null
+    const scheduleSafeEdgeUpdate = () => {
+      if (safeEdgeUpdateRaf !== null) return
+      safeEdgeUpdateRaf = requestAnimationFrame(() => {
+        safeEdgeUpdateRaf = null
+        syncSafeEdgeObservers()
+        apply()
+      })
+    }
+    const mo = canvasMain ? new MutationObserver((records) => {
+      if (safeEdgeMutationRelevant(records, observedSafeEdgeElements)) scheduleSafeEdgeUpdate()
+    }) : null
+    if (canvasMain && mo) {
+      mo.observe(canvasMain, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-canvas-safe-edge'] })
+    }
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -645,6 +714,8 @@ export function KonvaCanvas({
 
     return () => {
       ro.disconnect()
+      mo?.disconnect()
+      if (safeEdgeUpdateRaf !== null) cancelAnimationFrame(safeEdgeUpdateRaf)
       document.removeEventListener('visibilitychange', onVisibility)
       if (visibilityRedrawRafRef.current !== null) {
         cancelAnimationFrame(visibilityRedrawRafRef.current)
@@ -843,7 +914,7 @@ export function KonvaCanvas({
             // меняет — там его назначил сам человек.
             const hit = readingOrder(
               store.getSelectableItems().filter((i) => {
-                if (!inkSession.inkVisible && 'kind' in i && i.kind === 'ink') return false
+                if (!inkSession.inkVisible && 'kind' in i && isBoardNoteItem(i as CanvasItem)) return false
                 return rectIntersects(rect, itemAabb(i))
               }),
             ).map((i) => i.id)
@@ -1016,6 +1087,7 @@ export function KonvaCanvas({
       }
 
       if (choice === 'internal') {
+        clearClipboardMirrorFailure()
         if (systemCanvasItems.length > 0) {
           canvasPasteArbiter.settle(true)
           e.preventDefault()
@@ -1107,11 +1179,11 @@ export function KonvaCanvas({
   // Сколько объектов держит трансформер: у одного — только кольцо, у группы —
   // ещё и общая рамка (редактируемый текст трансформер не цепляет).
   const transformedCount = [...selected].filter((id) => id !== editingTextId).length
-  const hasInkItems = items.some((item) => item.kind === 'ink')
+  const hasInkItems = items.some((item) => isBoardNoteItem(item))
 
   useEffect(() => {
     if (inkSession.inkVisible) return
-    const nonInk = [...store.getSelectedIds()].filter((id) => store.getItem(id)?.kind !== 'ink')
+    const nonInk = [...store.getSelectedIds()].filter((id) => !isBoardNoteItem(store.getItem(id)))
     if (nonInk.length !== store.getSelectedIds().size) {
       store.setSelection(nonInk)
     }
@@ -1130,12 +1202,25 @@ export function KonvaCanvas({
     : renderItems
   const visibleItems = inkSession.inkVisible
     ? visibleItemsRaw
-    : visibleItemsRaw.filter((item) => item.kind !== 'ink')
+    : visibleItemsRaw.filter((item) => !isBoardNoteItem(item))
   const visiblePending = hasSize
     ? visibleCanvasEntries(pending, view, selected)
     : pending
+  const visibleIdSet = new Set(visibleItems.map((it) => it.id))
+  const itemById = new Map(renderItems.map((it) => [it.id, it]))
+  const voiceConnectors = inkSession.inkVisible
+    ? renderItems.flatMap((note) => {
+        if (!note.isVoiceNote || !note.targetItemId) return []
+        const target = itemById.get(note.targetItemId)
+        if (!target) return []
+        if (!visibleIdSet.has(note.id) && !visibleIdSet.has(target.id)) return []
+        return [{ id: note.id, target, note, points: computeVoiceAttachmentConnector(target, note) }]
+      })
+    : []
+  voiceConnectorsRef.current = voiceConnectors
   const hasOverlayLayer = Boolean(sketchTarget) || strokes.length > 0
     || Boolean(inkSession.liveStroke)
+    || voiceConnectors.length > 0
     || guides.length > 0
     || Boolean(marquee || (cropItem && cropRect) || comparePicking)
 
@@ -1369,6 +1454,21 @@ export function KonvaCanvas({
               />
             )
           })()}
+          {voiceConnectors.map((conn) => (
+            <Line
+              key={`voice-link-${conn.id}`}
+              ref={(node) => {
+                if (node) voiceConnectorLinesRef.current.set(conn.id, node)
+                else voiceConnectorLinesRef.current.delete(conn.id)
+              }}
+              points={conn.points}
+              stroke="#d33f21"
+              opacity={0.55}
+              strokeWidth={1.5 / cam.scale}
+              dash={[5 / cam.scale, 4 / cam.scale]}
+              listening={false}
+            />
+          ))}
           {sketchTarget && (
             <Rect
               x={sketchTarget.x}
@@ -1467,17 +1567,39 @@ export function KonvaCanvas({
       />
 
       {!readOnly && !sketching && !cropping && !comparePicking && visible && (
-        <CanvasDrawBar
-          mode={inkSession.drawMode}
-          color={inkSession.color}
-          sizeIndex={inkSession.sizeIndex}
-          inkVisible={inkSession.inkVisible}
-          hasInk={hasInkItems}
-          onMode={inkSession.setDrawMode}
-          onColor={inkSession.setColor}
-          onSizeIndex={inkSession.setSizeIndex}
-          onToggleVisible={inkSession.toggleInkVisible}
-        />
+        <>
+          <CanvasDrawBar
+            mode={inkSession.drawMode}
+            color={inkSession.color}
+            sizeIndex={inkSession.sizeIndex}
+            inkVisible={inkSession.inkVisible}
+            hasInk={hasInkItems}
+            onMode={inkSession.setDrawMode}
+            onColor={inkSession.setColor}
+            onSizeIndex={inkSession.setSizeIndex}
+            onToggleVisible={inkSession.toggleInkVisible}
+            voiceState={voiceRecorder.state}
+            voiceElapsedSec={voiceRecorder.elapsedSec}
+            onToggleVoice={() => {
+              inkSession.showInk()
+              voiceRecorder.toggle()
+            }}
+          />
+          <VoiceRecordingHud
+            state={voiceRecorder.state}
+            elapsedSec={voiceRecorder.elapsedSec}
+            levels={voiceRecorder.levels}
+            devices={voiceRecorder.devices}
+            activeDeviceId={voiceRecorder.activeDeviceId}
+            activeDeviceLabel={voiceRecorder.activeDeviceLabel}
+            noSignalWarning={voiceRecorder.noSignalWarning}
+            holdMode={voiceRecorder.holdMode}
+            attachedLabel={voiceRecorder.attachedLabel}
+            onStop={() => { void voiceRecorder.stop() }}
+            onCancel={voiceRecorder.cancel}
+            onSwitchDevice={(deviceId) => { void voiceRecorder.switchDevice(deviceId) }}
+          />
+        </>
       )}
 
       <GenerationSeriesCues cues={cues} onShow={showSeries} />
@@ -1496,6 +1618,11 @@ export function KonvaCanvas({
           }}
           onSketch={(id) => setSketchTarget(id)}
           onCrop={(id) => { setMenu(null); setCropTarget(id) }}
+          onVoiceNote={(id) => {
+            inkSession.showInk()
+            voiceRecorder.toggle(id)
+          }}
+          voiceState={voiceRecorder.state}
         />
       )}
 

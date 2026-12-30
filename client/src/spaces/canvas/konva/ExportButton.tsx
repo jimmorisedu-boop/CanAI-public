@@ -122,7 +122,7 @@ export function ExportButton({
             </div>
           )}
           <div className="export-panel-actions">
-            <button disabled={busy || !markedCount} onClick={() => void run()}>
+            <button type="button" disabled={busy || !markedCount} onClick={() => void run()}>
               <IconDownload size={14} />  {t('Download ZIP')}
             </button>
           </div>

@@ -234,12 +234,21 @@ async function requireAbsent(target, label) {
 }
 
 async function checkNoEnvEntries(root) {
-  for (const relative of ['', 'server', 'client']) {
+  const pending = ['']
+  while (pending.length > 0) {
+    const relative = pending.pop()
     const directory = path.join(root, relative)
     const entries = await fs.readdir(directory, { withFileTypes: true })
     for (const entry of entries) {
-      if (entry.name === '.env' || entry.name.startsWith('.env.')) {
-        throw new Error(`release package contains environment file: ${path.join(relative, entry.name)}`)
+      const entryRelative = path.join(relative, entry.name)
+      if (entry.isDirectory() && entry.name.startsWith('data-до-переноса-')) {
+        throw new Error(`release package contains migration backup data: ${entryRelative}`)
+      }
+      if (entry.name === '.env' || entry.name.startsWith('.env.') || entry.name.startsWith('.env-до-переноса-')) {
+        throw new Error(`release package contains environment file: ${entryRelative}`)
+      }
+      if (entry.isDirectory() && !entry.isSymbolicLink() && entry.name !== 'node_modules') {
+        pending.push(entryRelative)
       }
     }
   }

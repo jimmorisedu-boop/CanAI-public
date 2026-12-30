@@ -39,6 +39,7 @@ Two fingers undo, three fingers redo or swipe down to copy and paste, and four f
 - Clip editing keeps a large preview and one timeline. Crop values move beside the video in landscape and collapse on narrow screens.
 - Tap a name to visit their cursor or Follow to move with their view. A pan, pinch or zoom stops following.
 - The tablet uses the same device language preference; board content and access settings remain unchanged.
+- Tablet login and canvas screens share the updated brand header and reference-filtered audio and video prompt controls.
 
 ## Shortcuts
 

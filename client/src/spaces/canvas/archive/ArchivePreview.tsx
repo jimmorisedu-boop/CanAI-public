@@ -51,16 +51,12 @@ export function ArchivePreview({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-      } else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
+      if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
       else if (e.key === 'ArrowRight' && index < entries.length - 1) onIndex(index + 1)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [index, entries.length, onIndex, onClose])
+  }, [index, entries.length, onIndex])
 
   if (!entry) return null
 
@@ -72,23 +68,33 @@ export function ArchivePreview({
   ].filter(Boolean)
 
   return (
-    <div className="archive-preview" role="dialog" aria-modal="true" aria-label={t('Archive preview')} onClick={onClose}>
-      <div ref={dialogRef} tabIndex={-1} className="archive-preview-body" onClick={(e) => e.stopPropagation()}>
+    <div className="archive-preview" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="archive-preview-body"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('Archive preview')}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header>
           <strong>{archiveTitle(entry)}</strong>
           <span className="archive-preview-counter">
             {index + 1} / {entries.length}
           </span>
-          <button className="icon-btn" title={t('Close preview (Esc)')} onClick={onClose}>
+          <button type="button" className="icon-btn" title={t('Close preview (Esc)')} aria-label={t('Close preview')} onClick={onClose}>
             <IconClose size={16} />
           </button>
         </header>
 
         <div className="archive-preview-stage">
           <button
+            type="button"
             className="icon-btn archive-preview-nav"
             disabled={index === 0}
             title={t('Previous (←)')}
+            aria-label={t('Previous')}
             onClick={() => onIndex(index - 1)}
           >
             <IconPrev size={18} />
@@ -106,9 +112,11 @@ export function ArchivePreview({
             )}
           </div>
           <button
+            type="button"
             className="icon-btn archive-preview-nav"
             disabled={index >= entries.length - 1}
             title={t('Next (→)')}
+            aria-label={t('Next')}
             onClick={() => onIndex(index + 1)}
           >
             <IconNext size={18} />
@@ -121,13 +129,13 @@ export function ArchivePreview({
             {entry.prompt && <small title={entry.prompt}>{t('Prompt:')} {entry.prompt}</small>}
           </div>
           <div className="archive-preview-actions">
-            <button className="generate" onClick={() => onRestore(entry)}>
+            <button type="button" className="generate" onClick={() => onRestore(entry)}>
               <IconRestore size={14} />  {t('Return to canvas')}
             </button>
-            <button className="editor-close" onClick={() => onDownload(entry)}>
+            <button type="button" className="editor-close" onClick={() => onDownload(entry)}>
               <IconDownload size={14} />  {t('Download')}
             </button>
-            <button className="editor-close danger" onClick={() => onDelete(entry)}>
+            <button type="button" className="editor-close danger" onClick={() => onDelete(entry)}>
               <IconTrash size={14} />  {t('Delete')}
             </button>
           </div>

@@ -38,8 +38,12 @@ export function useCanvasHotkeys(
   getMouseWorld?: () => { x: number; y: number } | undefined,
   visible = true,
   drawOptions?: { drawActive?: boolean; canDraw?: boolean; onDrawTool?: (mode: DrawToolMode) => void },
+  voiceOptions?: { canRecord?: boolean; onVoiceHoldStart?: () => void; onVoiceHoldEnd?: () => void },
 ): boolean {
   const [spaceHeld, setSpaceHeld] = useState(false)
+  const voiceHoldRef = useRef(false)
+  const voiceCallbacksRef = useRef(voiceOptions)
+  voiceCallbacksRef.current = voiceOptions
 
   // буфер ввода метки: копится, пока не истечёт пауза или не наберётся 3 цифры
   const markBuffer = useRef('')
@@ -58,6 +62,10 @@ export function useCanvasHotkeys(
   useEffect(() => {
     if (!visible) {
       setSpaceHeld(false)
+      if (voiceHoldRef.current) {
+        voiceHoldRef.current = false
+        voiceCallbacksRef.current?.onVoiceHoldEnd?.()
+      }
       return
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -86,6 +94,14 @@ export function useCanvasHotkeys(
       }
       const drawActive = Boolean(drawOptions?.drawActive)
       const canDraw = drawOptions?.canDraw !== false && Boolean(drawOptions?.onDrawTool)
+      if ((active || drawActive) && voiceCallbacksRef.current?.canRecord && hits('canvas.voiceNote', e)) {
+        if (document.querySelector('[aria-modal="true"]')) return
+        e.preventDefault()
+        if (e.repeat || voiceHoldRef.current) return
+        voiceHoldRef.current = true
+        voiceCallbacksRef.current?.onVoiceHoldStart?.()
+        return
+      }
       if ((active || drawActive) && canDraw && drawOptions?.onDrawTool) {
         if (hits('canvas.drawPen', e)) {
           e.preventDefault()
@@ -226,6 +242,20 @@ export function useCanvasHotkeys(
     }
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpaceHeld(false)
+      if (
+        voiceHoldRef.current
+        && hits('canvas.voiceNote', {
+          key: e.key,
+          code: e.code,
+          ctrlKey: false,
+          metaKey: false,
+          shiftKey: false,
+          altKey: false,
+        })
+      ) {
+        voiceHoldRef.current = false
+        voiceCallbacksRef.current?.onVoiceHoldEnd?.()
+      }
     }
     const onCopy = (e: ClipboardEvent) => {
       if (!active || isTyping(e) || !canvasOwnsCopy({
@@ -235,7 +265,13 @@ export function useCanvasHotkeys(
       e.preventDefault()
       copySelected(store, e.clipboardData ?? undefined)
     }
-    const onBlur = () => setSpaceHeld(false)
+    const onBlur = () => {
+      setSpaceHeld(false)
+      if (voiceHoldRef.current) {
+        voiceHoldRef.current = false
+        voiceCallbacksRef.current?.onVoiceHoldEnd?.()
+      }
+    }
 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
@@ -247,6 +283,10 @@ export function useCanvasHotkeys(
       window.removeEventListener('copy', onCopy)
       window.removeEventListener('blur', onBlur)
       canvasPasteArbiter.cancel()
+      if (voiceHoldRef.current) {
+        voiceHoldRef.current = false
+        voiceCallbacksRef.current?.onVoiceHoldEnd?.()
+      }
       if (markTimer.current !== null) {
         window.clearTimeout(markTimer.current)
         markTimer.current = null

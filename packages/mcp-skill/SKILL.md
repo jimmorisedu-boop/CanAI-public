@@ -21,7 +21,8 @@ Use this playbook whenever you connect to CanAI over MCP to handle local project
 ## 2. Visual Perception Honesty & Screenshot Discipline
 
 - Metadata fields (`name`, `prompt`, `text`, filenames, dimensions) are **not** visual perception.
-- Call `canvas_get_item(itemId=..., includeImage=true)` to inspect individual images in detail before critiquing or editing them.
+- Call `canvas_get_item(itemId=..., includeImage=true)` to inspect individual images in detail before critiquing or editing them (or `includeAudio=true` / `transcribe=true` for audio and voice notes).
+- Call `canvas_get_notes` to inspect all voice notes and hand-drawn ink annotations resolved to their target items (`byTargetItem` + `unattachedVoiceNotes` + `freehandInkGroups`), extract audio `localPath`s or native audio blocks (`includeAudio=true`), run on-demand speech recognition (`transcribeMissing=true` or `canvas_transcribe_audio`), or render a cropped annotated preview (`includeAnnotatedPreview=true`).
 - Call `canvas_render_preview` to inspect board composition, spacing, overlaps, and visual hierarchy as a composite overview image (supports `format="webp"` or `"jpeg"` for lighter token usage on photo-heavy boards, and `region` crops for fine detail).
 - **Milestone screenshot discipline**: inspect at the first meaningful composition milestone and at the final result — do not take redundant full-board screenshots after every repetitive card addition. Confirm clear visual hierarchy, no clipping, no unintended overlaps, and no missing/truncated images before reporting completion.
 - Never claim to have seen an image, video frame, or slide layout unless you actually inspected it via MCP or your own multimodal tools.

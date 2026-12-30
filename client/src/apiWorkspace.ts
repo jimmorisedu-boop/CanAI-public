@@ -291,6 +291,8 @@ export const workspaceApi = {
       tabletDailyGenerationLimit?: number
       /** Дневной лимит подтверждённых ПЛАТНЫХ решений агентов с планшета, 0 = выключено. */
       tabletApproveDailyLimit?: number
+      mcpEnabled?: boolean
+      mcpAllowGeneration?: boolean
     }>('/api/settings')
     setOptimiseLargeImages(settings.optimiseLargeImages)
     return settings

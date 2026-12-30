@@ -30,6 +30,7 @@ Open More → Tasks, or reopen the board, to restore completed image, video, aud
 - System labels follow the selected interface language; saved results and task state remain unchanged.
 - Cached team settings and advisory prompt guides reload automatically after restart and clear cleanly on sign-out.
 - Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed.
+- Task cards can be matched by their local or server job identifier, so a result can replace its existing pending card after reconnect.
 
 ## Related topics
 

@@ -29,6 +29,7 @@ Paste one HTTPS URL to make a link card, then choose Download to save a local co
 - Imported media stays in the local media library. Text pasted into a prompt remains text.
 - Arrangement controls stay in the original selection toolbar. All adjustments in one editing session become one Undo step when you click outside or press Enter/Escape. Ready and generating cards take part together; job progress is preserved. On tablet, choose Arrange in the selection actions.
 - System labels follow the selected interface language; board names, prompts, and generated content keep their original language.
+- Readable files keep their selection order even when uploads finish in a different order. One Undo removes a completed import batch.
 
 ## Related topics
 

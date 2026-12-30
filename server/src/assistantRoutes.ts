@@ -1,4 +1,7 @@
 import express, { Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
+import { safeServerError } from './apiError.js'
+import { requireObjectBody } from './requestValidation.js'
 import {
   AssistantFileError,
   AssistantsStoreError,
@@ -19,7 +22,11 @@ export const assistantRouter = Router()
 const MAX_DOC_BYTES = 2 * 1024 * 1024
 
 function fail(res: express.Response, error: unknown): void {
-  res.status(500).json({ error: error instanceof Error ? error.message : 'Assistant error' })
+  if (error instanceof AssistantsStoreError) {
+    res.status(500).json({ error: error.message, code: 'ASSISTANTS_STORE_ERROR' })
+    return
+  }
+  safeServerError(res, error, 'Assistant error', 'ASSISTANT_ERROR', 'assistants')
 }
 
 /**
@@ -32,15 +39,15 @@ function refuse(res: express.Response, error: unknown, status: number, fallback:
   res.status(status).json({ error: error instanceof Error ? error.message : fallback })
 }
 
-assistantRouter.get('/assistants', async (_req, res) => {
+assistantRouter.get('/assistants', asyncHandler(async (_req, res) => {
   try {
     res.json(await listAssistants())
   } catch (error) {
     fail(res, error)
   }
-})
+}))
 
-assistantRouter.post('/assistants', async (req, res) => {
+assistantRouter.post('/assistants', requireObjectBody('Invalid assistant payload'), asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as { id?: unknown; name?: unknown; instructions?: unknown; modelId?: unknown }
   if (typeof body.name !== 'string' || typeof body.instructions !== 'string' || typeof body.modelId !== 'string') {
     res.status(400).json({ error: 'Name, instructions, and model are required' })
@@ -58,20 +65,20 @@ assistantRouter.post('/assistants', async (req, res) => {
   } catch (error) {
     fail(res, error)
   }
-})
+}))
 
 // Файл обмена: помощник целиком, вместе с текстами документов знаний.
 // ⚠️ В белом списке планшета этих ручек нет намеренно: правка помощников на
 // планшете закрыта, а выгрузка отдаёт тексты документов.
-assistantRouter.get('/assistants/:id/export', async (req, res) => {
+assistantRouter.get('/assistants/:id/export', asyncHandler(async (req, res) => {
   try {
     res.json(await exportAssistant(String(req.params.id)))
   } catch (error) {
     refuse(res, error, 404, 'Assistant not found')
   }
-})
+}))
 
-assistantRouter.post('/assistants/import', async (req, res) => {
+assistantRouter.post('/assistants/import', requireObjectBody('Invalid assistant import payload'), asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as { name?: unknown; instructions?: unknown; modelId?: unknown; docs?: unknown }
   if (typeof body.name !== 'string' || !body.name.trim() || typeof body.instructions !== 'string') {
     res.status(400).json({ error: 'The file has no assistant name or instructions' })
@@ -97,9 +104,9 @@ assistantRouter.post('/assistants/import', async (req, res) => {
     if (error instanceof AssistantFileError) res.status(400).json({ error: error.message })
     else fail(res, error)
   }
-})
+}))
 
-assistantRouter.post('/assistants/:id/duplicate', async (req, res) => {
+assistantRouter.post('/assistants/:id/duplicate', asyncHandler(async (req, res) => {
   try {
     res.json({ preset: await duplicateAssistant(String(req.params.id)) })
   } catch (error) {
@@ -109,32 +116,32 @@ assistantRouter.post('/assistants/:id/duplicate', async (req, res) => {
     }
     fail(res, error)
   }
-})
+}))
 
-assistantRouter.delete('/assistants/:id', async (req, res) => {
+assistantRouter.delete('/assistants/:id', asyncHandler(async (req, res) => {
   try {
     await deleteAssistant(String(req.params.id))
     res.json({ ok: true })
   } catch (error) {
     fail(res, error)
   }
-})
+}))
 
-assistantRouter.post('/assistants/active', async (req, res) => {
+assistantRouter.post('/assistants/active', requireObjectBody('Invalid assistant selection'), asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as { id?: unknown }
   try {
     res.json(await setActiveAssistant(typeof body.id === 'string' ? body.id : null))
   } catch (error) {
     fail(res, error)
   }
-})
+}))
 
 // Документ приходит ТЕКСТОМ: разбирать pdf и docx нечем, и молча принять такой
 // файл значило бы отдать модели мусор вместо знаний.
 assistantRouter.post(
   '/assistants/:id/docs',
   express.text({ type: '*/*', limit: MAX_DOC_BYTES }),
-  async (req, res) => {
+  asyncHandler(async (req, res) => {
     const name = String(req.get('x-file-name') || 'document')
     const text = typeof req.body === 'string'
       ? req.body
@@ -150,14 +157,14 @@ assistantRouter.post(
     } catch (error) {
       refuse(res, error, 400, 'Could not attach the file')
     }
-  },
+  }),
 )
 
-assistantRouter.delete('/assistants/:id/docs/:docId', async (req, res) => {
+assistantRouter.delete('/assistants/:id/docs/:docId', asyncHandler(async (req, res) => {
   try {
     await removeAssistantDoc(String(req.params.id), String(req.params.docId))
     res.json({ ok: true })
   } catch (error) {
     fail(res, error)
   }
-})
+}))

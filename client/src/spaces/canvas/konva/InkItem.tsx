@@ -65,7 +65,10 @@ export const InkItem = memo(function InkItem({
         onTransformEnd(store, item.id, ref.current)
       }}
     >
+      {/* Konva.Transformer считает границы по getSelfRect() (<Shape width/height>), а не по selectionFrame; hitFunc по-прежнему ограничивает клики самой линией. */}
       <Shape
+        width={item.w}
+        height={item.h}
         perfectDrawEnabled={false}
         stroke={resolvedColor}
         strokeWidth={ink.size}

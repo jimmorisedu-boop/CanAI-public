@@ -734,7 +734,7 @@ function Flow({
     />
   ) : null
   const saveAction = (
-    <button
+    <button type="button"
       className={`node-add-btn icon-btn node-save-btn ${
         graph.saveState === 'saved' ? 'just-saved' : ''
       } ${
@@ -758,7 +758,7 @@ function Flow({
     </button>
   )
   const deleteAction = graph.canClearSlot ? (
-    <button
+    <button type="button"
       className="node-add-btn icon-btn node-delete-btn"
       onClick={() => void clearAndClose()}
       title={translate('Delete macro and free slot')}
@@ -795,7 +795,7 @@ function Flow({
         />
       ) : (
         <div className="nodes-toolbar">
-          <button className="node-add-btn nodes-back icon-tab" onClick={() => void close()} title={translate('Back to canvas')}>
+          <button type="button" className="node-add-btn nodes-back icon-tab" onClick={() => void close()} title={translate('Back to canvas')}>
             <IconBack size={16} />  {translate('Canvas')}
           </button>
           <input
@@ -998,7 +998,7 @@ function Flow({
             return (
               <Fragment key={b.kind}>
                 {groupStart && <div className="add-menu-group">{translate(b.group ?? '')}</div>}
-                <button className="add-menu-item" onClick={() => addFromMenu(b.kind)}>
+                <button type="button" className="add-menu-item" onClick={() => addFromMenu(b.kind)}>
                   <NodeIcon size={16} />
                   <span className="mi-label">{translate(b.label)}</span>
                 </button>

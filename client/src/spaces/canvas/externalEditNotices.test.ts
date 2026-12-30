@@ -1,5 +1,6 @@
 // @ts-expect-error Тест запускается через tsx с Node-типами.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 // @ts-expect-error Тест запускается через tsx с Node-типами.
 import test from 'node:test'
 import type { PublicEditSession } from '../../api'
@@ -86,4 +87,11 @@ test('остановленная сессия забывается целико�
   forgetEditNotices(memory, broken.id)
   assert.equal(memory.dismissed.size, 0)
   assert.equal(memory.shownAt.size, 0)
+})
+
+test('useEditNotices tracks numeric version state so dismiss recomputes visible list', () => {
+  const source = readFileSync(new URL('./useEditNotices.ts', import.meta.url), 'utf8')
+  assert.match(source, /const \[version, setVersion\] = useState\(0\)/u)
+  assert.match(source, /\[sessions, currentProjectId, version\]/u)
+  assert.doesNotMatch(source, /\[sessions, currentProjectId, forceRender\]/u)
 })

@@ -43,8 +43,14 @@ export interface ServerStatus {
   accountCloudConfigured?: boolean
   mockMode: boolean
   serverFingerprint?: string | null
+  uiOpened?: boolean
+  uiAlive?: boolean
+  instanceId?: string
+  shuttingDown?: boolean
   /** Какая сборка у сервера (пункт 5.1); у старого сервера поля нет. */
   build?: { version: string; commit: string | null; date: string | null; dirty?: boolean }
+  jobsRecovery?: { state: 'ok' | 'recovered-backup' | 'blocked' }
+  promptBase?: unknown
 }
 
 /** Способ расчёта цены, который может сообщить Cloud-каталог или quote. */
@@ -188,10 +194,12 @@ export interface CatalogModel {
   maxVideoRefs?: number
   minVideoRefs?: number
   maxAudioRefs?: number
+  minTotalRefs?: number
   maxTotalRefs?: number
   audioRequiresVisualRef?: boolean
   audioFormats?: string[]
   promptRequired?: boolean
+  promptOptional?: boolean
   seedOutput?: boolean
   imageInputField?: 'image_url' | 'image_urls' | 'reference_image_urls' | 'start_image_url'
   videoInputField?: 'video_url' | 'video_urls' | 'reference_video_urls'

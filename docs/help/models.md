@@ -37,6 +37,8 @@ Confirm the model supports your request. On desktop, the board saves the format 
 - GPT Image 2.6 shows fal’s historical average per request as an estimate. The actual charge depends on token usage, image size, quality, reasoning, prompt and references.
 - GPT Image 2.6 Flare and Sunburst each appear once in the model menu. Without image references they generate from text; with images they use the matching edit mode. Local and team-server boards use the same model families.
 - Bundled local and team catalogs include Seedream 5.5, Nano Banana 3, Happy Wan (first/last frame), Happy Wan Reference (image, video, and audio references), and FLUX 3 Max.
+- Nano Banana 3 includes an optional System prompt field. An empty field is omitted from the provider request, and text you enter is preserved.
+- In the Audio tab, available models adapt to the selected references: text/image shows Seed Audio 1.5 and Lyria 3.5 (music from text or an optional single image reference); audio adds SAM Audio track extraction; a selected video shows Mirelo SFX 2.1 (stereo SFX, prompt optional) and Seed Audio 1.5 video dubbing (video plus optional voice references).
 
 ## Related topics
 

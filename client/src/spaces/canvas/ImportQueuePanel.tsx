@@ -64,11 +64,11 @@ export function ImportQueuePanel() {
             ? systemErrorMessage(task.error, 'Import failed')
             : t('{0} of {1}', { 0: bytes(task.loaded), 1: bytes(task.total) })}</small></div>
           {task.state === 'uploading' ? (
-            <button className="icon-btn" aria-label={t('Stop import')} onClick={() => cancelImport(task.id)}><IconStop size={14} /></button>
+            <button type="button" className="icon-btn" aria-label={t('Stop import')} onClick={() => cancelImport(task.id)}><IconStop size={14} /></button>
           ) : (
             <>
-              <button className="icon-btn" aria-label={t('Retry import')} onClick={() => retryImport(task.id)}><IconRefresh size={14} /></button>
-              <button className="icon-btn" aria-label={t('Remove')} onClick={() => dismissImport(task.id)}><IconClose size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t('Retry import')} onClick={() => retryImport(task.id)}><IconRefresh size={14} /></button>
+              <button type="button" className="icon-btn" aria-label={t('Remove')} onClick={() => dismissImport(task.id)}><IconClose size={14} /></button>
             </>
           )}
           <progress max={task.total || 1} value={task.loaded} />

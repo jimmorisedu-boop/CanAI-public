@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import { config } from './config.js'
 
 const BILLING_HISTORY_PAGE_SIZE = 10
@@ -56,7 +57,7 @@ export function resetFalBalanceCache(): void {
   balanceCache = null
 }
 
-falBillingRouter.get('/fal-balance', async (_req, res) => {
+falBillingRouter.get('/fal-balance', asyncHandler(async (_req, res) => {
   if (!config.falKey) {
     return res.json({ balance: null, error: 'fal.ai key is not set' })
   }
@@ -67,13 +68,14 @@ falBillingRouter.get('/fal-balance', async (_req, res) => {
   try {
     const response = await fetch('https://api.fal.ai/v1/account/billing?expand=credits', {
       headers: { Authorization: `Key ${config.falKey}` },
+      signal: AbortSignal.timeout(15_000),
     })
     const data = (await response.json().catch(() => null)) as {
       credits?: { current_balance?: number; currency?: string }
       error?: { message?: string }
     } | null
 
-    if (data?.credits && typeof data.credits.current_balance === 'number') {
+    if (response.ok && data?.credits && typeof data.credits.current_balance === 'number') {
       balanceCache = {
         balance: data.credits.current_balance,
         currency: data.credits.currency || 'USD',
@@ -90,15 +92,15 @@ falBillingRouter.get('/fal-balance', async (_req, res) => {
       return res.json({ balance: null, error: data.error.message })
     }
     res.json({ balance: null, error: 'Could not read the balance' })
-  } catch (err) {
+  } catch {
     if (balanceCache) {
       return res.json({ balance: balanceCache.balance, currency: balanceCache.currency })
     }
-    res.json({ balance: null, error: err instanceof Error ? err.message : 'Request failed' })
+    res.json({ balance: null, error: 'Could not reach fal.ai' })
   }
-})
+}))
 
-falBillingRouter.get('/fal-history', async (req, res) => {
+falBillingRouter.get('/fal-history', asyncHandler(async (req, res) => {
   const rawCursor = req.query.cursor
   if (rawCursor !== undefined && (typeof rawCursor !== 'string' || rawCursor.length === 0 || rawCursor.length > 2048)) {
     return res.status(400).json({
@@ -114,10 +116,11 @@ falBillingRouter.get('/fal-history', async (req, res) => {
   try {
     const response = await fetch(createFalBillingHistoryUrl(rawCursor), {
       headers: { Authorization: `Key ${config.falKey}` },
+      signal: AbortSignal.timeout(15_000),
     })
     const data = (await response.json().catch(() => null)) as FalBillingHistoryResponse | null
 
-    if (data?.billing_events && Array.isArray(data.billing_events)) {
+    if (response.ok && data?.billing_events && Array.isArray(data.billing_events)) {
       return res.json(normalizeFalBillingHistoryPage(data))
     }
 
@@ -126,12 +129,12 @@ falBillingRouter.get('/fal-history', async (req, res) => {
     }
 
     res.json({ events: [], nextCursor: null, hasMore: false, error: 'Could not load history' })
-  } catch (err) {
+  } catch {
     res.json({
       events: [],
       nextCursor: null,
       hasMore: false,
-      error: err instanceof Error ? err.message : 'Request failed',
+      error: 'Could not reach fal.ai',
     })
   }
-})
+}))

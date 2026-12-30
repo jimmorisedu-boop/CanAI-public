@@ -121,6 +121,10 @@ export const HOTKEYS: Hotkey[] = [
     id: 'canvas.selectTool', group: 'canvas', keys: 'V / Esc', what: 'Return to select cursor',
     match: (e) => !mod(e) && !e.altKey && !e.shiftKey && (letter(e, 'KeyV', 'v', 'м', '') || e.key === 'Escape'),
   },
+  {
+    id: 'canvas.voiceNote', group: 'canvas', keys: 'S — hold', what: 'Record voice note (attaches to selection)',
+    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && letter(e, 'KeyS', 's', 'ы', ''),
+  },
 
   // ── сравнение ────────────────────────────────────────────
   {
@@ -171,8 +175,8 @@ export const HOTKEYS: Hotkey[] = [
 
   // ── панель промпта ───────────────────────────────────────
   {
-    id: 'prompt.collapse', group: 'prompt', keys: 'S', what: 'Collapse or expand the prompt bar (outside text fields)',
-    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && letter(e, 'KeyS', 's', 'ы', ''),
+    id: 'prompt.collapse', group: 'prompt', keys: 'H', what: 'Collapse or expand the prompt bar (outside text fields)',
+    match: (e) => !mod(e) && !e.altKey && !e.shiftKey && letter(e, 'KeyH', 'h', 'р', ''),
   },
   { id: 'prompt.submit', group: 'prompt', keys: 'Shift+Enter / Ctrl+Enter', what: 'Generate in Prompt; send in Assistant' },
   { id: 'prompt.ask', group: 'prompt', keys: 'Alt+Enter', what: 'Ask the assistant from any tab' },

@@ -262,7 +262,7 @@ export function GenerationTaskCenter({ currentProjectId }: { currentProjectId?: 
 
           {runs.length === 0 && visibleGroups.length === 0 && (
             <p className="task-center-empty">
-              Nothing is running. Active tasks appear here, and you can stop them here.
+              {t('Nothing is running. Active tasks appear here, and you can stop them here.')}
             </p>
           )}
 

@@ -10,6 +10,7 @@ import {
   updateBoardViewport,
 } from './boardPresence.js'
 import { isSafeProjectId } from './projects.js'
+import { requireObjectBody } from './requestValidation.js'
 import {
   deleteSessionDraft,
   isEmptySessionDraft,
@@ -55,7 +56,7 @@ continuityRouter.get('/session-draft', async (req, res) => {
   }
 })
 
-continuityRouter.post('/session-draft', async (req, res) => {
+continuityRouter.post('/session-draft', requireObjectBody('Invalid draft session'), async (req, res) => {
   const id = reqProjectId(req)
   if (!id) return res.status(400).json({ error: 'Missing board' })
   const body = (req.body ?? {}) as { draft?: unknown; device?: unknown }
@@ -96,7 +97,7 @@ continuityRouter.get('/board-presence', (req, res) => {
   res.json({ boards: listBoardHolders() })
 })
 
-continuityRouter.post('/board-presence', (req, res) => {
+continuityRouter.post('/board-presence', requireObjectBody('Invalid presence payload'), (req, res) => {
   const body = (req.body ?? {}) as {
     project?: unknown
     clientId?: unknown

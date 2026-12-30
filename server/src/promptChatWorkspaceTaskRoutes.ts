@@ -1,4 +1,5 @@
 import type { Request, Response, Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import type { PromptChatWorkspaceTasks } from './promptChatWorkspaceTasks.js'
 
 export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
@@ -13,7 +14,7 @@ export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
     res.status(403).json({ error: 'File tasks are available only on the local Desktop app', code: 'WORKSPACE_TASK_LOCAL_ONLY' })
     return false
   }
-  router.get(`${route}/stream`, async (req, res) => {
+  router.get(`${route}/stream`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
@@ -69,16 +70,16 @@ export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
       }, 15_000)
       timer.unref?.()
     } catch (error) { options.sendError(res, error) }
-  })
-  router.get(route, async (req, res) => {
+  }))
+  router.get(route, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
     try {
       res.json({ task: await options.tasks.view({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId }) })
     } catch (error) { options.sendError(res, error) }
-  })
-  router.post(`${route}/reviews/:reviewId/decision`, async (req, res) => {
+  }))
+  router.post(`${route}/reviews/:reviewId/decision`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
@@ -86,8 +87,8 @@ export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
     try {
       res.json({ task: await options.tasks.decideReview({projectId, conversationId:req.params.conversationId, messageId:req.params.messageId}, req.params.reviewId, req.body ?? {}) })
     } catch (error) { options.sendError(res, error) }
-  })
-  router.post(`${route}/:action`, async (req, res) => {
+  }))
+  router.post(`${route}/:action`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
@@ -100,8 +101,8 @@ export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
       res.json({ task: await options.tasks.control({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId },
         action as 'pause' | 'resume' | 'cancel', req.body.requestId) })
     } catch (error) { options.sendError(res, error) }
-  })
-  router.post(`${route}/budget/estimate`, async (req, res) => {
+  }))
+  router.post(`${route}/budget/estimate`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
@@ -116,8 +117,8 @@ export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
       res.json(await options.tasks.estimateBudget({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId, requestId,
         ...(additionalCalls !== undefined ? { additionalCalls } : {}) }))
     } catch (error) { options.sendError(res, error) }
-  })
-  router.post(`${route}/budget/extend`, async (req, res) => {
+  }))
+  router.post(`${route}/budget/extend`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
@@ -132,5 +133,5 @@ export function mountPromptChatWorkspaceTaskRoutes(router: Router, options: {
       res.json(await options.tasks.extendBudget({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId, requestId, quoteId,
         ...(confirmedCostUsd !== undefined ? { confirmedCostUsd } : {}) }))
     } catch (error) { options.sendError(res, error) }
-  })
+  }))
 }

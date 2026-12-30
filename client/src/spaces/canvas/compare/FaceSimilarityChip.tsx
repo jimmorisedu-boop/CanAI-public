@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../../../api'
 import type { CanvasItem } from '../konva/types'
+import { ortAssetBase } from './ortAssetBase'
 import { DEFAULT_FACE_THRESHOLD, faceVerdict, formatSimilarity } from './faceMath'
 import { compareFaces, type FaceComparison } from './faceSimilarity'
 import { systemErrorMessage } from '../../../ui/systemMessage'
@@ -21,7 +22,7 @@ const FACE_SIMILARITY_TIMEOUT_MS = 15_000
 let wasmEngineCheck: Promise<boolean> | null = null
 
 function checkWasmEngine(): Promise<boolean> {
-  wasmEngineCheck ??= fetch('/ort/ort-wasm-simd-threaded.wasm', { method: 'HEAD' })
+  wasmEngineCheck ??= fetch(`${ortAssetBase(import.meta.env?.BASE_URL ?? '/')}ort-wasm-simd-threaded.wasm`, { method: 'HEAD' })
     .then((response) => response.ok)
     .catch(() => {
       wasmEngineCheck = null

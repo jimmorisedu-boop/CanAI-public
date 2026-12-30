@@ -4,6 +4,7 @@ import { AgentHostError, type AgentHost } from './host.js'
 import type { AgentPackageRegistry } from './packages.js'
 import { AgentPackageError } from './package-errors.js'
 import type { AgentPackageManager } from './package-manager.js'
+import { logNote } from '../log.js'
 import { loadSettings } from '../settings.js'
 import { workspaceScenarioResult } from './workspace-scenario.js'
 
@@ -16,7 +17,8 @@ function bodyOf(request: Request): Record<string, unknown> {
 function httpError(error: unknown): { status: number; body: { error: string; code: string } } {
   if (error instanceof AgentHostError) return { status: error.status, body: { error: error.message, code: error.code } }
   if (error instanceof AgentPackageError) return { status: error.status, body: { error: error.message, code: error.code } }
-  return { status: 400, body: { error: error instanceof Error ? error.message : String(error), code: 'AGENT_REQUEST_INVALID' } }
+  logNote('agents', `unexpected request error: ${error instanceof Error ? error.message : String(error)}`)
+  return { status: 500, body: { error: 'Agent request failed', code: 'AGENT_INTERNAL_ERROR' } }
 }
 
 function sendTask(host: AgentHost, response: Response, task: Awaited<ReturnType<AgentHost['get']>>): void {
@@ -77,6 +79,9 @@ function uploadProvenance(request: Request): unknown {
 const FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID = 'canai.workspace-assistant'
 const WORKSPACE_ASSISTANT_DISABLED_ERROR = 'Project folder and workspace file agent are disabled. Connect an external AI client via Settings -> MCP for folder workflows.'
 
+const MAX_AGENT_SSE_STREAMS = 32
+const activeAgentSseStreams = new Set<() => void>()
+
 export function createAgentRouter(
   host: AgentHost,
   packages: AgentPackageRegistry,
@@ -117,6 +122,10 @@ export function createAgentRouter(
       } satisfies AgentGenerationCaptureRequest)
       return response.json({ receipts: capture })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -127,6 +136,10 @@ export function createAgentRouter(
     try {
       return response.json({ runtime: await manager.runtimeStatus() })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -138,6 +151,10 @@ export function createAgentRouter(
       if (bodyOf(request).confirm !== true) throw new AgentPackageError('TRUST_REQUIRED', 'Explicit confirmation is required to download the official portable Python runtime', 403)
       return response.status(201).json({ runtime: await manager.installPythonRuntime() })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -158,6 +175,10 @@ export function createAgentRouter(
         .filter((pkg) => workspaceAssistantEnabled || pkg.id !== FROZEN_WORKSPACE_ASSISTANT_PACKAGE_ID)
       return response.json({ packages: list })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -173,6 +194,10 @@ export function createAgentRouter(
       if (!summary) return response.status(404).json({ error: 'Agent package was not found', code: 'PACKAGE_NOT_FOUND' })
       return response.json({ package: summary })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -186,6 +211,10 @@ export function createAgentRouter(
       const upload = await manager.uploadArchive(requestId, archive, uploadProvenance(request))
       return response.status(201).json({ upload })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -205,6 +234,10 @@ export function createAgentRouter(
       })
       return response.json({ check })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -222,6 +255,10 @@ export function createAgentRouter(
       })
       return response.json({ installation, library: await manager.list() })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -238,6 +275,10 @@ export function createAgentRouter(
       })
       return response.json({ installation, library: await manager.list() })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -310,6 +351,10 @@ export function createAgentRouter(
       })
       return response.status(201).json({ task: host.view(task) })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -327,6 +372,10 @@ export function createAgentRouter(
       ))
       return response.json({ tasks: tasks.map((task) => host.view(task)) })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -337,6 +386,9 @@ export function createAgentRouter(
       const task = await host.get(request.params.taskId)
       if (!task) return response.status(404).json({ error: 'Agent task not found', code: 'TASK_NOT_FOUND' })
       if (hiddenRemoteCloudTask(response, task)) return undefined
+      if (activeAgentSseStreams.size >= MAX_AGENT_SSE_STREAMS) {
+        return response.status(429).json({ error: 'Too many active agent event streams', code: 'SSE_LIMIT_REACHED' })
+      }
       response.status(200)
       response.setHeader('content-type', 'text/event-stream; charset=utf-8')
       response.setHeader('cache-control', 'no-cache, no-transform')
@@ -347,6 +399,7 @@ export function createAgentRouter(
       const cleanup = () => {
         if (closed) return
         closed = true
+        activeAgentSseStreams.delete(closeStream)
         if (keepAlive) {
           clearInterval(keepAlive)
           keepAlive = undefined
@@ -354,6 +407,11 @@ export function createAgentRouter(
         unsubscribe?.()
         unsubscribe = undefined
       }
+      const closeStream = () => {
+        cleanup()
+        if (!response.writableEnded && !response.destroyed) response.end()
+      }
+      activeAgentSseStreams.add(closeStream)
       request.on('close', cleanup)
       response.on('close', cleanup)
       const write = (event: unknown) => {
@@ -392,6 +450,10 @@ export function createAgentRouter(
       keepAlive.unref()
       return undefined
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -403,6 +465,10 @@ export function createAgentRouter(
       if (hiddenRemoteCloudTask(response, task)) return undefined
       return sendTask(host, response, task)
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -472,6 +538,10 @@ export function createAgentRouter(
       })
       return response.json({ refs, artifactRefs: requested })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }
@@ -506,7 +576,18 @@ export function createAgentRouter(
       // это подделывается). Лимит читаем из настроек; при сбое чтения — 0
       // (не блокируем решение чужим сбоем, хуже не станет).
       const fromTablet = remoteTablet(response)
-      const settings = await loadSettings().catch(() => null)
+      let settings
+      try {
+        settings = await loadSettings()
+      } catch {
+        if (fromTablet) {
+          return response.status(503).json({
+            error: 'Could not verify daily tablet approval limit',
+            code: 'TABLET_APPROVE_LIMIT_UNAVAILABLE',
+          })
+        }
+        settings = null
+      }
       const task = await host.decide(request.params.taskId, request.params.reviewId, {
         requestId: String(body.requestId ?? ''),
         expectedRevision: Number(body.expectedRevision),
@@ -521,6 +602,10 @@ export function createAgentRouter(
       })
       return response.json({ task: host.view(task) })
     } catch (error) {
+      if (response.headersSent) {
+        if (!response.writableEnded && !response.destroyed) response.end()
+        return undefined
+      }
       const failure = httpError(error)
       return response.status(failure.status).json(failure.body)
     }

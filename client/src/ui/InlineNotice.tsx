@@ -70,12 +70,12 @@ export function InlineNotice({
       </div>
       {(action || secondary) && (
         <div className="inline-notice-actions">
-          {action && <button disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
-          {secondary && <button className="secondary" disabled={secondary.disabled} onClick={secondary.onClick}>{secondary.label}</button>}
+          {action && <button type="button" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
+          {secondary && <button type="button" className="secondary" disabled={secondary.disabled} onClick={secondary.onClick}>{secondary.label}</button>}
         </div>
       )}
       {onDismiss && (
-        <button className="inline-notice-dismiss" aria-label={t('Close message')} onClick={onDismiss}>
+        <button type="button" className="inline-notice-dismiss" aria-label={t('Close message')} onClick={onDismiss}>
           <IconClose size={14} />
         </button>
       )}

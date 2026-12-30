@@ -18,7 +18,8 @@ const requireClient = createRequire(path.join(root, 'client/package.json'))
 const ts = requireClient('typescript')
 const effects: Array<() => void | (() => void)> = []
 const listeners = new Map<string, Array<(event: any) => void>>()
-const document = { querySelector: () => null }
+let querySelectorImpl: (selector: string) => any = () => null
+const document = { querySelector: (selector: string) => querySelectorImpl(selector) }
 const window = {
   addEventListener(type: string, listener: (event: any) => void) {
     listeners.set(type, [...(listeners.get(type) ?? []), listener])
@@ -101,11 +102,18 @@ function storeFixture() {
   ] })
   return store
 }
-function mountKeyboard(store: CanvasStore) {
+function mountKeyboard(
+  store: CanvasStore,
+  voiceOptions?: { canRecord?: boolean; onVoiceHoldStart?: () => void; onVoiceHoldEnd?: () => void },
+) {
   effects.length = 0; listeners.clear()
-  keyboard.useCanvasHotkeys(store, true, { w: 1200, h: 800 })
+  keyboard.useCanvasHotkeys(store, true, { w: 1200, h: 800 }, undefined, true, undefined, voiceOptions)
   const dispose = effects[0]() as () => void
-  return { dispose, dispatch: (event: any) => { for (const listener of listeners.get('keydown') ?? []) listener(event) } }
+  return {
+    dispose,
+    dispatch: (event: any) => { for (const listener of listeners.get('keydown') ?? []) listener(event) },
+    dispatchKeyUp: (event: any) => { for (const listener of listeners.get('keyup') ?? []) listener(event) },
+  }
 }
 function event(key: string, extra: any = {}) {
   return { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, target: { tagName: 'DIV', isContentEditable: false },
@@ -175,4 +183,60 @@ test('Delete on canvas and Undo still edit the actual store', () => {
   hook.dispatch(event('z', { ctrlKey: true }))
   assert.deepEqual(store.getItems().map(item => item.id), ['first', 'second'])
   hook.dispose()
+})
+
+test('S voice note hotkey ignores non-modal [role="dialog"] elements like hidden BoardParticipantsMenu', () => {
+  let starts = 0, ends = 0
+  querySelectorImpl = (selector: string) => selector.includes('[role="dialog"]') ? {} : null
+  const store = storeFixture()
+  const hook = mountKeyboard(store, {
+    canRecord: true,
+    onVoiceHoldStart: () => { starts += 1 },
+    onVoiceHoldEnd: () => { ends += 1 },
+  })
+  try {
+    const downS = event('s')
+    hook.dispatch(downS)
+    assert.equal(downS.defaultPrevented, true)
+    assert.equal(starts, 1)
+
+    hook.dispatchKeyUp(event('s'))
+    assert.equal(ends, 1)
+
+    const downRu = event('ы', { code: 'KeyS' })
+    hook.dispatch(downRu)
+    assert.equal(downRu.defaultPrevented, true)
+    assert.equal(starts, 2)
+
+    hook.dispatchKeyUp(event('ы', { code: 'KeyS' }))
+    assert.equal(ends, 2)
+  } finally {
+    querySelectorImpl = () => null
+    hook.dispose()
+  }
+})
+
+test('S voice note hotkey stays blocked when modal [aria-modal="true"] or settings backdrop is open', () => {
+  let starts = 0
+  const store = storeFixture()
+  const hook = mountKeyboard(store, {
+    canRecord: true,
+    onVoiceHoldStart: () => { starts += 1 },
+  })
+  try {
+    querySelectorImpl = (selector: string) => selector.includes('[aria-modal="true"]') ? {} : null
+    const blockedModal = event('s')
+    hook.dispatch(blockedModal)
+    assert.equal(blockedModal.defaultPrevented, false)
+    assert.equal(starts, 0)
+
+    querySelectorImpl = (selector: string) => selector.includes('.settings-backdrop') ? {} : null
+    const blockedBackdrop = event('s')
+    hook.dispatch(blockedBackdrop)
+    assert.equal(blockedBackdrop.defaultPrevented, false)
+    assert.equal(starts, 0)
+  } finally {
+    querySelectorImpl = () => null
+    hook.dispose()
+  }
 })

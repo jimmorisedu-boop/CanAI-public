@@ -138,6 +138,13 @@ function isCanvasItem(item: unknown): boolean {
     (typeof raw.externalEditSessionId !== 'string' ||
       !/^[A-Za-z0-9_-]{1,100}$/.test(raw.externalEditSessionId))
   ) return false
+  if (raw.isVoiceNote !== undefined && (kind !== 'audio' || typeof raw.isVoiceNote !== 'boolean')) return false
+  if (raw.voiceTranscript !== undefined && (kind !== 'audio' || typeof raw.voiceTranscript !== 'string' || raw.voiceTranscript.length > MAX_TEXT)) return false
+  if (
+    raw.voiceTranscriptStatus !== undefined &&
+    (kind !== 'audio' || !['downloading', 'transcribing', 'silent', 'failed'].includes(String(raw.voiceTranscriptStatus)))
+  ) return false
+  if (raw.targetItemId !== undefined && !isSafeId(raw.targetItemId)) return false
 
   if (kind === 'text') {
     if (raw.workspaceTextFile !== undefined) {

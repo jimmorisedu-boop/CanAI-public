@@ -236,7 +236,7 @@ export function TabletTopbar({ state, actions }: { state: TopbarState; actions: 
           <span className="tablet-menu-sep" />
           <MenuItem icon={<IconSun size={19} />} label={t('Theme')} onClick={() => { more.close(); actions.onTheme() }} />
           <MenuItem icon={<IconHelp size={19} />} label={t('Help')} onClick={() => { more.close(); actions.onHelp() }} />
-          {state.localFeatures !== false && <MenuItem icon={<IconSettings size={19} />} label={t('Settings')} onClick={() => { more.close(); actions.onSettings() }} />}
+          <MenuItem icon={<IconSettings size={19} />} label={t('Settings')} onClick={() => { more.close(); actions.onSettings() }} />
         </TabletPopover>
       )}
     </header>

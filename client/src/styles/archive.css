@@ -137,10 +137,13 @@
   line-height: 1;
 }
 
-.archive-search input:focus,
-.archive-search input:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
+.archive-search:focus-within {
+  border-color: var(--accent);
+}
+
+.archive-search input:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .archive-head > .icon-btn {
@@ -172,8 +175,6 @@
 .archive-sort:focus-visible,
 .archive-sort:hover {
   border-color: var(--border-strong);
-  outline: none !important;
-  box-shadow: none !important;
 }
 
 .archive-toolbar {

@@ -158,10 +158,10 @@ test('auto sentinel is UI-only and no model id is produced for an empty catalog'
 
 // ── что подбор считает референсами ──────────────────────────────────────────
 
-test('ролик считается картинкой, пока генерируем не видео, и видео — когда генерируем видео', () => {
+test('ролик считается картинкой для изображений и остаётся видео для видео и звука', () => {
   const refs = [{ kind: 'video' as const }, { kind: 'image' as const }, { kind: 'text' as const }, { kind: 'audio' as const }]
   assert.deepEqual(smartRefsFor('image', refs).map((ref) => ref.kind), ['image', 'image', 'text', 'audio'])
-  assert.deepEqual(smartRefsFor('audio', refs).map((ref) => ref.kind), ['image', 'image', 'text', 'audio'])
+  assert.deepEqual(smartRefsFor('audio', refs).map((ref) => ref.kind), ['video', 'image', 'text', 'audio'])
   assert.deepEqual(smartRefsFor('video', refs).map((ref) => ref.kind), ['video', 'image', 'text', 'audio'])
 })
 
@@ -282,8 +282,12 @@ test('при отказе «Авто» на виду остаются парам
 })
 
 test('единственная модель типа отвечает своей причиной: чего ей не хватает', () => {
-  // На холсте звук делает одна модель, и ей нужна выделенная дорожка.
-  const result = local('audio', [])
+  const result = selectSmartModel({
+    models: LOCAL_DOCK_MODELS.filter((item) => item.id === 'sam-audio-separate'),
+    kind: 'audio',
+    refs: [],
+    modelId: AUTO_MODEL_ID,
+  })
   assert.equal(result.model, null)
   assert.equal(result.error, 'Model “SAM Audio — extract track” needs a reference: audio.')
 })

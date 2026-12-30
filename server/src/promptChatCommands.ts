@@ -95,7 +95,7 @@ export interface PromptChatCommandsDeps {
 export class PromptChatCommandError extends Error {
   get status():number{
     if(['PROMPT_CHAT_ACTIVE_RESPONSE','PROMPT_CHAT_COST_CONFIRM_REQUIRED','PROMPT_CHAT_WORKSPACE_UNSUPPORTED','PROMPT_CHAT_COST_UNAVAILABLE','PROMPT_CHAT_WORKSPACE_QUOTE_REQUIRED'].includes(this.code))return 409
-    return this.code==='PROMPT_CHAT_SHUTTING_DOWN'?503:(this.code==='PROMPT_CHAT_JOB_LIMIT'||this.code==='TABLET_DAILY_LIMIT')?429:['PROMPT_CHAT_MODEL_NOT_FOUND','PROMPT_CHAT_INVALID'].includes(this.code)?400:500
+    return (this.code==='PROMPT_CHAT_SHUTTING_DOWN'||this.code==='TABLET_DAILY_LIMIT_UNAVAILABLE')?503:(this.code==='PROMPT_CHAT_JOB_LIMIT'||this.code==='TABLET_DAILY_LIMIT')?429:['PROMPT_CHAT_MODEL_NOT_FOUND','PROMPT_CHAT_INVALID'].includes(this.code)?400:500
   }
   constructor(
     message: string,

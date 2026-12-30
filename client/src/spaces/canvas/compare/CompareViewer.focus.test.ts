@@ -99,7 +99,7 @@ function fixture(kind = 'video', empty = false, candidateIds = ['candidate']) {
     vm.runInNewContext(code,{exports,require:name => name === 'react' ? react : name === 'react/jsx-runtime' ? {jsx,jsxs:jsx} : mocks[name] ?? stub,document,window,HTMLElement:Element,queueMicrotask}, {filename:file})
     return exports
   }
-  const focus = load('client/src/tablet/modalFocus.ts')
+  const focus = load('client/src/ui/modalFocus.ts')
   const mocks = {
     '../../../tablet/modalFocus':focus,
     '../konva/boardLeaseActions':{runWithBoardLease:(_store: unknown, _ids: unknown, fn: () => unknown) => fn()},

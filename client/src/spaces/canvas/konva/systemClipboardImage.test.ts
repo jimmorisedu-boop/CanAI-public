@@ -71,6 +71,44 @@ test('отказ браузера не роняет копирование вн�
   assert.equal(ok, false)
 })
 
+test('устаревшая асинхронная картинка не перезаписывает более новую копию', async () => {
+  class FakeClipboardItem {
+    constructor(readonly parts: Record<string, unknown>) {}
+  }
+  ;(globalThis as { ClipboardItem?: unknown }).ClipboardItem = FakeClipboardItem
+  let releaseFetch: ((value: Response) => void) | undefined
+  let current = true
+  const writes: unknown[] = []
+  const copying = copyImageToSystemClipboard(image(), 'payload', {
+    isCurrent: () => current,
+    fetch: (() => new Promise<Response>((resolve) => { releaseFetch = resolve })) as typeof fetch,
+    write: async (items) => {
+      const item = items[0] as unknown as FakeClipboardItem
+      writes.push(await item.parts['image/png'])
+    },
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  current = false
+  releaseFetch?.(new Response(new Blob(['late image'], { type: 'image/png' })))
+  assert.equal(await copying, false)
+  assert.deepEqual(writes, [])
+})
+
+test('отказ Clipboard.write не оставляет поздний отказ PNG без обработчика', async () => {
+  class FakeClipboardItem {
+    constructor(readonly parts: Record<string, unknown>) {}
+  }
+  ;(globalThis as { ClipboardItem?: unknown }).ClipboardItem = FakeClipboardItem
+  let rejectFetch: ((reason: Error) => void) | undefined
+  const copying = copyImageToSystemClipboard(image(), 'payload', {
+    fetch: (() => new Promise<Response>((_resolve, reject) => { rejectFetch = reject })) as typeof fetch,
+    write: async () => { throw new Error('clipboard denied early') },
+  })
+  assert.equal(await copying, false)
+  rejectFetch?.(new Error('late PNG error'))
+  await new Promise((resolve) => setImmediate(resolve))
+})
+
 test('видео и текст в системный буфер не отправляются', async () => {
   const video = { id: 'v', kind: 'video', src: '/media/clip.mp4' } as CanvasItem
   assert.equal(await copyImageToSystemClipboard(video, 'payload'), false)

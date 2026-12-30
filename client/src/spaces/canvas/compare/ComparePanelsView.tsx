@@ -93,7 +93,7 @@ export function ComparePanelsView({
         onAlternate={player.setAlternate}
         extra={
           zoomed ? (
-            <button className="compare-zoom-reset inline" onClick={reset}>
+            <button type="button" className="compare-zoom-reset inline" onClick={reset}>
               {t('Reset zoom')}
             </button>
           ) : null
@@ -101,7 +101,7 @@ export function ComparePanelsView({
       />
       )}
       {videoCount === 0 && zoomed && (
-        <button className="compare-zoom-reset" onClick={reset}>
+        <button type="button" className="compare-zoom-reset" onClick={reset}>
 
           {t('Fit')}
         </button>

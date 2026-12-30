@@ -27,6 +27,7 @@ Videos offer Side by side or Curtain in the top toolbar. Their shared player sit
 ## Notes
 
 - System labels follow the selected interface language; edit operations preserve the source content.
+- Comparison reads the chosen source cards and leaves those cards unchanged.
 
 ## Shortcuts
 

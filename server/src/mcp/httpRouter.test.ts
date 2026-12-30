@@ -106,13 +106,52 @@ test('MCP Streamable HTTP router, Origin/toggle guards, admin API, and live boar
   assert.equal(batchJson[0]!.id, 2)
   assert.equal(batchJson[1]!.id, 3)
 
-  // 4. Unknown session returns 404
+  // 4. Unknown session returns 404 on normal calls and batches, but standalone initialize recovers with a fresh session
   const expiredRes = await fetch(`${base}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'does-not-exist' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'ping' }),
   })
   assert.equal(expiredRes.status, 404)
+
+  const staleBatchInitRes = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'does-not-exist' },
+    body: JSON.stringify([
+      {
+        jsonrpc: '2.0',
+        id: 401,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', clientInfo: { name: 'Stale Batch' } },
+      },
+    ]),
+  })
+  assert.equal(staleBatchInitRes.status, 404)
+
+  const staleInitRes = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+      'Mcp-Session-Id': 'does-not-exist',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 402,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', clientInfo: { name: 'Recovered Client' } },
+    }),
+  })
+  assert.equal(staleInitRes.status, 200)
+  const recoveredSid = staleInitRes.headers.get('mcp-session-id')
+  assert.ok(recoveredSid && recoveredSid !== 'does-not-exist')
+  const recoveredPing = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': recoveredSid },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 403, method: 'ping' }),
+  })
+  assert.equal(recoveredPing.status, 200)
+  await fetch(`${base}/mcp`, { method: 'DELETE', headers: { 'Mcp-Session-Id': recoveredSid } })
 
   // 5. Foreign Origin returns 403
   const badOriginRes = await fetch(`${base}/mcp`, {

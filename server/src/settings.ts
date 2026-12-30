@@ -3,7 +3,6 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { config, envFile } from './config.js'
 import { reconfigureFal } from './fal.js'
-import { setGenerationTransport } from './generationAvailability.js'
 
 // Настройки приложения. Лежат в data/settings.json — переезжают вместе с папкой.
 export interface AppSettings {

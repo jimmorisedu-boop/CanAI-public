@@ -191,6 +191,13 @@ export function restoreProjectGenerationTasks(
 
 export type ProjectLoadState = 'loading' | 'ready' | 'error' | 'conflict-saving' | 'conflict'
 
+const activeProjectFlushers = new Map<string, () => Promise<{ revision: number }>>()
+
+export async function flushActiveLocalProject(projectId: string): Promise<void> {
+  const flush = activeProjectFlushers.get(projectId)
+  if (flush) await flush()
+}
+
 export interface ProjectSyncHandle {
   runTaskChange?: TaskChangeBoardRunner
   flushAndWait(): Promise<{ revision: number }>
@@ -1402,6 +1409,7 @@ export async function initProjectSync(
     flush()
     return receipt
   }
+  activeProjectFlushers.set(projectId, flushAndWait)
 
   const resumeMcpRebase = (): void => {
     if (!isCurrentAttempt() || disposed || finalizing || conflictSnapshot?.reason !== 'mcp-rebase') return
@@ -1653,6 +1661,9 @@ export async function initProjectSync(
     unsubscribeHidden()
     unsubscribeEvents()
     disposed = true
+    if (activeProjectFlushers.get(projectId) === flushAndWait) {
+      activeProjectFlushers.delete(projectId)
+    }
     // Stop this handle from publishing a late status after a newer board has
     // taken over the global top-bar indicator. The final flush still runs.
     saveStatusScope.dispose()

@@ -17,4 +17,4 @@
  * 3. Remove `src/ui/shaders/shaderPreferences.test.ts` from `client/package.json`
  *    and run `npm --prefix client uninstall shaders`.
  */
-export const SEASONAL_NEWYEAR_ENABLED = true
+export const SEASONAL_NEWYEAR_ENABLED = false

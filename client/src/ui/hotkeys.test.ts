@@ -105,4 +105,16 @@ test('AltGr (ctrlKey + altKey) и пустой e.key не активируют �
   assert.equal(hits('canvas.timeline', ev({ key: '', code: '' })), false)
   assert.equal(hits('compare.start', ev({ key: '', code: '' })), false)
   assert.equal(hits('prompt.collapse', ev({ key: '', code: '' })), false)
+  assert.equal(hits('canvas.voiceNote', ev({ key: '', code: '' })), false)
+})
+
+test('голосовая заметка (S/Ы) и сворачивание панели промпта (H/Р) не конфликтуют', () => {
+  assert.ok(hits('canvas.voiceNote', ev({ key: 's', code: 'KeyS' })))
+  assert.ok(hits('canvas.voiceNote', ev({ key: 'ы', code: '' })))
+  assert.ok(!hits('canvas.voiceNote', ev({ key: 's', code: 'KeyS', ctrlKey: true })))
+  assert.ok(!hits('canvas.voiceNote', ev({ key: 'h', code: 'KeyH' })))
+
+  assert.ok(hits('prompt.collapse', ev({ key: 'h', code: 'KeyH' })))
+  assert.ok(hits('prompt.collapse', ev({ key: 'р', code: '' })))
+  assert.ok(!hits('prompt.collapse', ev({ key: 's', code: 'KeyS' })))
 })

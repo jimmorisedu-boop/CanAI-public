@@ -2,28 +2,24 @@
 import { useT } from '../i18n/context.js'
 export function BehaviorSettingsSection({
   optimiseLargeImages,
-  shareLanAccess,
   confirmCostAboveUsd,
   tabletDailyGenerationLimit,
-  tabletApproveDailyLimit,
   disabled,
   onOptimiseLargeImagesChange,
-  onShareLanAccessChange,
   onConfirmCostChange,
   onTabletDailyLimitChange,
-  onTabletApproveLimitChange,
 }: {
   optimiseLargeImages: boolean
   shareLanAccess: boolean
   confirmCostAboveUsd: number
   tabletDailyGenerationLimit: number
-  tabletApproveDailyLimit: number
+  tabletApproveDailyLimit?: number
   disabled: boolean
   onOptimiseLargeImagesChange(value: boolean): void
   onShareLanAccessChange(value: boolean): void
   onConfirmCostChange(value: number): void
   onTabletDailyLimitChange(value: number): void
-  onTabletApproveLimitChange(value: number): void
+  onTabletApproveLimitChange?(value: number): void
 }) {
   const t = useT()
   return (
@@ -69,18 +65,6 @@ export function BehaviorSettingsSection({
         onChange={(event) => onTabletDailyLimitChange(Math.max(0, Math.floor(Number(event.target.value) || 0)))}
       />
       <p className="settings-note">{t('How many generations a tablet can start per day over the local network. 0 — unlimited. Resets at local midnight. The tablet cannot change its own limit.')}</p>
-      <label className="settings-label" htmlFor="tablet-approve-daily-limit">{t('Daily paid agent approval limit from tablet')}</label>
-      <input
-        id="tablet-approve-daily-limit"
-        type="number"
-        min={0}
-        max={10000}
-        step={1}
-        value={tabletApproveDailyLimit}
-        disabled={disabled}
-        onChange={(event) => onTabletApproveLimitChange(Math.max(0, Math.floor(Number(event.target.value) || 0)))}
-      />
-      <p className="settings-note">{t('How many times per day a tablet can approve an agent decision backed by a paid generation. 0 — unlimited. Resets at local midnight. Once reached, spending is blocked until the next day. The tablet cannot change its own limit.')}</p>
     </section>
   )
 }

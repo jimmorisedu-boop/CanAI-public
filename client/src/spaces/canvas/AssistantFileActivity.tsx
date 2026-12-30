@@ -137,7 +137,7 @@ export function AssistantFileActivity({
       {task.task?.contentPackageReview && <AssistantContentPackageReview projectId={projectId} conversationId={conversationId} messageId={message.id} taskId={task.task.taskId} review={task.task.contentPackageReview} />}
       {task.task?.imageSeriesReview && <AssistantImageSeriesReview projectId={projectId} conversationId={conversationId} messageId={message.id} taskId={task.task.taskId} review={task.task.imageSeriesReview} />}
       {task.task?.imageReview && <AssistantImageReview projectId={projectId} conversationId={conversationId} messageId={message.id} taskId={task.task.taskId} review={task.task.imageReview} />}
-      {!task.task?.draft && Boolean(task.task?.canvasItemIds?.length) && onRevealCanvasItems && <button className="ui-btn quiet" onClick={() => onRevealCanvasItems(task.task!.canvasItemIds!)}>{t('Show results on canvas')}</button>}
+      {!task.task?.draft && Boolean(task.task?.canvasItemIds?.length) && onRevealCanvasItems && <button type="button" className="ui-btn quiet" onClick={() => onRevealCanvasItems(task.task!.canvasItemIds!)}>{t('Show results on canvas')}</button>}
       {task.task?.draft && projectId && conversationId && <AssistantTaskDraft refreshToken={taskChangesRevision} projectId={projectId} conversationId={conversationId} messageId={message.id} task={task.task} operations={operations} onRevealCanvasItems={onRevealCanvasItems} onMutationComplete={() => setTaskChangesRevision(value => value + 1)} />}
       {task.task && !task.task.draft && projectId && conversationId && taskTerminal && (taskChangeOperations.length > 0 || Boolean(task.task.canvasItemIds?.length)) && <AssistantTaskChanges
         projectId={projectId}

@@ -1,4 +1,5 @@
 import type { Request, Response, Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import type { PromptChatTaskChanges } from './promptChatTaskChanges.js'
 
 export function mountPromptChatTaskChangeRoutes(router: Router, options: {
@@ -13,14 +14,14 @@ export function mountPromptChatTaskChangeRoutes(router: Router, options: {
     res.status(403).json({ error: 'File changes are available only on this computer', code: 'WORKSPACE_CHANGE_LOCAL_ONLY' })
     return false
   }
-  router.get(route, async (req, res) => {
+  router.get(route, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
     try { res.json({ changes: await options.changes.review({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId }) }) }
     catch (error) { options.sendError(res, error) }
-  })
-  router.post(`${route}/:action`, async (req, res) => {
+  }))
+  router.post(`${route}/:action`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res)
     if (!projectId) return
@@ -36,5 +37,5 @@ export function mountPromptChatTaskChangeRoutes(router: Router, options: {
     }
     try { res.json({ changes: await options.changes.revert({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId }, action, req.body.requestId, revision,itemId) }) }
     catch (error) { options.sendError(res, error) }
-  })
+  }))
 }

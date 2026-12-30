@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from 'react'
+import { useRef, useSyncExternalStore } from 'react'
 import { minutesSince } from './taskTime'
+import { useModalFocus } from './modalFocus'
 import {
   cancelGeneration,
   canRetryGeneration,
@@ -10,6 +11,7 @@ import {
   subscribeGenerationTasks,
   type GenerationTask,
 } from '../spaces/canvas/generationRegistry'
+import { notify } from '../spaces/canvas/notifications'
 import { tabletSystemMessage, tabletSystemStatus } from './tabletSystemMessage'
 import { useT } from '../i18n/context.js'
 import { t as translate } from '../i18n/translate.js'
@@ -34,6 +36,8 @@ function taskStateLabel(task: GenerationTask): string {
 
 export function TabletTasks({ projectId, onClose }: { projectId: string; onClose(): void }) {
   const t = useT()
+  const sheetRef = useRef<HTMLDivElement>(null)
+  useModalFocus(sheetRef, onClose)
   const tasks = useSyncExternalStore(subscribeGenerationTasks, getGenerationTasks, getGenerationTasks)
   const mine = tasks.filter((task) => task.target.kind === 'canvas' && task.target.projectId === projectId)
   const active = mine.filter((task) => task.state === 'queued' || task.state === 'running' || task.state === 'cancelling')
@@ -42,7 +46,7 @@ export function TabletTasks({ projectId, onClose }: { projectId: string; onClose
   return (
     <>
       <div className="tablet-sheet-backdrop" onPointerDown={onClose} />
-      <div className="tablet-sheet tablet-tasks" role="dialog" aria-label={t('Tasks')}>
+      <div ref={sheetRef} className="tablet-sheet tablet-tasks" role="dialog" aria-modal="true" aria-label={t('Tasks')} tabIndex={-1}>
         <p className="tablet-sheet-title">{t('Tasks')}</p>
         <div className="tablet-task-list">
           <div className="tablet-task-section-head">
@@ -56,7 +60,13 @@ export function TabletTasks({ projectId, onClose }: { projectId: string; onClose
                 <span>{taskStateLabel(task)} · {minutesSince(task.createdAt)}</span>
                 {task.error && <span className="tablet-task-error">{tabletSystemMessage(task.error, t('Generation failed.'))}</span>}
               </div>
-              <button type="button" className="ui-btn" onClick={() => void cancelGeneration(task.jobId)}>{t('Stop')}</button>
+              <button
+                type="button"
+                className="ui-btn"
+                onClick={() => void cancelGeneration(task.jobId).catch((err: unknown) => {
+                  notify({ kind: 'error', message: tabletSystemMessage(err, t('Action failed')) })
+                })}
+              >{t('Stop')}</button>
             </div>
           ))}
           {rest.length > 0 && <div className="tablet-task-section-head"><strong>{t('Recent')}</strong></div>}
@@ -68,7 +78,13 @@ export function TabletTasks({ projectId, onClose }: { projectId: string; onClose
                 {task.error && <span className="tablet-task-error">{tabletSystemMessage(task.error, t('Generation failed.'))}</span>}
               </div>
               {canRetryGeneration(task.jobId) ? (
-                <button type="button" className="ui-btn" onClick={() => void retryGeneration(task.jobId)}>{t('Run again')}</button>
+                <button
+                  type="button"
+                  className="ui-btn"
+                  onClick={() => void retryGeneration(task.jobId).catch((err: unknown) => {
+                    notify({ kind: 'error', message: tabletSystemMessage(err, t('Action failed')) })
+                  })}
+                >{t('Run again')}</button>
               ) : (
                 <button type="button" className="ui-btn" onClick={() => dismissGenerationTask(task.jobId)}>{t('Remove')}</button>
               )}

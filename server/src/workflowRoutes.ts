@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { GraphTooLargeError } from './graphLimits.js'
+import { requireObjectBody } from './requestValidation.js'
 import {
   MacroNotFoundError,
   MacroOrderMismatchError,
@@ -23,7 +24,7 @@ workflowRouter.get('/workflow-draft', async (_req, res) => {
   }
 })
 
-workflowRouter.post('/workflow-draft', async (req, res) => {
+workflowRouter.post('/workflow-draft', requireObjectBody('Invalid workflow payload'), async (req, res) => {
   const { graph } = (req.body ?? {}) as { graph?: unknown }
   if (!graph || typeof graph !== 'object') {
     return res.status(400).json({ error: 'No workflow data' })
@@ -48,7 +49,7 @@ workflowRouter.get('/macros', async (_req, res) => {
   }
 })
 
-workflowRouter.post('/macros', async (req, res) => {
+workflowRouter.post('/macros', requireObjectBody('Invalid macro payload'), async (req, res) => {
   const { name, graph, id, slot, baseRevision, scope } = (req.body ?? {}) as {
     name?: unknown
     graph?: unknown
@@ -107,7 +108,7 @@ workflowRouter.post('/macros', async (req, res) => {
 })
 
 // Порядок кнопок области целиком: слот = позиция в присланном списке.
-workflowRouter.post('/macros/order', async (req, res) => {
+workflowRouter.post('/macros/order', requireObjectBody('Invalid macro order payload'), async (req, res) => {
   const { scope, ids } = (req.body ?? {}) as { scope?: unknown; ids?: unknown }
   if (
     !Array.isArray(ids) ||

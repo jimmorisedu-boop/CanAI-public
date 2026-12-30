@@ -2,10 +2,10 @@ import { useId, useRef, useState } from 'react'
 import type { CatalogModel, JobKind, ParamSpec, ProjectSource } from '../../types'
 import { IconMinus, IconPlus } from '../../ui/icons'
 import { ParamControls } from '../../ui/ParamControls'
-import { acceptsGifFrame, baseModels } from './genOptions'
+import { acceptsGifFrame } from './genOptions'
 import { executorCompatibilityError } from '../../../../packages/model-catalog/version'
 import { autoOptionLabel } from './smartModelMessages'
-import { AUTO_MODEL_ID, isAutoModelId } from './smartModelSelection'
+import { AUTO_MODEL_ID, isAutoModelId, pickableModelsForRefs, type SmartModelRef } from './smartModelSelection'
 import { promptParamPresentation } from './promptParamPresentation'
 import { useT } from '../../i18n/context.js'
 
@@ -26,6 +26,8 @@ export function PromptSettingsRow({
   params,
   onParamsChange,
   layout = 'inline',
+  refs,
+  imageReferenceCount,
   hasGifRef = false,
   autoEnabled = false,
   autoModelName = null,
@@ -42,6 +44,7 @@ export function PromptSettingsRow({
   onParamsChange(next: Record<string, unknown>): void
   hasMediaRefs: boolean
   imageReferenceCount: number
+  refs?: readonly SmartModelRef[]
   hasGifRef?: boolean
   projectSource?: ProjectSource
   layout?: 'inline' | 'stacked'
@@ -63,6 +66,8 @@ export function PromptSettingsRow({
   const advancedId = useId()
   const autoSelected = autoEnabled && isAutoModelId(modelId)
   const selectedValue = autoSelected ? AUTO_MODEL_ID : modelId ?? ''
+  const selectionRefs = refs ?? Array.from({ length: imageReferenceCount }, () => ({ kind: 'image' as const }))
+  const pickable = pickableModelsForRefs({ models, kind, refs: selectionRefs })
   // Подпись короткая намеренно: список моделей — единственный, кто уступает
   // место в ряду, и длинное «Авто · модель — вариант · цена» выталкивало бы
   // параметры за край. Полное имя — в подсказке, цена — на кнопке.
@@ -96,8 +101,8 @@ export function PromptSettingsRow({
         onChange={(event) => onModelChange(event.target.value)}
       >
         {autoEnabled && <option value={AUTO_MODEL_ID}>{localizedAutoModelLabel}</option>}
-        {modelId && !isAutoModelId(modelId) && !baseModels(models, kind).some(model => model.id === modelId) && <option value={modelId} disabled>{models.find(model => model.id === modelId)?.name ?? modelId}{t(' · saved choice')}</option>}
-        {baseModels(models, kind).map((model) => (
+        {modelId && !isAutoModelId(modelId) && !pickable.some(model => model.id === modelId) && <option value={modelId} disabled>{models.find(model => model.id === modelId)?.name ?? modelId}{t(' · saved choice')}</option>}
+        {pickable.map((model) => (
           <option key={model.id} value={model.id} disabled={Boolean(executorCompatibilityError(model)) || (hasGifRef && !acceptsGifFrame(models, kind, model.id))}>
             {model.name}{executorCompatibilityError(model) ? t(' · update CanAI') : hasGifRef && !acceptsGifFrame(models, kind, model.id) ? " · no image reference" : ''}
           </option>
@@ -133,6 +138,7 @@ export function PromptSettingsRow({
           compact
           compactLabels
           compactSliderSelectNames={presentation.compactDurationNames}
+          kind={kind}
           params={presentation.displayParams}
           visibleNames={presentation.primaryNames}
           values={params}
@@ -165,6 +171,7 @@ export function PromptSettingsRow({
               compact
               compactLabels
               compactSliderSelectNames={presentation.compactDurationNames}
+              kind={kind}
               params={presentation.displayParams}
               visibleNames={secondaryPills}
               values={params}
@@ -173,6 +180,7 @@ export function PromptSettingsRow({
           )}
           {secondaryTexts.length > 0 && (
             <ParamControls
+              kind={kind}
               params={presentation.displayParams}
               visibleNames={secondaryTexts}
               values={params}

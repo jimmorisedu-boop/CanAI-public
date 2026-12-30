@@ -26,8 +26,9 @@ import {
   paste,
   syncInternalClipboardFromSystem,
   clipboardMirrorFailed,
+  clearClipboardMirrorFailure,
 } from './clipboard.js'
-import { OWN_CLIPBOARD_TYPE } from './pasteDecision.js'
+import { decidePaste, OWN_CLIPBOARD_TYPE } from './pasteDecision.js'
 import type { CanvasItem } from './types.js'
 
 test('вставка скопированных элементов помещает группу к координатам курсора', async () => {
@@ -220,4 +221,67 @@ test('поздний ответ старой записи не путает от
   await Promise.resolve()
   await Promise.resolve()
   assert.equal(clipboardMirrorFailed(), true, 'своя неудача отмечается')
+})
+
+test('после отказа записи своей картинки старый системный файл не подменяет внутреннюю копию', async () => {
+  storageMap.clear()
+  const source = new CanvasStore()
+  const id = source.addItem({ kind: 'image', x: 0, y: 0, w: 320, h: 180, src: '/media/fresh.png' })
+  source.setSelection([id])
+  const oldSystemText = 'старый текст из системного буфера'
+  let imageWriteStarted = false
+
+  copySelected(source, undefined, {
+    writeText: async () => { throw new Error('clipboard denied') },
+    copyImage: async (_item, _payload, options) => {
+      imageWriteStarted = true
+      await options?.after
+      return false
+    },
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(imageWriteStarted, true)
+  assert.equal(hasClipboard(), true)
+  assert.equal(clipboardMirrorFailed(), true)
+  assert.equal(decidePaste({
+    hasMediaFiles: true,
+    focusInInput: false,
+    clipboardText: oldSystemText,
+    hasInternalItems: true,
+    mirrorFailed: clipboardMirrorFailed(),
+  }), 'internal')
+  // KonvaCanvas clears this single-use fallback after applying the internal
+  // paste, so the next external file has the ordinary priority.
+  clearClipboardMirrorFailure()
+  assert.equal(decidePaste({
+    hasMediaFiles: true,
+    focusInInput: false,
+    clipboardText: 'внешняя копия',
+    hasInternalItems: true,
+    mirrorFailed: clipboardMirrorFailed(),
+  }), 'media', 'обычная внешняя медиа-вставка сохраняет приоритет')
+})
+
+test('последняя из двух параллельных собственных копий выигрывает системную запись', async () => {
+  storageMap.clear()
+  const source = new CanvasStore()
+  const firstId = source.addItem({ kind: 'image', x: 0, y: 0, w: 100, h: 100, src: '/media/first.png' })
+  const secondId = source.addItem({ kind: 'image', x: 200, y: 0, w: 100, h: 100, src: '/media/second.png' })
+  const attempts: Array<{ current: () => boolean; finish: () => void }> = []
+  const copyImage = (_item: CanvasItem, _payload: string, options?: { isCurrent?: () => boolean }) => new Promise<boolean>((resolve) => {
+    attempts.push({ current: options?.isCurrent ?? (() => true), finish: () => resolve(Boolean(options?.isCurrent?.())) })
+  })
+
+  source.setSelection([firstId])
+  copySelected(source, undefined, { copyImage })
+  source.setSelection([secondId])
+  copySelected(source, undefined, { copyImage })
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0]!.current(), false)
+  assert.equal(attempts[1]!.current(), true)
+  attempts[0]!.finish()
+  attempts[1]!.finish()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(clipboardMirrorFailed(), false)
 })

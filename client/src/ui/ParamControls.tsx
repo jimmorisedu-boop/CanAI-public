@@ -1,9 +1,9 @@
-import type { ParamSpec } from '../types'
+import type { JobKind, ParamSpec } from '../types'
 import { IconDice } from './icons'
 import { ExpandableTextarea } from './ExpandableTextarea'
 import { parameterActive, changeParameter } from '../../../packages/model-catalog/parameterRules'
 import { useT } from '../i18n/context.js'
-import { paramDisplayLabel, paramOptionLabel, paramPresentationKey } from './paramPresentation'
+import { negativePromptPlaceholder, paramDisplayLabel, paramOptionLabel, paramPresentationKey } from './paramPresentation'
 
 
 // Рендер настроек модели по её схеме параметров (подход WaveSpeed FormField:
@@ -26,11 +26,13 @@ function TextareaField({
   label,
   value,
   onChange,
+  kind,
 }: {
   spec: ParamSpec
   label: string
   value: unknown
   onChange: (v: unknown) => void
+  kind?: JobKind
 }) {
   const t = useT()
   const short = paramPresentationKey(spec) === 'negative_prompt'
@@ -41,7 +43,7 @@ function TextareaField({
       onChange={onChange}
       rows={short ? 1 : 3}
       compact={short}
-      placeholder={short ? t('What to exclude') : undefined}
+      placeholder={short ? t(negativePromptPlaceholder(kind)) : undefined}
       className="param-input nodrag nowheel"
       wrapClassName="param-textarea"
       autoGrow
@@ -56,6 +58,7 @@ function Field({
   compact,
   compactSliderSelect,
   dense,
+  kind,
 }: {
   spec: ParamSpec
   value: unknown
@@ -63,6 +66,7 @@ function Field({
   compact?: boolean
   compactSliderSelect?: boolean
   dense?: boolean
+  kind?: JobKind
 }) {
   const t = useT()
   const label = t(paramDisplayLabel(spec))
@@ -102,12 +106,13 @@ function Field({
         <input
           {...common}
           type="text"
+          placeholder={paramPresentationKey(spec) === 'negative_prompt' ? t(negativePromptPlaceholder(kind)) : undefined}
           value={String(value ?? spec.default ?? '')}
           onChange={(e) => onChange(e.target.value)}
         />
       )
     }
-    return <TextareaField spec={spec} label={label} value={value} onChange={onChange} />
+    return <TextareaField spec={spec} label={label} value={value} onChange={onChange} kind={kind} />
   }
 
   if (spec.widget === 'slider') {
@@ -156,7 +161,7 @@ function Field({
           value={Number(value ?? spec.default ?? -1)}
           onChange={(e) => onChange(Number(e.target.value))}
         />
-        <button className="param-dice nodrag icon-btn" title={t('Random seed')} onClick={() => onChange(randomSeed())}>
+        <button type="button" className="param-dice nodrag icon-btn" title={t('Random seed')} onClick={() => onChange(randomSeed())}>
           <IconDice size={15} />
         </button>
       </div>
@@ -189,6 +194,7 @@ export function ParamControls({
   dense,
   compactLabels,
   visibleNames,
+  kind,
 }: {
   params: ParamSpec[]
   values: Values
@@ -210,6 +216,7 @@ export function ParamControls({
   dense?: boolean
   /** Orders and filters rendering; dependency rules still use the entire schema. */
   visibleNames?: readonly string[]
+  kind?: JobKind
   compactLabels?: boolean
 }) {
   const t = useT()
@@ -246,6 +253,7 @@ export function ParamControls({
               compact={compact}
               compactSliderSelect={sliderIsSelect}
               dense={dense}
+              kind={kind}
             />
           </label>
         )

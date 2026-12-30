@@ -77,7 +77,7 @@ export async function toGenRefs(refs: SelectionRef[], kind: JobKind): Promise<Ge
       // Несовместимой модели откажет сервер — там для этого есть validateModelRefs.
       out.push({ kind: 'audio', src: ref.src, assetId: ref.assetId })
     } else if (ref.kind === 'video' && ref.src) {
-      if (kind === 'video') {
+      if (kind === 'video' || kind === 'audio') {
         out.push({ kind: 'video', src: ref.src, assetId: ref.assetId, width: ref.w, height: ref.h })
       } else {
         out.push({ kind: 'image', src: await videoFrameDataUrl(ref.src), width: ref.w, height: ref.h })

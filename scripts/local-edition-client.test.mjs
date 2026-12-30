@@ -32,6 +32,7 @@ test('local client boundary excludes Cloud, collaboration, and shared-board impl
     'client/src/settings/CloudRouteRow.tsx',
     'client/src/tablet/cloudRuntime.ts',
     'client/src/ui/CloudCommentsButton.tsx',
+    'client/src/ui/AppTopbarIndicators.tsx',
     'client/public/help/cloud-boundary-1.svg',
     'client/src/cloudConnection.ts',
     'client/src/spaces/canvas/dockCatalogTestKit.ts',
@@ -326,6 +327,14 @@ test('local client transforms strip Cloud endpoints from api, image comparison, 
     }
     assert.equal(transformLocalClientSource(name, out), out, name)
   }
+})
+
+test('local import transform removes Cloud upload and pending-card branches', () => {
+  const name = 'client/src/spaces/canvas/konva/importMedia.ts'
+  const output = transformLocalClientSource(name, readFileSync(name, 'utf8'))
+  assert.doesNotMatch(output, /cloudAssetTransport|uploadCloudAsset|projectRef\?\.source === 'cloud'/u)
+  assert.match(output, /: await api\.uploadFile\(file, uploadSignal, reportProgress\)/u)
+  assert.equal(transformLocalClientSource(name, output), output)
 })
 
 test('split PromptBar and AssistantShelf modules remain local-edition safe without mixed transforms', () => {

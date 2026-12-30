@@ -24,6 +24,7 @@ const CLOUD_SERVER_FILE_NAMES = new Set([
   'boardCopyManifest.ts',
   'creator.integration.test.ts',
   'catalogTransport.test.ts',
+  'runnerCloudParams.test.ts',
 ])
 
 const CLOUD_SERVER_PATHS = new Set([
@@ -41,6 +42,7 @@ const MIXED_SERVER_FILES = new Set([
   'server/src/canvasActionRouteErrors.ts',
   'server/src/canvasActionPreparationService.ts',
   'server/src/generationGate.ts',
+  'server/src/routesGeneration.ts',
   'server/src/jobWait.ts',
   'server/src/jobs.ts',
   'server/src/projectRoutes.ts',
@@ -277,6 +279,8 @@ function transformJobs(text) {
   output = output.replace(/\r?\n[ \t]*function isAccountCloudQuoteBinding\([\s\S]*?\n\}\r?\n/gu, '\n')
   output = output.replace(/!\['mock', 'local', 'legacy-cloud', 'account-cloud'\]\.includes\(String\(value\.generationRoute\)\)/u, "!['mock', 'local'].includes(String(value.generationRoute))")
   output = output.replace(/job\.cloudJobId \|\| /gu, '')
+  output = output.replace(/\r?\n  if \(job\.cloudJobId && job\.cloudJobTerminal !== true && !job\.result\) return true/gu, '')
+  output = output.replace(/\r?\n      \|\| \(job\.cloudJobId && job\.cloudJobTerminal !== true\)/gu, '')
   output = output.replace(/interface JobsDocument \{\r?\n  version: 1\r?\n  jobs: Job\[\]\r?\n\}/u, `interface JobsDocument {\n  version: 1\n  jobs: Job[]\n  /** True when a local-edition restore dropped development Cloud jobs. */\n  legacyCloudJobsDiscarded?: boolean\n}`)
   if (!output.includes('function isLegacyCloudJob(')) output = output.replace(/function parseJobsDocument\(raw: string\): JobsDocument \{[\s\S]*?\n\}/u, `function isLegacyCloudJob(value: unknown): boolean {
   if (!isRecord(value)) return false
@@ -339,7 +343,8 @@ function transformRunner(text) {
   output = output.replace(/      if \(job\.target\.source !== 'cloud'\) \{\r?\n[\s\S]*?        await deliverCanvasJob\(job, job\.target\)\r?\n      \}/u, '      await deliverCanvasJob(job, job.target)')
   output = output.replace(/\r?\n        && \(job\.paidResult \|\| job\.falRequestId \|\| \(job\.cloudJobId && !job\.cloudJobTerminal\)\)/u, '\n        && (job.paidResult || job.falRequestId)')
   output = output.replace(/child\.falRequestId \|\| child\.cloudJobId/gu, 'child.falRequestId')
-  output = output.replace(/    const cloudRecovery = route === 'account-cloud'\r?\n      && Boolean\(job\.cloudJobId\)\r?\n      && job\.cloudJobTerminal !== true\r?\n    if \(!job\.paidResult && !\(job\.falEndpoint && job\.falRequestId\) && !cloudRecovery\) continue/u, '    if (!job.paidResult && !(job.falEndpoint && job.falRequestId)) continue')
+  output = output.replace(/    const route = effectiveGenerationRoute\(job\)\r?\n    const cloudRecovery = route === 'account-cloud'\r?\n      && Boolean\(job\.cloudJobId\)\r?\n      && job\.cloudJobTerminal !== true\r?\n/u, '')
+  output = output.replace(/ && !cloudRecovery/u, '')
   return output
 }
 
@@ -443,6 +448,15 @@ function transformDiagnosticRoutes(text) {
 function transformApiSmokeTest(text) {
   let output = text
   output = output.replace(/  const cloudAccount = await json<\{ connected: boolean; reachable: boolean \}>\(\s*\n    await fetch\(`\$\{base\}\/api\/cloud-account`\),\s*\n  \)\s*\n  assert\.deepEqual\(cloudAccount, \{ connected: false, reachable: false \}\)\s*\n  assert\.equal\(\/token\|credential\/u\.test\(JSON\.stringify\(cloudAccount\)\), false\)\s*\n/u, "  const cloudAccount = await fetch(`${base}/api/cloud-account`)\n  assert.equal(cloudAccount.status, 404)\n")
+  output = output.replace(/\r?\n  const cloudIdempotentBody = \{[\s\S]*?\r?\n  assert\.equal\(cloudReplay\.jobId, cloudFirst\.jobId\)\r?\n/u, `
+  const cloudIdempotentBody = {
+    ...idempotentBody,
+    idempotencyKey: 'api-smoke-idempotency-cloud',
+    target: { kind: 'canvas' as const, projectRef: { id: projectId, source: 'cloud' as const }, placeholderId: 'cloud-slot' },
+  }
+  const cloudRefused = await idempotentRequest(cloudIdempotentBody)
+  assert.equal(cloudRefused.status, 400)
+`)
   output = output.replace(/\n  \/\/ Полный каталог динамической модели:[\s\S]*?\n  const gen =/u, '\n  const gen =')
   return output
 }
@@ -487,9 +501,9 @@ function transformIdempotencyTest(text) {
   let output = text
   output = output.replace(/\r?\ntest\('cloud replay keeps the client key[\s\S]*?(?=\r?\ntest\()/u, '\n')
   output = output.replace(/\r?\n  \/\/ legacy-cloud — тоже покрывается\.[\s\S]*?(?=\r?\n\}\)\r?\n\r?\ntest\()/u, '\n')
-  output = output.replace(/test\('повтор-ловля применима только к локальному и legacy-маршрутам',[\s\S]*?\r?\n\}\)\r?\n/u, `test('повтор-ловля применима только к локальному маршруту', () => {
+  output = output.replace(/test\('повтор-ловля применима к local и mock, но не к account-cloud',[\s\S]*?\r?\n\}\)\r?\n/u, `test('повтор-ловля применима к локальному и демонстрационному маршрутам', () => {
   assert.equal(idempotencyAppliesTo('local'), true)
-  assert.equal(idempotencyAppliesTo('mock'), false)
+  assert.equal(idempotencyAppliesTo('mock'), true)
 })
 `)
   return output
@@ -555,10 +569,25 @@ function transformCanvasDelivery(text) {
 
 function transformIdempotency(text) {
   return text
-    .replace(/\r?\n[ \t]*\?\? \(generationRoute === 'account-cloud' \? candidate\.accountCloudQuote\?\.idempotencyKey : undefined\)/u, '')
-    .replace(/\(generationRoute === 'account-cloud'\s*\? candidate\.accountCloudQuote\?\.projectId\s*: canvasTargetProjectId\(candidate\)\)/u, 'canvasTargetProjectId(candidate)')
+    .replace(/const jobKey = job\.idempotencyKey \?\? job\.accountCloudQuote\?\.idempotencyKey/u, 'const jobKey = job.idempotencyKey')
+    .replace(/return job\.accountCloudQuote\?\.projectId/u, 'return undefined')
+    .replace(/const key = candidate\.idempotencyKey\s*\?\? \(input\.generationRoute === 'account-cloud' \? candidate\.accountCloudQuote\?\.idempotencyKey : undefined\)/u, 'const key = candidate.idempotencyKey')
+    .replace(/route === 'mock' \|\| route === 'local' \|\| route === 'legacy-cloud'/u, "route === 'mock' || route === 'local'")
     .replace(/route === 'local' \|\| route === 'legacy-cloud'/u, "route === 'local'")
     .replace(/\(and legacy-cloud\)/gu, '')
+}
+
+function transformGenerationRoutes(text) {
+  return text
+    .replace(/^[ \t]*prepareEditionCloudQuote,\r?\n/mu, '')
+    .replace(
+    /    \/\/ A confirmed account-cloud job is already an accepted paid operation\.[\s\S]*?(?=    const quotePrep =)/u,
+    '',
+    )
+    .replace(/    const quotePrep = await prepareEditionCloudQuote\([\s\S]*?    if \(quotePrep\.handled\) return\r?\n/u, '')
+    .replace(/const routeKey = quotePrep\.idempotencyKey \?\? requestKey/u, 'const routeKey = requestKey')
+    .replace(/        quotePrep\.applyToJob\?\.\(job\)\r?\n/u, '')
+    .replace(/ \|\| generationRoute === 'account-cloud'/u, '')
 }
 
 function transformMacroRuns(text) {
@@ -757,6 +786,7 @@ export function transformLocalServerSource(value, text) {
   if (relativePath === 'server/src/remoteAccess.test.ts') return transformRemoteAccessTest(text)
   if (relativePath === 'server/src/diagnosticReport.test.ts') return transformDiagnosticReportTest(text)
   if (relativePath === 'server/src/idempotency.ts') return transformIdempotency(text)
+  if (relativePath === 'server/src/routesGeneration.ts') return transformGenerationRoutes(text)
   if (relativePath === 'server/src/generationQueue.test.ts') return removeImport(removeImport(text, 'accountCloudRun'), 'cloudAccount')
     .replace(/\r?\ntest\('a batch submits all team jobs[\s\S]*?(?=\r?\ntest\()/u, '\n')
   if (relativePath === 'server/src/promptChatStorage.test.ts') {

@@ -7,6 +7,7 @@ import {
   setRemotePin,
 } from './remoteAccess.js'
 import { remoteServerState, startRemoteServer } from './remoteRuntime.js'
+import { requireObjectBody } from './requestValidation.js'
 
 // Управление доступом с планшета — с КОМПЬЮТЕРА. Сам планшет свои права
 // менять не может: эти ручки в белый список (remoteAllowlist) не входят.
@@ -33,7 +34,7 @@ remoteAccessRouter.get('/remote-access', async (_req, res) => {
   }
 })
 
-remoteAccessRouter.post('/remote-access/pin', async (req, res) => {
+remoteAccessRouter.post('/remote-access/pin', requireObjectBody('Invalid PIN payload'), async (req, res) => {
   const pin = (req.body ?? {}) as { pin?: unknown }
   if (typeof pin.pin !== 'string') {
     return res.status(400).json({ error: 'Code must contain 4–12 digits' })
@@ -46,7 +47,7 @@ remoteAccessRouter.post('/remote-access/pin', async (req, res) => {
   }
 })
 
-remoteAccessRouter.post('/remote-access', async (req, res) => {
+remoteAccessRouter.post('/remote-access', requireObjectBody('Invalid access settings payload'), async (req, res) => {
   const body = (req.body ?? {}) as { enabled?: unknown }
   if (typeof body.enabled !== 'boolean') {
     return res.status(400).json({ error: 'Invalid access state' })

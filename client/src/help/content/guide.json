@@ -57,7 +57,7 @@
       "steps": [
         {
           "title": "Open CanAI",
-          "body": "Choose New board → Local to keep a board here. Search and Sort find boards; Actions opens rename, pin, versions, and Trash. Theme switches light/dark. The top bar aligns with the gallery content. On narrow screens, search has its own row.",
+          "body": "Choose New board to create a local board. Search and Sort find boards; Actions opens rename, pin, versions, and Trash. Theme switches light/dark. The top bar aligns with the gallery content. On narrow screens, search has its own row.",
           "image": "/help/quick-start-1.svg",
           "alt": "Light studio gallery with a red New board button, search, sorting, and Theme in the top bar"
         },
@@ -82,9 +82,10 @@
       ],
       "notes": [
         "Generation needs a provider connection. You can still explore boards and edit local content without one.",
-        "Notices and error tooltips use English. Your own content can use any language.",
+        "Interface labels and common notices follow the selected language; board names, prompts, and content keep their original language.",
         "Missing media shows an English notice. Restore the file, then retry loading.",
-        "System labels follow the selected interface language; board names, prompts, and generated content keep their original language."
+        "System labels follow the selected interface language; board names, prompts, and generated content keep their original language.",
+        "The top bar displays the CanAI brand mark beside your board navigation."
       ],
       "related": [
         "first-result",
@@ -161,7 +162,8 @@
       "notes": [
         "Imported media stays in the local media library. Text pasted into a prompt remains text.",
         "Arrangement controls stay in the original selection toolbar. All adjustments in one editing session become one Undo step when you click outside or press Enter/Escape. Ready and generating cards take part together; job progress is preserved. On tablet, choose Arrange in the selection actions.",
-        "System labels follow the selected interface language; board names, prompts, and generated content keep their original language."
+        "System labels follow the selected interface language; board names, prompts, and generated content keep their original language.",
+        "Readable files keep their selection order even when uploads finish in a different order. One Undo removes a completed import batch."
       ],
       "related": [
         "references",
@@ -200,7 +202,8 @@
       "notes": [
         "Selecting a Canvas item alone does not attach it to Assistant chat. For Assistant, drag a card into the chat or add it from Assets. Attachments added while a question is sending stay in the composer for your next question.",
         "Use Play or Pause below a media preview. Drag Seek to jump; Mute and Volume change its sound.",
-        "System labels follow the selected interface language; reference text and labels remain as entered."
+        "System labels follow the selected interface language; reference text and labels remain as entered.",
+        "Audio mode accepts selected video, audio, or image references depending on the model and filters the model picker to compatible choices."
       ],
       "related": [
         "assistant-photos",
@@ -380,7 +383,8 @@
         "Assistant errors and status labels use English. Chat messages and your own instructions keep their original language.",
         "System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language.",
         "Scroll the conversation independently. Back to latest reply returns to the newest answer. In short windows, scroll the panel to reach the composer and Send button.",
-        "Type / for /plan, /profile, /macro, /compare, /qa, /recipe, /expand, or /compact. Type @ to mention Studio Kit, cards, or macros. While Assistant is working, you can queue a follow-up."
+        "Type / for /plan, /profile, /macro, /compare, /qa, /recipe, /expand, or /compact. Type @ to mention Studio Kit, cards, or macros. While Assistant is working, you can queue a follow-up.",
+        "Assistant surfaces model hints matching the selected references."
       ]
     },
     {
@@ -424,7 +428,9 @@
         "Automatic project memory contains concise facts with the author and original phrase, not entire chats or assistant suggestions. To update a saved requirement, state the new decision in chat.",
         "If an older message lost a requirement, send the complete requirements again in a new message. Old private conversations are not automatically reprocessed.",
         "Chat memory summarizes this conversation and is separate from Board memory. Provider privacy restrictions stay enabled. A failed memory update shows its reason and preserves your chat history.",
-        "Demo mode saves a fixed test checkpoint when chat memory is updated. It does not summarize your conversation with AI."
+        "Demo mode saves a fixed test checkpoint when chat memory is updated. It does not summarize your conversation with AI.",
+        "If delivery of an assistant result hits a transient error, CanAI can retry delivery of the saved result without resubmitting its provider request.",
+        "Audio generations follow the same local and local runner recovery boundaries without altering board memory."
       ],
       "related": [
         "assistant-photos",
@@ -586,7 +592,8 @@
       ],
       "notes": [
         "The shelf is per board. Assets do not become a second copy of your media file.",
-        "System labels follow the selected interface language; source filenames and clip names remain as entered."
+        "System labels follow the selected interface language; source filenames and clip names remain as entered.",
+        "Imported media remains file-backed in the local library. A completed multi-file import uses one Undo step, and successful files remain when another file fails."
       ],
       "related": [
         "assistant-photos",
@@ -786,7 +793,8 @@
       ],
       "notes": [
         "Each can create multiple paid calls. Review the quote before confirming.",
-        "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved."
+        "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.",
+        "Demo mode clearly labels test results and does not call an AI provider or charge for generation."
       ],
       "related": [
         "references",
@@ -834,7 +842,9 @@
         "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.",
         "GPT Image 2.6 shows fal’s historical average per request as an estimate. The actual charge depends on token usage, image size, quality, reasoning, prompt and references.",
         "GPT Image 2.6 Flare and Sunburst each appear once in the model menu. Without image references they generate from text; with images they use the matching edit mode. Local and team-server boards use the same model families.",
-        "Bundled local and team catalogs include Seedream 5.5, Nano Banana 3, Happy Wan (first/last frame), Happy Wan Reference (image, video, and audio references), and FLUX 3 Max."
+        "Bundled local and team catalogs include Seedream 5.5, Nano Banana 3, Happy Wan (first/last frame), Happy Wan Reference (image, video, and audio references), and FLUX 3 Max.",
+        "Nano Banana 3 includes an optional System prompt field. An empty field is omitted from the provider request, and text you enter is preserved.",
+        "In the Audio tab, available models adapt to the selected references: text/image shows Seed Audio 1.5 and Lyria 3.5 (music from text or an optional single image reference); audio adds SAM Audio track extraction; a selected video shows Mirelo SFX 2.1 (stereo SFX, prompt optional) and Seed Audio 1.5 video dubbing (video plus optional voice references)."
       ],
       "related": [
         "reference-kinds",
@@ -872,7 +882,8 @@
       ],
       "notes": [
         "A new attempt after a failed paid request can make another provider call. Check Tasks before retrying.",
-        "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved."
+        "System labels follow the selected interface language; model IDs, API values, and prompt text are preserved.",
+        "Demo mode has no provider charges, so estimated price badges are hidden until a real generation route is available."
       ],
       "related": [
         "models",
@@ -956,7 +967,8 @@
         "Pending cards keep the selected model and references attached to the job until completion or cancellation.",
         "System labels follow the selected interface language; saved results and task state remain unchanged.",
         "Cached team settings and advisory prompt guides reload automatically after restart and clear cleanly on sign-out.",
-        "Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed."
+        "Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed.",
+        "Task cards can be matched by their local or server job identifier, so a result can replace its existing pending card after reconnect."
       ]
     },
     {
@@ -1294,7 +1306,8 @@
         "restore-generation"
       ],
       "notes": [
-        "System labels follow the selected interface language; edit operations preserve the source content."
+        "System labels follow the selected interface language; edit operations preserve the source content.",
+        "Comparison reads the chosen source cards and leaves those cards unchanged."
       ]
     },
     {
@@ -1474,7 +1487,8 @@
         "The Board map moves your view while keeping the current selection.",
         "System labels follow the selected interface language; board names, prompts, and generated content keep their original language.",
         "Inward corners collapse a panel; outward corners expand it. Fit view and Resize have separate arrows. Restore recovers content; Retry or Refresh tries again.",
-        "The top bar keeps Tasks, Balance, theme, Help, Export, and Settings together; narrow windows move secondary controls into More."
+        "The top bar keeps Tasks, Balance, theme, Help, Export, and Settings together; narrow windows move secondary controls into More.",
+        "Press Escape to close an open Canvas context menu and return keyboard focus to the control that opened it."
       ],
       "shortcuts": [
         {
@@ -1624,7 +1638,8 @@
       ],
       "notes": [
         "Changing the language does not reload or remount the board.",
-        "If browser storage is blocked, the current window still switches language until it closes."
+        "If browser storage is blocked, the current window still switches language until it closes.",
+        "Recovery and demo status notices use the selected language while saved boards and prompts stay unchanged."
       ],
       "related": [
         "settings-provider",
@@ -1745,7 +1760,8 @@
       "notes": [
         "LAN access exposes the local app to devices on that network. It does not include This edition administration.",
         "When Tablet access is off, tablet sign-in is blocked even at its localhost address. The desktop app remains available.",
-        "The tablet uses the same device language preference; board content and access settings remain unchanged."
+        "The tablet uses the same device language preference; board content and access settings remain unchanged.",
+        "The tablet board remains available while generation admission is blocked by a recovery warning. Keep the local data folder intact."
       ],
       "related": [
         "settings-local",
@@ -1780,7 +1796,8 @@
       ],
       "notes": [
         "A tablet or another browser counts as another device: it asks before the board moves.",
-        "After the board moves, Undo starts fresh, and the typed prompt stays in the tab where you typed it."
+        "After the board moves, Undo starts fresh, and the typed prompt stays in the tab where you typed it.",
+        "Your selected generation tab (including Audio) and model choice persist across page reloads."
       ],
       "related": [
         "tablet-lan",
@@ -1831,7 +1848,8 @@
         "Use Play or Pause below a media preview. Drag Seek to jump; Mute and Volume change its sound.",
         "Clip editing keeps a large preview and one timeline. Crop values move beside the video in landscape and collapse on narrow screens.",
         "Tap a name to visit their cursor or Follow to move with their view. A pan, pinch or zoom stops following.",
-        "The tablet uses the same device language preference; board content and access settings remain unchanged."
+        "The tablet uses the same device language preference; board content and access settings remain unchanged.",
+        "Tablet login and canvas screens share the updated brand header and reference-filtered audio and video prompt controls."
       ],
       "shortcuts": [
         {
@@ -1865,6 +1883,7 @@
       "keywords": [
         "mcp",
         "model context protocol",
+        "antigravity",
         "claude desktop",
         "cursor",
         "external ai",
@@ -1879,7 +1898,7 @@
         },
         {
           "title": "Copy the HTTP URL or JSON config",
-          "body": "Choose Cursor / HTTP or Antigravity to copy the Streamable HTTP endpoint and config, or choose Claude Desktop (stdio) to copy the JSON snippet using the local bridge.",
+          "body": "Choose Cursor / HTTP or Antigravity (HTTP) for a direct Streamable HTTP endpoint, or choose Antigravity (stdio) or Claude Desktop (stdio) to copy the auto-port local bridge config.",
           "image": "/help/mcp-server-2.svg",
           "alt": "MCP connection format switcher showing the HTTP endpoint and stdio JSON configuration"
         },
@@ -1898,7 +1917,9 @@
         "Idle MCP sessions expire automatically after 1 hour, and you can reset all active sessions anytime via Disconnect all in Settings → MCP.",
         "Settings → MCP is available on the desktop app only; LAN tablet browsers still show live board changes made by external AI.",
         "Open boards automatically reconnect their live MCP event stream after sleep or transient disconnects and refresh uncached snapshots so external changes appear without reloading the tab.",
-        "If you move or upgrade a portable CanAI folder, copy the Claude Desktop (stdio) JSON snippet again so the script path stays current."
+        "The stdio bridge (used by Antigravity (stdio) and Claude Desktop) connects directly over loopback 127.0.0.1 and automatically tracks CanAI's active port when port 8787 is busy and CanAI switches to a fallback port such as 8788.",
+        "If you move or upgrade a portable CanAI folder, copy the Antigravity (stdio) or Claude Desktop (stdio) JSON snippet again so the script path stays current.",
+        "HTTP requests to /mcp require the local Bearer token shown in Settings → MCP; the stdio bridge loads it automatically from runtime-control.json."
       ],
       "related": [
         "settings-local",
@@ -1934,19 +1955,20 @@
           "alt": "Recover after a restart: Use Retry deliberately"
         },
         {
-          "title": "Review a recovered backup",
-          "body": "Seeing Recovered data needs review? Keep a copy of the whole app folder. Compare boards and Tasks before retrying; repair missing work before resuming cleanup.",
+          "title": "Review a recovery warning",
+          "body": "A restored-backup warning asks you to compare boards and Tasks. If the task queue cannot be safely read, new generations stay blocked. Keep a copy of the whole app folder and ask for help before retrying.",
           "image": "/help/recovery-4.svg",
-          "alt": "Recovered data warning with known requests resumed and uncertain requests held for review"
+          "alt": "Recovery status explains whether a backup was restored or new generations are blocked"
         }
       ],
       "notes": [
         "A cancelled job does not resume. Keep the app folder intact so saved boards and tasks remain available.",
-        "If both the main state file and its backup are unreadable, CanAI stops with a recovery message instead of replacing your data with an empty state.",
-        "Desktop and tablet errors use English. Your board names, prompts, and content keep their original language. An unfamiliar server error points to Diagnostics.",
+        "If both the main state file and its backup are unreadable, CanAI keeps the app available and blocks new generations instead of replacing your data with an empty state.",
+        "Board names, prompts, and content keep their original language. An unfamiliar server error points to Diagnostics.",
         "System labels follow the selected interface language; saved results and task state remain unchanged.",
         "Cached team settings and advisory prompt guides reload automatically after restart and clear cleanly on sign-out.",
-        "Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed."
+        "Team-server item links hand off directly to your open desktop tab over loopback when CanAI is running, and fall back cleanly when the app is closed.",
+        "Optional-prompt media jobs (such as video-to-SFX) restore with their reference parameters intact."
       ],
       "related": [
         "pending-jobs",

@@ -24,24 +24,24 @@ export function AssistantPackageQuality({projectId,conversationId,messageId,revi
   return <section aria-label={t('Package quality')}>
     <h4>{t('Package quality')}</h4>
     <p>{t('Local checks verify image sizes, captions, canvas links, manifest and ZIP before Apply.')}</p>
-    <button className="ui-btn quiet" disabled={busy||!view?.canCheck} onClick={()=>void run('local')}>{t('Check package locally')}</button>
+    <button type="button" className="ui-btn quiet" disabled={busy||!view?.canCheck} onClick={()=>void run('local')}>{t('Check package locally')}</button>
     {view?.local&&<div role="status"><strong>{t(!view.local.current?'Package changed: check again':view.local.passed?'Local package checks passed':'Local package checks failed')}</strong><ul>{view.local.checks.map((check,index)=><li key={index}>{check.passed?'✓':'!'} {t(check.name)}{check.message&&' · '+check.message}</li>)}</ul></div>}
     {view?.canCheck&&!managed&&<>
       <label>{t('Quality brief')}<textarea aria-label={t('Quality brief')} value={requirements} maxLength={4000} disabled={busy||Boolean(view.pendingRequestId)} onChange={event=>{setRequirements(event.target.value);setQuote(undefined)}}/></label>
       <p>{t('Visual review sends the original and proposal to the assistant model. It is a separate paid request; findings do not change files.')}</p>
-      <button className="ui-btn quiet" disabled={busy||Boolean(view.pendingRequestId)} onClick={()=>void run('quote')}>{t('Estimate visual review')}</button>
+      <button type="button" className="ui-btn quiet" disabled={busy||Boolean(view.pendingRequestId)} onClick={()=>void run('quote')}>{t('Estimate visual review')}</button>
       {quote&&<div role="group" aria-label={t('Visual review price')}>
         <p>{quote.modelName} · {t('New checks: {0}; saved reports reused: {1}',{0:quote.newCalls,1:quote.reused})} · {t('Images sent: {0}',{0:quote.images})} · {t('Estimated cost: ${0}',{0:quote.estimatedCostUsd.toFixed(4)})}</p>
-        <button className="ui-btn" disabled={busy||Boolean(view.pendingRequestId)} onClick={()=>void run('start')}>{t('Confirm visual review')}</button>
-        <button className="ui-btn quiet" disabled={busy} onClick={()=>setQuote(undefined)}>{t('Cancel')}</button>
+        <button type="button" className="ui-btn" disabled={busy||Boolean(view.pendingRequestId)} onClick={()=>void run('start')}>{t('Confirm visual review')}</button>
+        <button type="button" className="ui-btn quiet" disabled={busy} onClick={()=>setQuote(undefined)}>{t('Cancel')}</button>
       </div>}
     </>}
-    {view?.pendingRequestId&&<p role="status">{t('Visual check saved. Recovery uses the same provider request; an uncertain submission is never repeated.')} <button className="ui-btn quiet" disabled={busy} onClick={()=>void run('resume')}>{t('Resume visual review')}</button></p>}
+    {view?.pendingRequestId&&<p role="status">{t('Visual check saved. Recovery uses the same provider request; an uncertain submission is never repeated.')} <button type="button" className="ui-btn quiet" disabled={busy} onClick={()=>void run('resume')}>{t('Resume visual review')}</button></p>}
     {(error||view?.pendingError)&&<p role="alert">{error||view?.pendingError}</p>}
     {briefChanged&&<p role="status">{t('Quality brief changed: request a new visual review')}</p>}
     <ul>{!briefChanged&&view?.reports.map(report=><li key={report.key||report.itemId+report.format}>
       <strong>{report.name} · {report.format}</strong> · {t(report.result?.status==='pass'?'Visual review passed':report.result?'Visual findings':report.error?'Visual report unavailable':'Not visually checked')}
-      {report.result&&<><p>{report.result.summary}</p><ul>{report.result.issues.map((issue,index)=><li key={index}><p>{issue.observation}</p><p>{issue.feedback}</p>{view.canCheck&&<button className="ui-btn quiet" disabled={busy||Boolean(view.pendingRequestId)} onClick={()=>onRefine(report.itemId,issue.feedback)}>{t('Use finding as material feedback')}</button>}</li>)}</ul></>}
+      {report.result&&<><p>{report.result.summary}</p><ul>{report.result.issues.map((issue,index)=><li key={index}><p>{issue.observation}</p><p>{issue.feedback}</p>{view.canCheck&&<button type="button" className="ui-btn quiet" disabled={busy||Boolean(view.pendingRequestId)} onClick={()=>onRefine(report.itemId,issue.feedback)}>{t('Use finding as material feedback')}</button>}</li>)}</ul></>}
       {report.error&&<p role="alert">{report.error}</p>}
     </li>)}</ul>
     {view&&view.history.length>0&&<details><summary>{t('Quality history')}</summary><ol>{view.history.map(entry=><li key={entry.requestId}>{new Date(entry.at).toLocaleString()} · {entry.modelName} · {t(entry.status==='done'?'Done':entry.status==='outdated'?'Outdated':entry.status==='uncertain'?'Provider outcome uncertain':entry.status==='error'?'Failed':'In progress')} · {t('New checks: {0}; saved reports reused: {1}',{0:entry.checks,1:entry.reused})}<p><code>{entry.requestId}</code>{entry.error&&' · '+entry.error}</p></li>)}</ol></details>}

@@ -130,7 +130,7 @@ export function AssistantPresetEditor({
             <h2 id={titleId}>{preset ? t('Assistant') : t('New assistant')}</h2>
             <p>{t('Instructions, model, and documents. Activate the assistant from its row.')}</p>
           </div>
-          <button className="app-dialog-close" disabled={busy} onClick={onClose} aria-label={t('Close')}>
+          <button type="button" className="app-dialog-close" disabled={busy} onClick={onClose} aria-label={t('Close')}>
             <IconClose size={16} />
           </button>
         </header>
@@ -206,12 +206,12 @@ export function AssistantPresetEditor({
         </button>
 
         <div className="assistant-actions">
-          <button className="generate" disabled={busy || !name.trim()} onClick={() => void submit()}>
+          <button type="button" className="generate" disabled={busy || !name.trim()} onClick={() => void submit()}>
             {busy ? t('Saving…') : t('Save')}
           </button>
-          <button className="editor-close" disabled={busy} onClick={onClose}>{t('Cancel')}</button>
+          <button type="button" className="editor-close" disabled={busy} onClick={onClose}>{t('Cancel')}</button>
           {id && (
-            <button
+            <button type="button"
               className="editor-close assistant-delete"
               disabled={busy}
               onClick={async () => {

@@ -69,8 +69,27 @@ jobs:
       - name: Install zsh for launcher checks
         if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends zsh
+      - name: Full dependency audits
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          npm audit --audit-level=high
+          npm --prefix client audit --audit-level=high
+          npm --prefix server audit --audit-level=high
+      - name: Full dependency audits (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm audit --audit-level=high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix client audit --audit-level=high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --prefix server audit --audit-level=high
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Type checks
         run: npm run check
+      - name: Check pinned model catalog
+        run: npm run catalog:check
       - name: Help coverage (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -93,9 +112,59 @@ jobs:
           }
       - name: Tests
         run: npm test
+      - name: Local relay tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/canai-relay-venv"
+          "$RUNNER_TEMP/canai-relay-venv/bin/python" -m pip install --require-hashes -r relay/requirements.txt
+          PYTHONPATH=relay "$RUNNER_TEMP/canai-relay-venv/bin/python" -m unittest discover -s relay/tests -v
       - name: Client build
         run: npm run build
-      - name: Dependency audits
+      - name: Windows package and backup-exclusion smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $marker = 'ci-fixture-x7'
+          $backup = Join-Path $PWD "server/data-до-переноса-$marker"
+          $envBackup = Join-Path $PWD "server/.env-до-переноса-$marker"
+          New-Item -ItemType Directory -Force (Join-Path $backup 'projects') | Out-Null
+          Set-Content -LiteralPath (Join-Path $backup 'projects/marker.txt') 'fixture-board-canary-q4' -Encoding UTF8
+          Set-Content -LiteralPath $envBackup 'fixture-env-canary-r9' -Encoding UTF8
+          try {
+            & ./make-dist.ps1
+            if ($LASTEXITCODE -ne 0) { throw "make-dist.ps1 failed with exit code $LASTEXITCODE" }
+            $zip = Get-ChildItem dist-package -Filter 'CanAI-*.zip' | Select-Object -First 1
+            if (-not $zip) { throw 'Windows package ZIP was not created' }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+            try {
+              $entries = @($archive.Entries)
+              $names = @($entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+              if ($names | Where-Object { $_ -match 'data-до-переноса-ci-fixture-x7|\.env-до-переноса-ci-fixture-x7' }) {
+                throw 'Synthetic migration backup path is present in buyer ZIP'
+              }
+              foreach ($entry in $entries) {
+                if ($entry.Length -gt 2097152) { continue }
+                $reader = [IO.StreamReader]::new($entry.Open())
+                try { $contents = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                if ($contents.Contains('fixture-board-canary-q4') -or $contents.Contains('fixture-env-canary-r9')) {
+                  throw "Synthetic migration canary is present in ZIP entry $($entry.FullName)"
+                }
+              }
+            } finally { $archive.Dispose() }
+            $unpacked = Join-Path $env:RUNNER_TEMP ("canai-windows-buyer-smoke-" + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force $unpacked | Out-Null
+            Expand-Archive -LiteralPath $zip.FullName -DestinationPath $unpacked -Force
+            $buyer = Get-ChildItem $unpacked -Directory | Select-Object -First 1
+            if (-not $buyer) { throw 'Buyer ZIP extracted no package directory' }
+            node scripts/smoke-distribution.mjs $buyer.FullName --platform windows
+            if ($LASTEXITCODE -ne 0) { throw "Windows buyer smoke failed with exit code $LASTEXITCODE" }
+          } finally {
+            Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $envBackup -Force -ErrorAction SilentlyContinue
+          }
+      - name: Runtime dependency audits
         run: |
           npm audit --omit=dev --audit-level=high
           npm --prefix server audit --omit=dev --audit-level=high

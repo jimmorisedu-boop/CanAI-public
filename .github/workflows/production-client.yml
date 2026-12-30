@@ -56,6 +56,7 @@ jobs:
           npm --prefix client ci --no-fund --no-audit
       - name: Check, test, and build
         run: |
+          npm run catalog:check
           npm run check
           npm test
           npm run build
@@ -141,6 +142,7 @@ jobs:
           npm --prefix client ci --no-fund --no-audit
       - name: Check, test, and build
         run: |
+          npm run catalog:check
           npm run check
           npm test
           npm run build
@@ -180,6 +182,8 @@ jobs:
         with:
           path: runtime/media-tools
           key: ${{ steps.media-cache.outputs.cache-primary-key }}
+      - name: Run complete macOS audit
+        run: npm run audit:macos
       - name: Build the macOS release ZIP
         run: zsh make-dist.sh
       - name: Smoke-test start, stop, and restart

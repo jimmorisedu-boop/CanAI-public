@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api } from '../../api'
+import { t } from '../../i18n/index.js'
 import { announce } from '../../ui/announce'
 import { subscribeOnboardingSuccess } from './onboardingEvents'
 import {
@@ -92,7 +93,7 @@ export function createOnboardingStore(deps: OnboardingStoreDeps): OnboardingStor
       } catch {
         if (!failureNotified) {
           failureNotified = true
-          deps.announce(SAVE_ERROR, 'assertive')
+          deps.announce(t(SAVE_ERROR), 'assertive')
           deps.notifyOffline()
         }
         if (entry.failures >= RETRY_DELAYS_MS.length) return
@@ -197,7 +198,13 @@ export function createOnboardingStore(deps: OnboardingStoreDeps): OnboardingStor
     complete(id) {
       if (!snapshot.document) return parkStep(id, 'done')
       if (snapshot.document.steps[id] !== 'pending') return flush(activeFlush !== null)
-      return queuePatch({ step: { id, state: 'done' } })
+      const collapseAfterFirstResult = id === 'first-generation' && snapshot.document.view === 'expanded'
+      const stepSave = queuePatch({ step: { id, state: 'done' } })
+      // Первая картинка появляется под этой панелью. После первого результата
+      // освобождаем место, сохраняя компактный доступ к остальным шагам.
+      // Пользователь после этого может сам снова развернуть обучение.
+      const viewSave = collapseAfterFirstResult ? queuePatch({ view: 'collapsed' }) : Promise.resolve()
+      return Promise.all([stepSave, viewSave]).then(() => {})
     },
     skip(id) {
       if (!snapshot.document) return parkStep(id, 'skipped')
@@ -221,7 +228,7 @@ const browserDeps: OnboardingStoreDeps = {
   announce: (message, priority) => announce(message, priority),
   notifyOffline: () => notify({
     kind: 'error',
-    message: OFFLINE_MESSAGE,
+    message: t(OFFLINE_MESSAGE),
     replaceKey: 'onboarding-save',
   }),
 }

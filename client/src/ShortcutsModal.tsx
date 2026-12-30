@@ -30,7 +30,11 @@ export function OnboardingHelpSection({
       <h3 id="onboarding-help-title">{t('First steps')}</h3>
       <p>{t('A short, optional tour of the board.')}</p>
       <div className="onboarding-actions">
-        {canShow && <button className="onboarding-help-action" type="button" onClick={onShow}>{t('Open first steps')}</button>}
+        {canShow ? (
+          <button className="onboarding-help-action" type="button" onClick={onShow}>{t('Open first steps')}</button>
+        ) : !editorMounted ? (
+          <p className="onboarding-help-note">{t('Open a board to start the guided tour.')}</p>
+        ) : null}
       </div>
     </section>
   )
@@ -226,7 +230,7 @@ export function ShortcutsModal({
           >
             {t('Report a problem')}
           </button>
-          <button className="editor-close" onClick={onClose}>{t('Close (Esc)')}</button>
+          <button type="button" className="editor-close" onClick={onClose}>{t('Close (Esc)')}</button>
         </div>
       </div>
     </div>

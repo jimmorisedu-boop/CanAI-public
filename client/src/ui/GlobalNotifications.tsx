@@ -90,7 +90,7 @@ export function GlobalNotifications() {
           >
             <span>{toast.message}</span>
             {toast.action && (
-              <button
+              <button type="button"
                 className="global-toast-action"
                 title={toast.action.label}
                 onClick={() => {
@@ -102,7 +102,7 @@ export function GlobalNotifications() {
               </button>
             )}
             {staysUntilClosed && (
-              <button
+              <button type="button"
                 className="global-toast-close"
                 aria-label={t('Close')}
                 onClick={() => removeToast(toast.id)}

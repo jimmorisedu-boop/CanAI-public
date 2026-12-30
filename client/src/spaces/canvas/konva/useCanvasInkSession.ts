@@ -92,6 +92,10 @@ export function useCanvasInkSession({
     setInkVisible((prev) => !prev)
   }, [])
 
+  const showInk = useCallback(() => {
+    setInkVisible(true)
+  }, [])
+
   const cancelActivePointer = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current)
@@ -283,6 +287,7 @@ export function useCanvasInkSession({
     setDrawMode,
     inkVisible,
     toggleInkVisible,
+    showInk,
     color: currentPref.color,
     sizeIndex: currentPref.sizeIndex,
     setColor: setActiveColor,

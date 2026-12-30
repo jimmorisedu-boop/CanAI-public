@@ -73,26 +73,30 @@ rounded:
 # Public design guide
 
 This guide is the public version of CanAI's design contract. The local app is a
-content-generation studio built around a Canvas, a Library, Assistant, Agents,
-and a Workflow/Macro editor. Product behavior, storage formats, accessibility,
+content-generation studio built around a Canvas, Assets, Assistant, and a
+Workflow/Macro editor. Product behavior, storage formats, accessibility,
 and security take priority over visual simplification. Keep this guide in sync
-with the semantic tokens in `client/src/styles/tokens.css` and the shared
-control rules in `client/src/styles/controls.css`.
+with the semantic tokens in `client/src/styles/tokens.css`, the studio layer
+in `client/src/styles/stageshow-design.css`, and the shared control rules in
+`client/src/styles/controls.css`.
 
 ## Product language and color
 
-CanAI uses a restrained Graphite + Vermilion palette. Neutral graphite surfaces
-carry the interface; Vermilion marks the primary action, current selection, and
-active state. In the light theme use `#f6f7f8` for the background, white
-surfaces, and `#17181a` ink. The dark theme uses `#0e0f12` and `#1d1f24`, never
-absolute black. Secondary text and placeholders must meet WCAG AA contrast.
+CanAI uses a restrained Graphite + Vermilion palette. Base tokens live in
+`tokens.css`; the studio layer (`client/src/styles/stageshow-design.css`)
+applies the current light and dark studio surfaces:
 
-Use `#d33f21` for the main accent and white text on it only when contrast is at
-least 4.5:1. Use `#b83a20` for accent text on light surfaces. Success is
-`#157f4e`, warning text is `#8a5a12`, and light-theme danger is `#c62a1c`.
-Dark-theme danger text uses `#ff6b50`; danger fills use `#c62a1c` in both
-themes so white labels remain readable. Shadows stay neutral and do not glow
-with a color.
+- Light studio: `--bg: #eef1f3`, `--surface: #ffffff`, `--text: #1c2730`,
+  `--accent: #c13f2b`, `--accent-text: #a73322`.
+- Dark studio: `--bg: #111518` (never absolute black), `--surface: #1e2429`,
+  `--text: #f0f3f5`, `--accent: #c94732`, `--accent-text: #ff9d88`.
+- Studio radii: panel `14px`, control `8px`, compact `6px`, pill `999px`.
+
+Secondary text and placeholders must meet WCAG AA contrast. White labels on
+primary accent fills maintain at least 4.5:1 contrast. Success is `#157f4e`,
+warning text is `#8a5a12`, and light-theme danger is `#c62a1c`. Dark-theme
+danger text uses `#ff6b50`; danger fills use `#c62a1c` in both themes so white
+labels remain readable. Shadows stay neutral and do not glow with a color.
 
 ## Type, spacing, and controls
 
@@ -113,7 +117,9 @@ Controls use one shared geometry contract:
 
 - `--control-h-compact`, `--control-h-standard`, and `--control-h-emphasis` are
   32px, 36px, and 44px;
-- panel, control, compact, and pill radii are 16px, 10px, 8px, and 999px;
+- studio panel, control, compact, and pill radii are 14px, 8px, 6px, and 999px
+  (base `tokens.css` defaults remain 16px, 10px, 8px, and 999px before the
+  `stageshow-design.css` studio layer);
 - one-line native controls use `inline-flex`, center their contents, and keep
   `line-height: 1` with no vertical padding growth;
 - labels, icons, and values align to the control's center; stacked controls opt

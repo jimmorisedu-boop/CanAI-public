@@ -1,12 +1,15 @@
 import path from 'node:path'
 import { Router, type Response } from 'express'
 import { asyncHandler } from './asyncHandler.js'
+import { safeServerError } from './apiError.js'
+import { requireObjectBody } from './requestValidation.js'
 import { buildInfo } from './buildInfo.js'
 import { componentInventory } from './components.js'
 import { config } from './config.js'
 import { DesktopUpdateError, type DesktopUpdateService } from './desktopUpdate.js'
 import { hasPendingDurableRecovery } from './durableJsonRecovery.js'
 import { generationGate } from './generationGate.js'
+import { getJobsRecoveryStatus } from './jobs.js'
 import type { LifecycleManager } from './lifecycle.js'
 import { onboarding } from './onboarding.js'
 import { listProjects } from './projects.js'
@@ -25,7 +28,7 @@ function updateErrorResponse(res: Response, error: unknown): void {
     res.status(error.status).json({ error: error.message, code: error.code })
     return
   }
-  res.status(500).json({ error: error instanceof Error ? error.message : 'Desktop update failed', code: 'update-error' })
+  safeServerError(res, error, 'Desktop update failed', 'update-error', 'desktop-update')
 }
 
 export function createSystemRoutes(deps: SystemRouteDeps): Router {
@@ -48,6 +51,7 @@ export function createSystemRoutes(deps: SystemRouteDeps): Router {
     res.json({
       falConfigured: Boolean(config.falKey),
       recoveryNeedsReview: await hasPendingDurableRecovery(path.dirname(config.projectFile)),
+      jobsRecovery: { state: getJobsRecoveryStatus().state },
       ...(await editionStatusFields()),
       mockMode: config.mockMode,
       serverFingerprint: config.serverFingerprint,
@@ -77,7 +81,7 @@ export function createSystemRoutes(deps: SystemRouteDeps): Router {
     try { res.json(await desktopUpdates.check()) } catch (error) { updateErrorResponse(res, error) }
   }))
 
-  router.post('/desktop-updates/prepare', (req, res) => {
+  router.post('/desktop-updates/prepare', requireObjectBody('Invalid desktop update payload'), (req, res) => {
     const desktopUpdates = deps.getDesktopUpdates()
     if (!desktopUpdates) return res.status(503).json({ error: 'Desktop updater still not ready', code: 'not-ready' })
     try {
@@ -86,7 +90,7 @@ export function createSystemRoutes(deps: SystemRouteDeps): Router {
     } catch (error) { updateErrorResponse(res, error) }
   })
 
-  router.post('/desktop-updates/apply', asyncHandler(async (req, res) => {
+  router.post('/desktop-updates/apply', requireObjectBody('Invalid desktop update payload'), asyncHandler(async (req, res) => {
     const desktopUpdates = deps.getDesktopUpdates()
     if (!desktopUpdates) return res.status(503).json({ error: 'Desktop updater still not ready', code: 'not-ready' })
     const jobId = typeof req.body?.jobId === 'string' ? req.body.jobId : ''
@@ -116,7 +120,7 @@ export function createSystemRoutes(deps: SystemRouteDeps): Router {
     }
   }))
 
-  router.patch('/onboarding', asyncHandler(async (req, res) => {
+  router.patch('/onboarding', requireObjectBody('Invalid onboarding progress change'), asyncHandler(async (req, res) => {
     try {
       res.json({ onboarding: await onboarding.patch(req.body, (await listProjects()).length > 0) })
     } catch (error) {

@@ -9,8 +9,8 @@ The maintainer's repository roles are fixed:
 
 | Role | Local checkout | GitHub repository |
 | --- | --- | --- |
-| Development: features, fixes, and release preparation | `F:\Exp\CanAI` | `jimmorisedu-boop/CanAI` |
-| Production: verified source snapshots and release packages | `F:\Exp\CanAI-public` | `jimmorisedu-boop/CanAI-public` |
+| Development: features, fixes, and release preparation | `<authoring-checkout>` | `jimmorisedu-boop/CanAI` |
+| Production: verified source snapshots and release packages | `<public-checkout>` | `jimmorisedu-boop/CanAI-public` |
 
 The production repository contains the generated **local edition**. The word
 `public` in its name does not authorize a GitHub visibility change; verify the

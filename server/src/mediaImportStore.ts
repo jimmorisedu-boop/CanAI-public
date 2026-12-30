@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { retryJournalFileOperation } from './agents/journal-file-operation.js'
+import { retryJournalFileOperation } from './atomicFileOperation.js'
 import type { MediaImportTask, MediaImportStatus } from './mediaImportTypes.js'
 
 interface MediaImportDocument {

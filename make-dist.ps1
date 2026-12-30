@@ -91,7 +91,7 @@ foreach ($item in $include) {
     if (Test-Path $src -PathType Container) {
         # dist-tablet-cloud — планшетная страница ДЛЯ СЕРВЕРА КОМАНДЫ: её
         # раздаёт он сам, здесь она не открывается ничем и весит 28 МБ.
-        $copyArgs = @('/E', '/XD', 'node_modules', 'data', 'dist-package', '.git', 'dist-tablet-cloud', 'artifacts', '/XF', '.env', '*.env*')
+        $copyArgs = @('/E', '/XD', 'node_modules', 'data', 'data-до-переноса-*', 'dist-package', '.git', 'dist-tablet-cloud', 'artifacts', '/XF', '.env', '*.env*', '.env-до-переноса-*')
         if ($item -eq 'docs\agents') {
             $copyArgs += @('CLOUD.md', 'IMPLEMENTATION.md', 'ADAPTATION.md')
             if ($hasAuthoringProtocol) { $copyArgs += 'README.md' }
@@ -140,6 +140,10 @@ foreach ($page in @('client\dist\index.html', 'client\dist\tablet\tablet.html'))
 
 if (Test-Path (Join-Path $out 'server\.env')) { throw 'server secret leaked into package' }
 if (Test-Path (Join-Path $out 'server\data')) { throw 'personal data leaked into package' }
+$backupLeak = Get-ChildItem -LiteralPath $out -Force -Recurse | Where-Object {
+    $_.Name -like 'data-до-переноса-*' -or ($_.Name -like '.env-до-переноса-*' -and -not $_.PSIsContainer)
+} | Select-Object -First 1
+if ($backupLeak) { throw 'migration backup data leaked into package' }
 if (-not (Test-Path (Join-Path $out 'client\public\fonts\OFL.txt'))) { throw 'font license is missing' }
 if ((Get-Item (Join-Path $out 'THIRD-PARTY-LICENSES.txt')).Length -lt 10000) { throw 'third-party licenses are incomplete' }
 if (-not (Get-ChildItem (Join-Path $out 'licenses') -File -ErrorAction SilentlyContinue)) { throw 'licenses folder is missing or empty' }

@@ -63,7 +63,7 @@ test('Delete убирает карточку обрезки, а работа п�
 
   store.removeItems([crop!.id])
   assert.deepEqual(store.getPending(), [], 'карточка ушла с первого нажатия')
-  assert.equal(work.dropped(), true, 'работа знает, что от неё отказались')
+  assert.equal(work.dropped(), true, 'work learns that it was dismissed')
 
   await work.done({ url: '/media/crop.png', mime: 'image/png', width: 200, height: 100 }, 'обрезка')
   assert.deepEqual(store.getItems(), [], 'опоздавший результат карточку не воскрешает')

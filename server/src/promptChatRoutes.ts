@@ -3,6 +3,7 @@ import { config } from './config.js'
 import { GenerationContractError } from '../../packages/assistant-generation/contract.js'
 import { logError } from './log.js'
 import express, { Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import { CATALOG } from './catalog.js'
 import { PromptChatCommandError, PromptChatCommands } from './promptChatCommands.js'
 import {
@@ -34,6 +35,7 @@ import {
 import { agentHost, workspaceChatAgent } from './agents/runtime.js'
 import { AgentHostError } from './agents/host-shared.js'
 import { WorkspaceError } from './projectWorkspace.js'
+import { requireObjectBody } from './requestValidation.js'
 
 export const promptChatRouter = Router()
 
@@ -265,7 +267,7 @@ function sendError(res: express.Response, error: unknown): void {
     const status = error.code === 'PROMPT_CHAT_ACTIVE_RESPONSE'
       || error.code === 'PROMPT_CHAT_COST_CONFIRM_REQUIRED'
       ? 409
-      : error.code === 'PROMPT_CHAT_SHUTTING_DOWN'
+      : error.code === 'PROMPT_CHAT_SHUTTING_DOWN' || error.code === 'TABLET_DAILY_LIMIT_UNAVAILABLE'
         ? 503
       : error.code === 'PROMPT_CHAT_JOB_LIMIT' || error.code === 'TABLET_DAILY_LIMIT'
         ? 429
@@ -319,7 +321,7 @@ promptChatRouter.use(FROZEN_WORKSPACE_CHAT_PREFIXES, (_req, res) => {
   })
 })
 
-promptChatRouter.get('/prompt-chats', async (req, res) => {
+promptChatRouter.get('/prompt-chats', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   try {
@@ -328,9 +330,9 @@ promptChatRouter.get('/prompt-chats', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.patch('/prompt-chats/preferences', async (req, res) => {
+promptChatRouter.patch('/prompt-chats/preferences', requireObjectBody('Invalid preferences payload'), asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { boardMemoryEnabled } = (req.body ?? {}) as { boardMemoryEnabled?: unknown }
@@ -344,9 +346,9 @@ promptChatRouter.patch('/prompt-chats/preferences', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.post('/prompt-chats', async (req, res) => {
+promptChatRouter.post('/prompt-chats', requireObjectBody('Invalid conversation payload'), asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId } = (req.body ?? {}) as { requestId?: unknown }
@@ -357,9 +359,9 @@ promptChatRouter.post('/prompt-chats', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.get('/prompt-chats/trash', async (req, res) => {
+promptChatRouter.get('/prompt-chats/trash', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   try {
@@ -368,9 +370,9 @@ promptChatRouter.get('/prompt-chats/trash', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.get('/prompt-chats/:conversationId', async (req, res) => {
+promptChatRouter.get('/prompt-chats/:conversationId', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const before = typeof req.query.before === 'string' ? req.query.before : undefined
@@ -387,9 +389,9 @@ promptChatRouter.get('/prompt-chats/:conversationId', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.patch('/prompt-chats/:conversationId', async (req, res) => {
+promptChatRouter.patch('/prompt-chats/:conversationId', requireObjectBody('Invalid conversation update'), asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId, title, selectedModelId, draft } = (req.body ?? {}) as {
@@ -410,9 +412,9 @@ promptChatRouter.patch('/prompt-chats/:conversationId', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.post('/prompt-chats/:conversationId/activate', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/activate', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId } = (req.body ?? {}) as { requestId?: unknown }
@@ -423,7 +425,7 @@ promptChatRouter.post('/prompt-chats/:conversationId/activate', async (req, res)
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
 function projectPreparationInput(body: Record<string, unknown>): { enabled: boolean; contextHash?: string; projectMemoryEnabled?: boolean; folderContextEnabled?: boolean } {
   if ((body.projectContextEnabled !== undefined && typeof body.projectContextEnabled !== 'boolean')
@@ -453,7 +455,7 @@ function parseAssistantEffortField(value: unknown): 'low' | 'medium' | 'high' | 
   throw new PromptChatCommandError('Invalid effort', 'PROMPT_CHAT_INVALID')
 }
 
-promptChatRouter.post('/prompt-chats/:conversationId/estimate', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/estimate', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { text, attachments, boardMemoryEnabled, workspaceAgent, generationTarget, assistantMode: rawAssistantMode, effort: rawEffort } = (req.body ?? {}) as {
@@ -510,9 +512,9 @@ promptChatRouter.post('/prompt-chats/:conversationId/estimate', async (req, res)
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/messages', requireObjectBody('Invalid message payload'), asyncHandler(async (req, res) => {
   if (generationGate.shuttingDown) {
     return res.status(503).json({
       error: 'CanAI is shutting down — try again after restart',
@@ -521,18 +523,6 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
   }
   const projectId = await requireProject(req, res)
   if (!projectId) return
-  if (!generationAvailable()) {
-    return res.status(503).json({
-      error: generationUnavailableMessage(),
-      code: 'PROMPT_CHAT_GENERATION_UNAVAILABLE',
-    })
-  }
-  if (jobs.liveCount() >= MAX_LIVE_JOBS) {
-    return res.status(429).json({
-      error: 'Too many active generations — wait for the current ones to finish',
-      code: 'PROMPT_CHAT_JOB_LIMIT',
-    })
-  }
   const { requestId, text, attachments, confirmedCostUsd, boardMemoryEnabled, workspaceAgent, workspaceAgentQuoteId, assistantMode: rawAssistantMode, effort: rawEffort } = (req.body ?? {}) as {
     requestId?: unknown
     text?: unknown
@@ -562,6 +552,9 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
   if (workspaceAgent !== true && workspaceAgentQuoteId !== undefined) {
     return res.status(400).json({ error: 'Workspace assistant quote requires workspaceAgent', code: 'PROMPT_CHAT_INVALID' })
   }
+  if (req.body?.packageRefinement !== undefined && workspaceAgent !== true) {
+    return res.status(400).json({ error: 'Material revision requires project files mode', code: 'PROMPT_CHAT_INVALID' })
+  }
   let assistantMode: 'act' | 'plan' | undefined
   let effort: 'low' | 'medium' | 'high' | undefined
   try {
@@ -569,8 +562,17 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
     assistantMode = parseAssistantModeField(rawAssistantMode)
     effort = parseAssistantEffortField(rawEffort)
   } catch (error) { return sendError(res, error), undefined }
-  if (req.body?.packageRefinement !== undefined) {
-    return res.status(400).json({ error: 'Material revision requires project files mode', code: 'PROMPT_CHAT_INVALID' })
+  if (!generationAvailable()) {
+    return res.status(503).json({
+      error: generationUnavailableMessage(),
+      code: 'PROMPT_CHAT_GENERATION_UNAVAILABLE',
+    })
+  }
+  if (jobs.liveCount() >= MAX_LIVE_JOBS) {
+    return res.status(429).json({
+      error: 'Too many active generations — wait for the current ones to finish',
+      code: 'PROMPT_CHAT_JOB_LIMIT',
+    })
   }
   try {
     await ensureProjectChats(projectId)
@@ -578,7 +580,15 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
     const admitTurn = res.locals.remoteTablet === true
       ? async () => {
         if (config.mockMode || !config.falKey) return
-        const settings = await loadSettings().catch(() => null)
+        let settings
+        try {
+          settings = await loadSettings()
+        } catch {
+          throw new PromptChatCommandError(
+            'Could not verify daily tablet generation limit',
+            'TABLET_DAILY_LIMIT_UNAVAILABLE',
+          )
+        }
         const limit = settings?.tabletDailyGenerationLimit ?? 0
         if (limit > 0 && !(await takeLocalGenerationFromTablet(limit))) {
           throw new PromptChatCommandError(
@@ -605,11 +615,11 @@ promptChatRouter.post('/prompt-chats/:conversationId/messages', async (req, res)
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
 // Сценарий использует сообщение как вход для графа, но не должен отправлять
 // его в LLM отдельно. Всё равно фиксируем этот вход в истории диалога.
-promptChatRouter.post('/prompt-chats/:conversationId/history', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/history', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId, text, attachments } = (req.body ?? {}) as {
@@ -630,9 +640,9 @@ promptChatRouter.post('/prompt-chats/:conversationId/history', async (req, res) 
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.post('/prompt-chats/:conversationId/history/events', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/history/events', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId, messages } = (req.body ?? {}) as {
@@ -651,9 +661,9 @@ promptChatRouter.post('/prompt-chats/:conversationId/history/events', async (req
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.delete('/prompt-chats/:conversationId', async (req, res) => {
+promptChatRouter.delete('/prompt-chats/:conversationId', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId } = (req.body ?? {}) as { requestId?: unknown }
@@ -664,9 +674,9 @@ promptChatRouter.delete('/prompt-chats/:conversationId', async (req, res) => {
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.post('/prompt-chats/:conversationId/restore', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/restore', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId } = (req.body ?? {}) as { requestId?: unknown }
@@ -677,9 +687,9 @@ promptChatRouter.post('/prompt-chats/:conversationId/restore', async (req, res) 
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.delete('/prompt-chats/:conversationId/permanent', async (req, res) => {
+promptChatRouter.delete('/prompt-chats/:conversationId/permanent', asyncHandler(async (req, res) => {
   const projectId = await requireProject(req, res)
   if (!projectId) return
   const { requestId } = (req.body ?? {}) as { requestId?: unknown }
@@ -690,9 +700,9 @@ promptChatRouter.delete('/prompt-chats/:conversationId/permanent', async (req, r
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
-promptChatRouter.post('/prompt-chats/:conversationId/context/rebuild', async (req, res) => {
+promptChatRouter.post('/prompt-chats/:conversationId/context/rebuild', asyncHandler(async (req, res) => {
   if (generationGate.shuttingDown) {
     return res.status(503).json({
       error: 'CanAI is shutting down — try again after restart',
@@ -750,7 +760,7 @@ promptChatRouter.post('/prompt-chats/:conversationId/context/rebuild', async (re
   } catch (error) {
     sendError(res, error)
   }
-})
+}))
 
 // Старый singular API больше не пишет данные. Сам legacy-файл читается только
 // мигратором при первом обращении к plural V2 API.

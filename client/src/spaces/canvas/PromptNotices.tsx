@@ -1,6 +1,7 @@
 import React from 'react'
 import type { ProjectSource, ServerStatus } from '../../types'
 import { InlineNotice } from '../../ui/InlineNotice'
+import { LocalRecoveryNotice } from '../../ui/LocalRecoveryNotice'
 import { AUTO_DISMISS_MS } from '../../ui/noticeTiming'
 import { openSettings } from '../../settings/settingsBus'
 import { useT } from '../../i18n/context.js'
@@ -46,16 +47,29 @@ export function PromptNotices({
   const t = useT()
   return (
     <>
-      {projectSource !== 'cloud' && serverStatus && !serverStatus.falConfigured && !serverStatus.mockMode && (
+      {serverStatus?.jobsRecovery?.state === 'blocked' ? (
+        <InlineNotice
+          className="prompt-inline-notice"
+          tone="error"
+          title={t('Generation queue needs recovery')}
+          detail={t('Generation is temporarily blocked to protect existing results. Keep this app folder and ask for help before retrying.')}
+        />
+      ) : (
+        <LocalRecoveryNotice
+          needsReview={serverStatus?.recoveryNeedsReview || serverStatus?.jobsRecovery?.state === 'recovered-backup'}
+          className="prompt-inline-notice"
+        />
+      )}
+      {projectSource !== 'cloud' && serverStatus && (!serverStatus.falConfigured || serverStatus.mockMode) && (
         <InlineNotice
           className="prompt-inline-notice"
           tone={serverStatus.mockMode ? 'warning' : 'error'}
           title={serverStatus.mockMode ? t('Demo mode') : t('Generation unavailable')}
-          detail={serverStatus.mockMode ? t('These are test results; no AI generation was used.') : t('The fal.ai key is not configured.')}
-          action={{
+          detail={serverStatus.mockMode ? t('Test results only. No AI is called and there are no charges.') : t('The fal.ai key is not configured.')}
+          action={!serverStatus.mockMode ? {
             label: t('Open Settings'),
-            onClick: () => openSettings("Add a fal.ai key to enable real generations (no restart required).", 'generation'),
-          }}
+            onClick: () => openSettings(t('Add a fal.ai key to enable real generations (no restart required).'), 'generation'),
+          } : undefined}
         />
       )}
       {serverStatusReady && serverStatus === null && (
@@ -63,7 +77,7 @@ export function PromptNotices({
           className="prompt-inline-notice"
           tone="error"
           title={t('Server unavailable')}
-          detail={t('We check the connection automatically. If the server is closed, launch CanAI with “Run CanAI.bat”.')}
+          detail={t('We check the connection automatically. If the server is closed, launch CanAI with “Start CanAI.bat”.')}
         />
       )}
       {catalogEmpty && (catalogLoading || catalogError) && (

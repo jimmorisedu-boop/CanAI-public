@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api, isLocalServiceUnavailable, type ProjectMeta } from '../api'
+import { BrandMark } from '../ui/BrandMark'
 import { IconMenu, IconMoon, IconPin, IconPlus, IconSearch, IconSettings, IconSun, IconTrash, IconUpload, IconClose } from '../ui/icons'
 import { TrashModal } from './TrashModal'
 import { VersionsModal } from './VersionsModal'
@@ -13,7 +14,8 @@ import { importCanaiProject } from './canaiImport'
 import { GallerySortControl } from './GallerySortControl'
 import { projectKey } from './projectRef'
 import type { ProjectRef } from '../types'
-import { onSettingsSaved } from '../settings/settingsBus'
+import { onSettingsSaved, openSettings } from '../settings/settingsBus'
+import { canGenerate } from '../spaces/canvas/generationAvailability'
 import { isGalleryServiceUnavailable, type GalleryFailure } from './galleryAvailability'
 import { GalleryFailureState } from './GalleryFailureState'
 import { ProjectMenuAnchor } from './ProjectMenuAnchor'
@@ -40,6 +42,7 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
   const t = useT()
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null)
   const [failure, setFailure] = useState<GalleryFailure>(null)
+  const [keyMissing, setKeyMissing] = useState(false)
   const [recoveryNeedsReview, setRecoveryNeedsReview] = useState(false)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<GallerySort>('recent')
@@ -54,7 +57,10 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
   const searchRef = useRef<HTMLInputElement | null>(null)
   const reload = async () => {
     try { setProjects((await api.listProjects()).projects); setFailure(null) }
-    catch (cause) { setFailure(isLocalServiceUnavailable(cause) ? { kind: 'service-unavailable' } : { kind: 'load-error', message: cause instanceof Error ? cause.message : 'Could not load boards' }) }
+    catch (cause) {
+      setKeyMissing(false)
+      setFailure(isLocalServiceUnavailable(cause) ? { kind: 'service-unavailable' } : { kind: 'load-error', message: cause instanceof Error ? cause.message : 'Could not load boards' })
+    }
   }
   useEffect(() => { void reload() }, [])
   useEffect(() => onSettingsSaved(() => void reload()), [])
@@ -78,10 +84,16 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
     const checkRecovery = () => {
       void api.status()
         .then((status) => {
-          if (active) setRecoveryNeedsReview(status.recoveryNeedsReview === true)
+          if (active) {
+            setKeyMissing(!canGenerate(status))
+            setRecoveryNeedsReview(status.recoveryNeedsReview === true)
+          }
         })
         .catch(() => {
-          if (active) setRecoveryNeedsReview(false)
+          if (active) {
+            setKeyMissing(false)
+            setRecoveryNeedsReview(false)
+          }
         })
     }
     checkRecovery()
@@ -134,9 +146,21 @@ export function ProjectsScreen({ onOpen, onSettings, theme, setTheme }: { onOpen
     finally { setBusy(false) }
   }
   return <div className="gallery-view">
-    <header className="gallery-topbar"><span className="brand">CanAI</span><button type="button" className="tab settings-button icon-btn" title={t('Settings')} aria-label={t('Settings')} onClick={onSettings}><IconSettings size={18} aria-hidden="true" /></button><ShaderFxControl /><button type="button" className="tab icon-btn" title={t('Toggle theme')} aria-label={t('Toggle theme')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}</button></header>
+    <header className="gallery-topbar"><span className="brand"><BrandMark size={20} />CanAI</span><button type="button" className="tab settings-button icon-btn" title={t('Settings')} aria-label={t('Settings')} onClick={onSettings}><IconSettings size={18} aria-hidden="true" /></button><ShaderFxControl /><button type="button" className="tab icon-btn" title={t('Toggle theme')} aria-label={t('Toggle theme')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}</button></header>
     <div className="gallery-scroll"><GallerySeasonalBackdrop theme={theme} /><div className="gallery-inner"><h1 className="gallery-title">{t('Your boards')}</h1><p className="gallery-subtitle">{t('Pick up where you left off or start something new.')}</p>
       <LocalRecoveryNotice needsReview={recoveryNeedsReview} className="gallery-key-banner" onHelp={() => openHelp('recovery')} />
+      {keyMissing && (
+        <InlineNotice
+          className="gallery-key-banner"
+          tone="warning"
+          title={t('A fal.ai key is required to generate')}
+          detail={t('The key stays on this computer and is sent only to fal.ai. Boards, the canvas, and Trash work without it.')}
+          action={{
+            label: t('Add key'),
+            onClick: () => openSettings(t('Add your fal.ai key to enable generation. No restart required.'), 'generation'),
+          }}
+        />
+      )}
       {failure && <GalleryFailureState failure={failure} retrying={false} onRetry={() => void reload()} />}
       <div className="gallery-toolbar"><div className="gallery-toolbar-actions"><button type="button" className="gallery-new" disabled={busy || serviceUnavailable} onClick={() => void create()}><IconPlus size={18} weight="bold" />  {t('New board')}</button><button type="button" className="gallery-import" disabled={busy || serviceUnavailable} onClick={() => importRef.current?.click()}><IconUpload size={17} />  {t('Import')}</button><input ref={importRef} hidden type="file" accept=".canai,application/zip" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) importProject(file) }} /><button type="button" className="gallery-trash icon-tab" disabled={serviceUnavailable} onClick={() => setTrashOpen(true)}><IconTrash size={17} />  {t('Trash')}</button><div className="gallery-search"><IconSearch className="gallery-search-icon" size={17} /><input ref={searchRef} className="gallery-search-input" value={query} placeholder={t('Search boards')} aria-label={t('Search boards')} onChange={(event) => setQuery(event.target.value)} /></div></div><div className="gallery-toolbar-filters"><GallerySortControl value={sort} onChange={setSort} /></div></div>
       {!projects && !failure && <div className="gallery-empty">{t('Loading…')}</div>}{projects && list.length === 0 && <div className="gallery-empty">{query ? t('No boards match your search.') : t('No boards yet — create your first one.')}</div>}

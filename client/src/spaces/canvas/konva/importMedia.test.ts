@@ -94,10 +94,10 @@ function sandbox(readable: string[], hanging: string[] = []) {
     retry(index) {
       return operations[index](new AbortController().signal, () => {})
     },
-    importFiles(store, files, projectRef) {
+    importFiles(store, files, uploader) {
       pending.length = 0
       pending.push(...files.map(file => file.name))
-      return exports.importFilesAt(store, files, { x: 0, y: 0 }, {}, undefined, projectRef)
+      return exports.importFilesAt(store, files, { x: 0, y: 0 }, {}, undefined, undefined, uploader)
     },
   }
 }
@@ -129,6 +129,33 @@ test('целые файлы партии доезжают, битый назыв
   const [placed] = store.getItems()
   assert.equal(Math.round((placed.w / placed.h) * 100), 133, 'пропорции берутся у прочитанного кадра, а не у запасных 1024×768')
   assert.deepEqual(box.uploaded, ['кадр.png'])
+})
+
+
+test('12 локальных картинок сохраняют порядок и отменяются одним шагом', async () => {
+  const names = Array.from({ length: 12 }, (_, index) => `локальная-${index + 1}.png`)
+  const finish = new Map()
+  const box = sandbox(names)
+  const uploader = file => new Promise(resolve => {
+    finish.set(file.name, () => resolve({ src: `/media/${file.name}`, mime: 'image/png' }))
+  })
+  const store = new CanvasStore()
+  store.placeText('до импорта', { x: -1000, y: 0 })
+  const importing = box.importFiles(store, names.map(name => ({ name, type: 'image/png', size: 12 })), uploader)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(finish.size, names.length)
+  store.placeText('параллельная правка', { x: -800, y: 0 })
+  for (const name of [...names].reverse()) finish.get(name)()
+  await importing
+
+  assert.deepEqual(board(store).filter(name => name?.startsWith('локальная-')), names,
+    'порядок выбора не зависит от порядка ответов')
+  store.undo()
+  assert.deepEqual(store.getItems().filter(item => item.kind === 'text').map(item => item.text), ['до импорта', 'параллельная правка'],
+    'один undo убирает всю партию и сохраняет независимую правку')
+  store.redo()
+  assert.deepEqual(board(store).filter(name => name?.startsWith('локальная-')), names,
+    'один redo возвращает всю партию в исходном порядке')
 })
 
 test('measure и measureAudio завершаются по таймауту и освобождают media-ресурсы', async () => {

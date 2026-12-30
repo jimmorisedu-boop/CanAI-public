@@ -40,6 +40,7 @@ async function readMediaFile(src: string): Promise<{ buffer: Buffer; mime: strin
 export async function resolveRefs(
   refs: IncomingRef[],
   onProgress: (text: string) => void,
+  options?: { firstImageMaxPixels?: number },
 ): Promise<ResolvedRefs> {
   const imageUrls: string[] = []
   const videoUrls: string[] = []
@@ -48,6 +49,7 @@ export async function resolveRefs(
 
   const mediaRefs = refs.filter((r) => r.kind === 'image' || r.kind === 'video' || r.kind === 'audio')
   let uploaded = 0
+  let imageIndex = 0
 
   for (const ref of refs) {
     if (ref.kind === 'text' && ref.text) {
@@ -60,9 +62,16 @@ export async function resolveRefs(
     const { buffer, mime } = ref.src.startsWith('data:')
       ? dataUrlToBuffer(ref.src)
       : await readMediaFile(ref.src)
-    const upload = ref.kind === 'image'
-      ? await imageRefForModel(buffer, mime)
-      : { data: buffer, mime }
+    let upload: { data: Buffer; mime: string }
+    if (ref.kind === 'image') {
+      const cap = imageIndex === 0 && options?.firstImageMaxPixels
+        ? { maxPixels: options.firstImageMaxPixels }
+        : undefined
+      imageIndex++
+      upload = await imageRefForModel(buffer, mime, cap)
+    } else {
+      upload = { data: buffer, mime }
+    }
     const url = await uploadToFal(upload.data, upload.mime)
     if (ref.kind === 'video') videoUrls.push(url)
     else if (ref.kind === 'audio') audioUrls.push(url)

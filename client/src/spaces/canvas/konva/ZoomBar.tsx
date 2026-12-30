@@ -13,20 +13,20 @@ export function ZoomBar({ store, viewport }: { store: CanvasStore; viewport: { w
 
   return (
     <div className="zoom-bar">
-      <button className="icon-btn" title={t('Zoom out')} onClick={() => zoomStep(store, viewport, -1)}>
+      <button type="button" className="icon-btn" title={t('Zoom out')} onClick={() => zoomStep(store, viewport, -1)}>
         <IconMinus size={15} />
       </button>
       <span className="zoom-bar-pct" title={t('Current zoom')}>
         {pct}%
       </span>
-      <button className="icon-btn" title={t('Zoom in')} onClick={() => zoomStep(store, viewport, 1)}>
+      <button type="button" className="icon-btn" title={t('Zoom in')} onClick={() => zoomStep(store, viewport, 1)}>
         <IconPlus size={15} />
       </button>
       <span className="zoom-bar-sep" />
-      <button className="icon-btn" title={t('Show all (Shift+1)')} onClick={() => zoomToFit(store, viewport)}>
+      <button type="button" className="icon-btn" title={t('Show all (Shift+1)')} onClick={() => zoomToFit(store, viewport)}>
         <IconFit size={15} />
       </button>
-      <button title={t('100% zoom')} onClick={() => zoomTo100(store, viewport)}>
+      <button type="button" title={t('100% zoom')} onClick={() => zoomTo100(store, viewport)}>
         1:1
       </button>
     </div>

@@ -8,7 +8,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { config } from './config.js'
 import { downloadCandidates, isNetworkError } from './falCdn.js'
-import { downloadRemoteMedia, openSafeRemote, UploadTooLargeError } from './safeRemote.js'
+import { downloadRemoteMedia, openSafeRemote, UploadTooLargeError, type SafeRemoteDeps } from './safeRemote.js'
 import { mediaFileName, mediaWritePathIn, resolveMediaIn, resolveMediaInAsync } from './mediaLayout.js'
 
 export { UploadTooLargeError } from './safeRemote.js'
@@ -101,7 +101,11 @@ const MAX_BUFFER_REMOTE_BYTES = 64 * 1024 * 1024 // маски/превью — 
 const BUFFER_REMOTE_TIMEOUT_MS = 60_000
 
 /** Скачать HTTPS-URL в Buffer с SSRF-guard (без записи на диск). */
-export async function fetchSafeBuffer(url: string, maxBytes = MAX_BUFFER_REMOTE_BYTES): Promise<Buffer> {
+export async function fetchSafeBuffer(
+  url: string,
+  maxBytes = MAX_BUFFER_REMOTE_BYTES,
+  deps?: SafeRemoteDeps,
+): Promise<Buffer> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), BUFFER_REMOTE_TIMEOUT_MS)
   timer.unref()
@@ -109,13 +113,33 @@ export async function fetchSafeBuffer(url: string, maxBytes = MAX_BUFFER_REMOTE_
     const { response: res } = await openSafeRemote(url, {
       signal: controller.signal,
       timeoutMs: BUFFER_REMOTE_TIMEOUT_MS,
-    })
+    }, deps)
     if (!res.ok) throw new Error(`HTTP ${res.status} when download`)
-    const length = Number(res.headers.get('content-length') ?? 0)
-    if (Number.isFinite(length) && length > maxBytes) throw new UploadTooLargeError('file too large')
-    const arrayBuffer = await res.arrayBuffer()
-    if (arrayBuffer.byteLength > maxBytes) throw new UploadTooLargeError('file too large')
-    return Buffer.from(arrayBuffer)
+    const rawLength = res.headers.get('content-length')
+    const length = rawLength === null ? null : Number(rawLength)
+    if (length !== null && Number.isFinite(length) && length > maxBytes) {
+      await res.body?.cancel().catch(() => undefined)
+      throw new UploadTooLargeError('file too large')
+    }
+    if (!res.body) return Buffer.alloc(0)
+    const reader = res.body.getReader()
+    const chunks: Buffer[] = []
+    let received = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        received += value.byteLength
+        if (received > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          throw new UploadTooLargeError('file too large')
+        }
+        chunks.push(Buffer.from(value))
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    return Buffer.concat(chunks, received)
   } finally {
     clearTimeout(timer)
   }

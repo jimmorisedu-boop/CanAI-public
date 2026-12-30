@@ -38,6 +38,7 @@ Use Ctrl+Z to undo your latest Canvas edit. Press Ctrl+Shift+Z or Ctrl+Y to redo
 - System labels follow the selected interface language; board names, prompts, and generated content keep their original language.
 - Inward corners collapse a panel; outward corners expand it. Fit view and Resize have separate arrows. Restore recovers content; Retry or Refresh tries again.
 - The top bar keeps Tasks, Balance, theme, Help, Export, and Settings together; narrow windows move secondary controls into More.
+- Press Escape to close an open Canvas context menu and return keyboard focus to the control that opened it.
 
 ## Shortcuts
 

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import { Router, type Response } from 'express'
 import { asyncHandler } from './asyncHandler.js'
+import { isPlainObject, requireObjectBody } from './requestValidation.js'
 import { config } from './config.js'
 import { EditorPathError, resolveEditorTarget } from './editorTarget.js'
 import { isCookieMode } from './extractorCookies.js'
@@ -39,6 +40,9 @@ export function createSettingsRoutes(options: { onMcpDisabled?: () => void } = {
   }))
 
   router.post('/settings', asyncHandler(async (req, res) => {
+    if (req.body !== undefined && !isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid settings format', code: 'INVALID_BODY' })
+    }
     const { externalEditorPath, falKey, optimiseLargeImages, confirmCostAboveUsd, assistantModelId, assistantSystemPrompt, shareLanAccess, faceThreshold, extractorCookiesMode, extractorCookiesFile, tabletDailyGenerationLimit, tabletApproveDailyLimit, mcpEnabled, mcpAllowGeneration } = (req.body ?? {}) as {
       externalEditorPath?: unknown
       falKey?: unknown
@@ -58,7 +62,7 @@ export function createSettingsRoutes(options: { onMcpDisabled?: () => void } = {
     if (shareLanAccess !== undefined && typeof shareLanAccess !== 'boolean') {
       return res.status(400).json({ error: 'Invalid local-network access setting' })
     }
-    if (externalEditorPath !== null && typeof externalEditorPath !== 'string') {
+    if (externalEditorPath !== undefined && externalEditorPath !== null && typeof externalEditorPath !== 'string') {
       return res.status(400).json({ error: 'Invalid settings format' })
     }
     if (falKey !== undefined && falKey !== null && typeof falKey !== 'string') {
@@ -150,7 +154,9 @@ export function createSettingsRoutes(options: { onMcpDisabled?: () => void } = {
       const modelId = typeof assistantModelId === 'string' ? assistantModelId.trim() : currentSettings.assistantModelId || 'gemini'
       const systemPrompt = typeof assistantSystemPrompt === 'string' ? assistantSystemPrompt : currentSettings.assistantSystemPrompt || ''
       await saveSettings({
-        externalEditorPath: trimmed || null,
+        externalEditorPath: externalEditorPath === undefined
+          ? currentSettings.externalEditorPath ?? null
+          : trimmed || null,
         // Частичная отправка (например, только новый ключ) не должна сбрасывать
         // прежние значения — берём их из текущих настроек.
         optimiseLargeImages: typeof optimiseLargeImages === 'boolean' ? optimiseLargeImages : currentSettings.optimiseLargeImages === true,
@@ -213,7 +219,7 @@ export function createSettingsRoutes(options: { onMcpDisabled?: () => void } = {
   // открыт с планшетной двери, а лимит — это то, чем хозяин ограничивает
   // планшет. Дай сюда это поле — гость мог бы сам его снять или спрятать.
   // Лимит ставится только с компьютера, через POST /settings.
-  router.patch('/settings', asyncHandler(async (req, res) => {
+  router.patch('/settings', requireObjectBody('Invalid settings format'), asyncHandler(async (req, res) => {
     const { confirmCostAboveUsd, faceThreshold, optimiseLargeImages, assistantModelId } = (req.body ?? {}) as {
       confirmCostAboveUsd?: unknown
       faceThreshold?: unknown
@@ -264,7 +270,7 @@ export function createSettingsRoutes(options: { onMcpDisabled?: () => void } = {
     await browseFor('cookies', res)
   }))
 
-  router.post('/settings/editor/test', asyncHandler(async (req, res) => {
+  router.post('/settings/editor/test', requireObjectBody('Invalid editor test payload'), asyncHandler(async (req, res) => {
     const { path: editorPath } = (req.body ?? {}) as { path?: unknown }
     if (typeof editorPath !== 'string' || !editorPath.trim()) {
       return res.status(400).json({ error: 'Provide the application path' })

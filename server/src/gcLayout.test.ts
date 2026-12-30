@@ -4,6 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
+const decomposedName = 'cafe\u0301 unicode 19.png'
+
 // Уборка media после раскладки по папкам: она обязана ЗАХОДИТЬ в папки, иначе
 // бесхозные файлы копились бы там вечно, а раньше собирались в корне.
 //
@@ -16,11 +18,35 @@ async function prepare(): Promise<{ dataDir: string; media: string }> {
   await fs.mkdir(path.join(media, 'Свалка', 'картинки'), { recursive: true })
   await fs.mkdir(path.join(media, 'Свалка/видео'), { recursive: true })
 
-  // Имена реальных файлов всегда ASCII (uuid), и это важно: ссылки в JSON
-  // ищутся регэкспом по ASCII-именам.
+  // Имена ссылок сохраняются без ограничений на Unicode, пробелы и суффиксы.
   await fs.writeFile(path.join(media, 'Свалка/картинки', 'keep-me.png'), 'x')
   await fs.writeFile(path.join(media, 'Свалка/картинки', 'drop-me.png'), 'x')
   await fs.writeFile(path.join(media, 'Свалка/видео', 'drop-me.mp4'), 'x')
+  const referencedNames = [
+    'фото с пробелами.png',
+    'видео русский язык 2.webm',
+    'архивная версия 1.avif',
+    'корзина снимок 5.png',
+    'backup корзины 6.webp',
+    'job референс 7.png',
+    'job paid result 8.mp4',
+    'chat active 9.png',
+    'chat trash 10.webp',
+    'черновик workflow 11.png',
+    'макрос результат 12.png',
+    'edit session 13.png',
+    'импорт задача 14.mp4',
+    'encoded пробел 15.png',
+    'prose-reference.png',
+    'спец; + (v2)@путь!.jpg',
+    'результат с фрагментом 18.png',
+    decomposedName,
+    'jobs backup only 21.png',
+  ]
+  for (const name of referencedNames) await fs.writeFile(path.join(media, name), 'x')
+  await fs.writeFile(path.join(media, 'orphan unicode.png'), 'x')
+  await fs.writeFile(path.join(media, 'orphan encoded space.png'), 'x')
+  await fs.writeFile(path.join(media, 'outside-path.png'), 'x')
   // файл, оставшийся в корне с времён до раскладки
   await fs.writeFile(path.join(media, 'legacy-keep.png'), 'x')
 
@@ -38,9 +64,78 @@ async function prepare(): Promise<{ dataDir: string; media: string }> {
     items: [
       { id: 'a', kind: 'image', src: '/media/keep-me.png', x: 0, y: 0, w: 10, h: 10, rotation: 0 },
       { id: 'b', kind: 'image', src: '/media/legacy-keep.png', x: 0, y: 0, w: 10, h: 10, rotation: 0 },
+      { id: 'c', kind: 'image', src: '/media/фото с пробелами.png?v=123', x: 0, y: 0, w: 10, h: 10, rotation: 0 },
+      { id: 'd', kind: 'video', src: '/media/видео русский язык 2.webm', x: 0, y: 0, w: 10, h: 10, rotation: 0 },
     ],
     camera: { x: 0, y: 0, scale: 1 },
   }))
+
+  await fs.writeFile(path.join(dataDir, 'projects', projectId, 'project.json.bak'), JSON.stringify({
+    items: [{ src: '/media/архивная версия 1.avif' }],
+  }))
+  const backupsDir = path.join(dataDir, 'projects', projectId, 'backups')
+  await fs.mkdir(backupsDir, { recursive: true })
+  await fs.writeFile(path.join(backupsDir, 'project-2026-01-02T03-04-05-000Z.json'), JSON.stringify({
+    items: [{ src: '/media/архивная версия 1.avif' }],
+  }))
+
+  const trashProjectId = 'trashed-1'
+  const trashProjectDir = path.join(dataDir, 'trash', trashProjectId, 'project')
+  await fs.mkdir(path.join(trashProjectDir, 'backups'), { recursive: true })
+  await fs.writeFile(path.join(trashProjectDir, 'project.json'), JSON.stringify({
+    items: [{ src: '/media/корзина снимок 5.png' }],
+  }))
+  await fs.writeFile(path.join(trashProjectDir, 'backups', 'project-2026-01-02T03-04-05-000Z.json'), JSON.stringify({
+    items: [{ src: '/media/backup корзины 6.webp' }],
+  }))
+
+  const deepPayload = JSON.stringify({ src: '/media/deep nested valid 20.png' })
+  await fs.writeFile(path.join(media, 'deep nested valid 20.png'), 'x')
+  const deepJson = '['.repeat(1_000) + deepPayload + ']'.repeat(1_000)
+  const largeCollection: unknown[] = Array.from({ length: 160_000 }, () => 'unrelated metadata')
+  largeCollection.push({ src: '/media/large collection valid 22.png' })
+  await fs.writeFile(path.join(media, 'large collection valid 22.png'), 'x')
+  const jobsJson = JSON.stringify({
+    jobs: [{
+      refs: [
+        { kind: 'image', src: '/media/job референс 7.png' },
+        { kind: 'image', src: '/media/../outside-path.png' },
+      ],
+      result: { url: '/media/job paid result 8.mp4' },
+    }],
+    lookup: { '/media/ключ как имя 17.png?v=5': { used: true } },
+    largeCollection,
+  })
+  await fs.writeFile(path.join(dataDir, 'jobs.json'), `${jobsJson.slice(0, -1)},"deeplyNested":${deepJson}}`)
+  await fs.writeFile(path.join(media, 'ключ как имя 17.png'), 'x')
+  await fs.writeFile(path.join(dataDir, 'jobs.json.bak'), JSON.stringify({
+    jobs: [{ result: { url: '/media/jobs backup only 21.png' } }],
+  }))
+  await fs.mkdir(path.join(dataDir, 'prompt-chats', 'project-1', 'conversations', 'active', 'messages'), { recursive: true })
+  await fs.mkdir(path.join(dataDir, 'prompt-chats', 'project-1', 'conversations', 'deleted', 'messages'), { recursive: true })
+  await fs.writeFile(path.join(dataDir, 'prompt-chats', 'project-1', 'conversations', 'active', 'messages', '000001.json'), JSON.stringify([
+    { src: '/media/chat active 9.png' },
+    { text: 'Example /media/prose-reference.png inside prose' },
+  ]))
+  await fs.writeFile(path.join(dataDir, 'prompt-chats', 'project-1', 'conversations', 'deleted', 'messages', '000001.json'), JSON.stringify([
+    { src: '/media/chat trash 10.webp' },
+  ]))
+  await fs.writeFile(path.join(dataDir, 'macros.json'), JSON.stringify([{ result: { url: '/media/макрос результат 12.png' } }]))
+  await fs.writeFile(path.join(dataDir, 'edit-sessions.json'), JSON.stringify({
+    version: 2,
+    sessions: [],
+    legacy: [{ id: 'legacy-session', fileName: 'edit session 13.png', createdAt: Date.now() }],
+  }))
+  await fs.writeFile(path.join(dataDir, 'media-imports.json'), JSON.stringify([{ result: { url: '/media/импорт задача 14.mp4' } }]))
+  await fs.writeFile(path.join(dataDir, 'workflow-draft.json'), JSON.stringify({ nodes: [{
+    data: {
+      src: '/media/черновик workflow 11.png',
+      generated: '/media/спец; + (v2)@путь!.jpg?cache=123',
+      imported: '/media/encoded%20%D0%BF%D1%80%D0%BE%D0%B1%D0%B5%D0%BB%2015.png',
+      fragments: '/media/результат с фрагментом 18.png?v=123#thumbnail',
+      unicode: '/media/caf%C3%A9%20unicode%2019.png',
+    },
+  }] }))
   return { dataDir, media }
 }
 
@@ -58,8 +153,60 @@ test('уборка заходит в папки раскладки и щадит
   assert.deepEqual(await list('Свалка/видео'), [], 'бесхозное видео убрано из своей папки')
   // Файл, оставшийся в корне, тоже проверяется по имени: старые ссылки живы.
   assert.ok((await fs.readdir(media)).includes('legacy-keep.png'), 'файл из корня не тронут')
-  assert.equal(result.removed, 2)
-  assert.equal(result.kept, 2)
+  assert.equal(result.removed, 5)
+  assert.equal(result.kept, 24)
+  for (const name of [
+    'фото с пробелами.png',
+    'видео русский язык 2.webm',
+    'архивная версия 1.avif',
+    'корзина снимок 5.png',
+    'backup корзины 6.webp',
+    'job референс 7.png',
+    'job paid result 8.mp4',
+    'chat active 9.png',
+    'chat trash 10.webp',
+    'черновик workflow 11.png',
+    'макрос результат 12.png',
+    'edit session 13.png',
+    'импорт задача 14.mp4',
+    'encoded пробел 15.png',
+    'prose-reference.png',
+    'спец; + (v2)@путь!.jpg',
+    'результат с фрагментом 18.png',
+    'ключ как имя 17.png',
+    'deep nested valid 20.png',
+    'jobs backup only 21.png',
+    'large collection valid 22.png',
+  ]) {
+    assert.ok((await fs.readdir(media)).includes(name), `${name} сохранён независимо от папки раскладки`)
+  }
+  await fs.access(path.join(media, decomposedName))
+  assert.ok((await fs.readdir(media)).some((name) => name.normalize('NFC') === 'café unicode 19.png'))
+  assert.ok(!(await fs.readdir(media)).includes('orphan unicode.png'))
+  assert.ok(!(await fs.readdir(media)).includes('orphan encoded space.png'))
+
+  await fs.unlink(path.join(dataDir, 'jobs.json'))
+  await fs.writeFile(path.join(media, 'orphan-with-jobs-backup.png'), 'x')
+  const jobsBackupResult = await gcMedia(0)
+  assert.ok((await fs.readdir(media)).includes('jobs backup only 21.png'), 'бэкап очереди защищает результат до восстановления')
+  assert.ok(!(await fs.readdir(media)).includes('orphan-with-jobs-backup.png'))
+  assert.ok(jobsBackupResult.removed >= 1, 'бесхозные файлы после отсутствия основной очереди удаляются')
+
+  await fs.writeFile(path.join(dataDir, 'jobs.json'), '{broken')
+  await fs.writeFile(path.join(media, 'survive-broken-jobs.png'), 'x')
+  assert.deepEqual(await gcMedia(0), { removed: 0, kept: 0 }, 'повреждённая очередь останавливает сборку')
+  assert.ok((await fs.readdir(media)).includes('survive-broken-jobs.png'))
+
+  await fs.writeFile(path.join(dataDir, 'jobs.json'), JSON.stringify({
+    version: 1,
+    jobs: [{ status: 'running', paidResult: { url: '/media/lost-paid-result.png' } }],
+  }))
+  await fs.writeFile(path.join(dataDir, 'jobs.json.recovery-pending'), JSON.stringify({
+    format: 'canai-durable-recovery', label: 'jobs.json', phase: 'applied', createdAt: new Date().toISOString(),
+  }))
+  await fs.writeFile(path.join(media, 'survive-recovery-marker.png'), 'x')
+  assert.deepEqual(await gcMedia(0), { removed: 0, kept: 0 }, 'GC ждёт ручной проверки очереди с отметкой восстановления')
+  assert.ok((await fs.readdir(media)).includes('survive-recovery-marker.png'))
 
   await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 })
 })

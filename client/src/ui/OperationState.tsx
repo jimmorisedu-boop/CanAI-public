@@ -39,8 +39,8 @@ export function OperationState({
         {visibleDetail && <p>{visibleDetail}</p>}
         {(action || secondary || children) && (
           <div className="operation-state-actions">
-            {action && <button disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
-            {secondary && <button className="secondary" disabled={secondary.disabled} onClick={secondary.onClick}>{secondary.label}</button>}
+            {action && <button type="button" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
+            {secondary && <button type="button" className="secondary" disabled={secondary.disabled} onClick={secondary.onClick}>{secondary.label}</button>}
             {children}
           </div>
         )}

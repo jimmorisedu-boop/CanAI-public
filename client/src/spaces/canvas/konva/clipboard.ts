@@ -27,6 +27,8 @@ import { plural } from '../../../ui/plural'
 // картинки. Провал же случается редко и относится к КОНКРЕТНОЙ копии,
 // поэтому хранится рядом с ней и переживает перезапуск вместе с ней.
 const MIRROR_FAILED_KEY = 'canai-clipboard-mirror-failed'
+const MIRROR_FAILED_AT_KEY = 'canai-clipboard-mirror-failed-at'
+const MIRROR_FAILURE_TTL_MS = 60_000
 let mirrorAttempt = 0
 
 /**
@@ -67,8 +69,13 @@ function storedOrigin(): ProjectRef | null {
 
 function rememberMirror(ok: boolean): void {
   try {
-    if (ok) localStorage.removeItem(MIRROR_FAILED_KEY)
-    else localStorage.setItem(MIRROR_FAILED_KEY, '1')
+    if (ok) {
+      localStorage.removeItem(MIRROR_FAILED_KEY)
+      localStorage.removeItem(MIRROR_FAILED_AT_KEY)
+    } else {
+      localStorage.setItem(MIRROR_FAILED_KEY, '1')
+      localStorage.setItem(MIRROR_FAILED_AT_KEY, String(Date.now()))
+    }
   } catch {
     // Хранилище недоступно — вставка просто будет доверять системному буферу.
   }
@@ -77,9 +84,25 @@ function rememberMirror(ok: boolean): void {
 /** Точно ли известно, что нашу копию НЕ удалось положить в системный буфер. */
 export function clipboardMirrorFailed(): boolean {
   try {
-    return localStorage.getItem(MIRROR_FAILED_KEY) === '1'
+    if (localStorage.getItem(MIRROR_FAILED_KEY) !== '1') return false
+    const failedAt = Number(localStorage.getItem(MIRROR_FAILED_AT_KEY))
+    if (Number.isFinite(failedAt) && Date.now() - failedAt > MIRROR_FAILURE_TTL_MS) {
+      clearClipboardMirrorFailure()
+      return false
+    }
+    return true
   } catch {
     return false
+  }
+}
+
+/** Не переносить старый отказ записи на последующие внешние копирования. */
+export function clearClipboardMirrorFailure(): void {
+  try {
+    localStorage.removeItem(MIRROR_FAILED_KEY)
+    localStorage.removeItem(MIRROR_FAILED_AT_KEY)
+  } catch {
+    // Без доступа к хранилищу вставка просто доверяет системному буферу.
   }
 }
 
@@ -88,7 +111,7 @@ export interface CanvasClipboardWriter {
 }
 
 interface CopySelectedDeps {
-  copyImage?(item: CanvasItem, ownPayload: string, options?: { after?: Promise<unknown> }): Promise<boolean>
+  copyImage?(item: CanvasItem, ownPayload: string, options?: { after?: Promise<unknown>; isCurrent?: () => boolean }): Promise<boolean>
   writeText?(payload: string): Promise<void>
 }
 
@@ -158,7 +181,8 @@ export function copySelected(
         if (attempt === mirrorAttempt) rememberMirror(ok || marked)
       }
       void textSettled.then(() => settle(false))
-      void copyImage(shared, payload, { after: textSettled }).then(settle, () => settle(false))
+      void copyImage(shared, payload, { after: textSettled, isCurrent: () => attempt === mirrorAttempt })
+        .then(settle, () => settle(false))
       return sel.length
     }
     if (writer) {

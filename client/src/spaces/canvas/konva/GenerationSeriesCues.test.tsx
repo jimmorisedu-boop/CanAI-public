@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { CueDirection } from './generationSeriesGeometry'
 import * as GenerationSeriesCuesModule from './GenerationSeriesCues'
 import { resultWord, type GenerationSeriesCueModel } from './useGenerationSeriesReveal'
+import { safeEdgeMutationRelevant, syncSafeEdgeResizeObservers, type SafeEdgeResizeObserver } from './safeEdgeObservers'
 
 const componentSource = readFileSync(
   new URL('./GenerationSeriesCues.tsx', import.meta.url),
@@ -184,6 +185,11 @@ test('KonvaCanvas измеряет safe edges в локальных коорди
   assert.match(konvaCanvasSource, /closest\('\.canvas-main'\)/)
   assert.match(konvaCanvasSource, /querySelectorAll<HTMLElement>\('\[data-canvas-safe-edge\]'\)/)
   assert.match(konvaCanvasSource, /new ResizeObserver\(apply\)/)
+  assert.match(konvaCanvasSource, /new MutationObserver\(\(records\) => \{/ )
+  assert.match(konvaCanvasSource, /safeEdgeMutationRelevant\(records, observedSafeEdgeElements\)/)
+  assert.match(konvaCanvasSource, /attributeFilter: \['class', 'style', 'hidden', 'data-canvas-safe-edge'\]/)
+  assert.match(konvaCanvasSource, /mo\?\.disconnect\(\)/)
+  assert.match(konvaCanvasSource, /cancelAnimationFrame\(safeEdgeUpdateRaf\)/)
   assert.match(konvaCanvasSource, /store\.setGenerationSafeViewport\(safeViewport\)/)
   assert.match(konvaCanvasSource, /viewport:\s*safeViewport/)
   assert.match(konvaCanvasSource, /obstacles/)
@@ -255,4 +261,45 @@ test('AssetBar и ArchiveBar локально стоят выше слоя cue',
 
   assert.ok(barsZ > cueZ, `ожидался scoped z-index выше ${cueZ}, получен ${barsZ}`)
   assert.ok(barsZ < toolbarZ, `ожидался scoped z-index ниже ${toolbarZ}, получен ${barsZ}`)
+})
+
+test('safe edge resize subscriptions track existing, late, and removed panels', () => {
+  const observed: Element[] = []
+  const unobserved: Element[] = []
+  const observer: SafeEdgeResizeObserver = {
+    observe: (element) => observed.push(element),
+    unobserve: (element) => unobserved.push(element),
+  }
+  const firstPanel = {} as Element
+  const latePanel = {} as Element
+
+  let targets = syncSafeEdgeResizeObservers(observer, new Set(), [firstPanel])
+  assert.deepEqual(observed, [firstPanel], 'mount subscribes to an already-present panel')
+  targets = syncSafeEdgeResizeObservers(observer, targets, [firstPanel, latePanel])
+  assert.deepEqual(observed, [firstPanel, latePanel], 'late panel receives a resize subscription')
+  targets = syncSafeEdgeResizeObservers(observer, targets, [latePanel])
+  assert.deepEqual(unobserved, [firstPanel], 'removed panel is unsubscribed')
+  assert.deepEqual([...targets], [latePanel])
+})
+
+test('safe edge mutation filter ignores unrelated nodes and catches additions and edge changes', () => {
+  const makeElement = (self: boolean, descendant: boolean) => ({
+    nodeType: 1,
+    matches: () => self,
+    querySelector: () => descendant ? ({} as Element) : null,
+  }) as unknown as Element
+  const edge = makeElement(true, false)
+  const unrelated = makeElement(false, false)
+  const parent = makeElement(false, true)
+  const attribute = (target: Element, attributeName: string) => ({
+    type: 'attributes', target, attributeName, addedNodes: [], removedNodes: [],
+  }) as unknown as MutationRecord
+  const childList = (node: Node) => ({
+    type: 'childList', target: unrelated, addedNodes: [node], removedNodes: [],
+  }) as unknown as MutationRecord
+
+  assert.equal(safeEdgeMutationRelevant([attribute(unrelated, 'class')], new Set([edge])), false)
+  assert.equal(safeEdgeMutationRelevant([attribute(parent, 'style')], new Set([edge])), true)
+  assert.equal(safeEdgeMutationRelevant([attribute(unrelated, 'data-canvas-safe-edge')], new Set()), true)
+  assert.equal(safeEdgeMutationRelevant([childList(edge as unknown as Node)], new Set()), true)
 })

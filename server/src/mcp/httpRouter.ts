@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { json as parseJsonBody, Router, type Request, type Response } from 'express'
+import { asyncHandler } from '../asyncHandler.js'
 import { config, serverRootDir } from '../config.js'
 import { isAllowedLocalOrigin } from '../localOrigin.js'
 import { loadSettings, saveSettings } from '../settings.js'
+import { verifyMcpBearerHeader } from './authToken.js'
 import { mcpSkillFilePath } from './resources.js'
 import { createCanaiMcpServer, DEFAULT_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, type CanaiMcpServer } from './server.js'
 import type { JsonRpcResponse, McpServerContext } from './types.js'
@@ -35,16 +37,24 @@ export interface McpHttpService {
 export function createMcpHttpService(
   deps: McpServerContext & {
     allowViteDev?: boolean | (() => boolean)
+    authToken?: string | null | (() => string | null)
     port?: () => number
     sessionIdleTtlMs?: number
     now?: () => number
   },
 ): McpHttpService {
   const resolvePort = deps.port ?? (() => config.port)
+  const resolveAuthToken: () => string | null = typeof deps.authToken === 'function'
+    ? deps.authToken
+    : () => (typeof deps.authToken === 'string' && deps.authToken.trim() ? deps.authToken.trim() : null)
   const mcpServer = createCanaiMcpServer({
     mediaImportManager: deps.mediaImportManager,
+    voiceNoteService: deps.voiceNoteService,
     isShuttingDown: deps.isShuttingDown,
     port: resolvePort,
+    extraTools: deps.extraTools,
+    extraInstructions: deps.extraInstructions,
+    extraStatus: deps.extraStatus,
   })
   const sessions = new Map<string, McpSessionRecord>()
   const activeSseClosers = new Set<() => void>()
@@ -144,6 +154,7 @@ export function createMcpHttpService(
       nodeExecutable: process.execPath,
       skillPath: mcpSkillFilePath(),
       dataDir,
+      ...(resolveAuthToken() ? { authToken: resolveAuthToken()! } : {}),
       toolCount: mcpServer.toolCount,
       activeSessions: [...sessions.values()].map((s) => ({
         id: s.id,
@@ -156,8 +167,17 @@ export function createMcpHttpService(
 
   const mcpRouter = Router()
 
-  mcpRouter.use(async (req, res, next) => {
+  mcpRouter.use(asyncHandler(async (req, res, next) => {
     if (rejectBadOrigin(req, res)) return
+    const expectedToken = resolveAuthToken()
+    if (expectedToken && !verifyMcpBearerHeader(req.headers.authorization, expectedToken)) {
+      res.status(401).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32000, message: 'Unauthorized MCP request. Include Authorization: Bearer <token>.' },
+      })
+      return
+    }
     const headerProto = typeof req.headers['mcp-protocol-version'] === 'string'
       ? req.headers['mcp-protocol-version'].trim()
       : ''
@@ -189,11 +209,11 @@ export function createMcpHttpService(
       return
     }
     next()
-  })
+  }))
 
   mcpRouter.use(parseJsonBody({ limit: '4mb' }))
 
-  mcpRouter.post('/', async (req, res) => {
+  mcpRouter.post('/', asyncHandler(async (req, res) => {
     const requestTime = now()
     pruneExpiredSessions(requestTime)
     const body = req.body as unknown
@@ -236,13 +256,17 @@ export function createMcpHttpService(
 
     let sessionId = incomingSessionId
     const existingSession = sessionId ? sessions.get(sessionId) : undefined
-    if (incomingSessionId && !existingSession) {
+    const isStandaloneInitialize = !isBatch && hasInitializeRequest
+    if (incomingSessionId && !existingSession && !isStandaloneInitialize) {
       res.status(404).json({
         jsonrpc: '2.0',
         id: null,
         error: { code: -32001, message: 'Unknown or expired MCP session' },
       })
       return
+    }
+    if (incomingSessionId && !existingSession && isStandaloneInitialize) {
+      sessionId = ''
     }
     let session = existingSession
     if (!session) {
@@ -341,7 +365,7 @@ export function createMcpHttpService(
       return
     }
     res.status(200).json(isBatch ? responses : responses[0])
-  })
+  }))
 
   mcpRouter.get('/', (req, res) => {
     const requestTime = now()
@@ -443,15 +467,15 @@ export function createMcpHttpService(
 
   const adminRouter = Router()
 
-  adminRouter.get('/status', async (_req, res) => {
+  adminRouter.get('/status', asyncHandler(async (_req, res) => {
     try {
       res.json(await buildStatusView())
     } catch {
       res.status(500).json({ error: 'Could not read MCP status' })
     }
-  })
+  }))
 
-  adminRouter.patch('/settings', async (req, res) => {
+  adminRouter.patch('/settings', asyncHandler(async (req, res) => {
     const body = (req.body ?? {}) as { enabled?: unknown; allowGeneration?: unknown }
     if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
       return res.status(400).json({ error: 'enabled must be a boolean' })
@@ -473,9 +497,9 @@ export function createMcpHttpService(
     } catch {
       res.status(500).json({ error: 'Could not save MCP settings' })
     }
-  })
+  }))
 
-  adminRouter.delete('/sessions', async (_req, res) => {
+  adminRouter.delete('/sessions', asyncHandler(async (_req, res) => {
     closeAllSse()
     sessions.clear()
     try {
@@ -483,7 +507,7 @@ export function createMcpHttpService(
     } catch {
       res.status(500).json({ error: 'Could not clear MCP sessions' })
     }
-  })
+  }))
 
   return {
     mcpRouter,

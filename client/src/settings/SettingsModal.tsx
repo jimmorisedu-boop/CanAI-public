@@ -3,6 +3,7 @@ import { api } from '../api'
 import { notifySettingsSaved } from './settingsBus'
 import { InlineNotice } from '../ui/InlineNotice'
 import { useDialogFocus } from '../ui/dialogFocus'
+import { askConfirm } from '../ui/confirmBus'
 import { editorPathHint } from './editorPathHint'
 import { FaceModelsSection } from './FaceModelsSection'
 import { FalModelsSettingsSection } from './FalModelsSettingsSection'
@@ -68,7 +69,6 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
 }) {
   const t = useT()
   const dialogRef = useRef<HTMLDivElement>(null)
-  useDialogFocus(dialogRef, onClose)
   const [editorPath, setEditorPath] = useState('')
   const [falKey, setFalKey] = useState('')
   const [falKeySet, setFalKeySet] = useState(false)
@@ -87,7 +87,36 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
   const [cookiesMode, setCookiesMode] = useState<CookieMode>('none')
   const [cookiesFile, setCookiesFile] = useState<string | null>(null)
   const [navigationMode, setNavigationMode] = useState<NavigationMode>(navigationModeStore.getSnapshot())
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null)
   const [platform, setPlatform] = useState<string | undefined>(undefined)
+  const currentSnapshot = JSON.stringify({
+    editorPath: editorPath.trim(),
+    optimiseLargeImages,
+    shareLanAccess,
+    confirmCostAboveUsd,
+    tabletDailyGenerationLimit,
+    tabletApproveDailyLimit,
+    cookiesMode,
+    cookiesFile,
+    navigationMode,
+  })
+  const isDirty = loaded && savedSnapshot !== null && currentSnapshot !== savedSnapshot
+  const requestClose = () => {
+    if (!isDirty) {
+      onClose()
+      return
+    }
+    void askConfirm({
+      title: t('Discard unsaved changes?'),
+      detail: t('Your changes in Settings have not been saved yet.'),
+      confirmLabel: t('Discard'),
+      cancelLabel: t('Stay'),
+      danger: true,
+    }).then((ok) => {
+      if (ok) onClose()
+    })
+  }
+  useDialogFocus(dialogRef, requestClose)
   // Подсказки путей у Windows и macOS разные, а формулировки живут отдельно —
   // чтобы их проверял тест, а не глаз в модалке.
   const pathHint = editorPathHint(platform)
@@ -98,25 +127,47 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
   useEffect(() => {
     api.getSettings()
       .then((s) => {
-        setEditorPath(s.externalEditorPath ?? '')
+        const nextEditorPath = s.externalEditorPath ?? ''
+        const nextOptimise = s.optimiseLargeImages
+        const nextConfirmCost = s.confirmCostAboveUsd
+        const nextTabletDaily = s.tabletDailyGenerationLimit ?? 0
+        const nextTabletApprove = s.tabletApproveDailyLimit ?? 0
+        const nextShareLan = s.shareLanAccess === true
+        const nextCookiesMode = s.extractorCookiesMode ?? 'none'
+        const nextCookiesFile = s.extractorCookiesFile ?? null
+        const nextNavMode = navigationModeStore.getSnapshot()
+        setEditorPath(nextEditorPath)
         setPlatform(s.platform)
         setFalKeySet(s.falKeySet)
         setFalConnectionState(s.falKeySet ? 'connected' : 'disconnected')
-        setOptimiseLargeImages(s.optimiseLargeImages)
-        setConfirmCostAboveUsd(s.confirmCostAboveUsd)
-        setTabletDailyGenerationLimit(s.tabletDailyGenerationLimit ?? 0)
-        setTabletApproveDailyLimit(s.tabletApproveDailyLimit ?? 0)
-        setShareLanAccess(s.shareLanAccess === true)
-        setCookiesMode(s.extractorCookiesMode ?? 'none')
-        setCookiesFile(s.extractorCookiesFile ?? null)
+        setOptimiseLargeImages(nextOptimise)
+        setConfirmCostAboveUsd(nextConfirmCost)
+        setTabletDailyGenerationLimit(nextTabletDaily)
+        setTabletApproveDailyLimit(nextTabletApprove)
+        setShareLanAccess(nextShareLan)
+        setCookiesMode(nextCookiesMode)
+        setCookiesFile(nextCookiesFile)
+        setNavigationMode(nextNavMode)
+        setSavedSnapshot(JSON.stringify({
+          editorPath: nextEditorPath.trim(),
+          optimiseLargeImages: nextOptimise,
+          shareLanAccess: nextShareLan,
+          confirmCostAboveUsd: nextConfirmCost,
+          tabletDailyGenerationLimit: nextTabletDaily,
+          tabletApproveDailyLimit: nextTabletApprove,
+          cookiesMode: nextCookiesMode,
+          cookiesFile: nextCookiesFile,
+          navigationMode: nextNavMode,
+        }))
         setLoaded(true)
       })
-      .catch(() => setError('Could not load settings'))
+      .catch(() => setError(t('Could not load settings')))
   }, [])
 
   async function persistSettings(falKeyPayload: string | null | undefined, close = false, notify = true): Promise<void> {
     await api.saveSettings(editorPath.trim() || null, falKeyPayload, optimiseLargeImages, confirmCostAboveUsd, undefined, undefined, shareLanAccess, undefined, { mode: cookiesMode, file: cookiesFile }, tabletDailyGenerationLimit, tabletApproveDailyLimit)
     navigationModeStore.set(navigationMode)
+    setSavedSnapshot(currentSnapshot)
     if (notify) notifySettingsSaved()
     if (close) onClose()
   }
@@ -129,7 +180,7 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
     try {
       await persistSettings(undefined, true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save')
+      setError(err instanceof Error ? err.message : t('Could not save'))
     } finally {
       setSaving(false)
     }
@@ -168,8 +219,9 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
     if (check?.balance == null && !noBillingScope) {
       setFalConnectionState('unverified')
       setFalStatusDetail(
-        `Key saved${check?.error ? `: ${check.error}` : ', but fal.ai is not reachable right now'}. ` +
-        'You can keep working and check again later.',
+        check?.error
+          ? t('Key saved: {0}. You can keep working and check again later.', { 0: check.error })
+          : t('Key saved, but fal.ai is not reachable right now. You can keep working and check again later.'),
       )
       return
     }
@@ -188,14 +240,14 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
       await refreshFalConnectionState(removeKey)
       notifySettingsSaved()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save key')
+      setError(err instanceof Error ? err.message : t('Could not save key'))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <div className="settings-backdrop" onClick={onClose}>
+    <div className="settings-backdrop" onClick={requestClose}>
       <div
         ref={dialogRef}
         className="settings-modal"
@@ -207,7 +259,7 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
       >
         <header className="settings-header">
           <h2 id="settings-title">{t('Settings')}</h2>
-          <button type="button" className="settings-close" aria-label={t('Close settings')} onClick={onClose}>
+          <button type="button" className="settings-close" aria-label={t('Close settings')} onClick={requestClose}>
             <IconClose aria-hidden="true" />
           </button>
         </header>
@@ -364,11 +416,11 @@ export function SettingsModal({ hint, section: requestedSection, onClose }: {
         </div>
 
         <footer className="settings-actions">
-          {section === 'generation' || section === 'mcp' || section === 'remote' || section === 'diagnostics' ? (
-            <button type="button" className="generate" onClick={onClose}>{t('Done')}</button>
+          {!isDirty && (section === 'generation' || section === 'mcp' || section === 'remote' || section === 'diagnostics') ? (
+            <button type="button" className="generate" onClick={requestClose}>{t('Done')}</button>
           ) : (
             <>
-              <button type="button" className="editor-close" onClick={onClose}>{t('Cancel')}</button>
+              <button type="button" className="editor-close" onClick={requestClose}>{t('Cancel')}</button>
               <button type="button" className="generate" disabled={!loaded || saving} onClick={() => void save()}>
                 {!loaded ? t('Loading…') : saving ? t('Saving…') : t('Save')}
               </button>

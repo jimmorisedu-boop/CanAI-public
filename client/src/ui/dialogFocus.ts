@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
+import { useModalFocus } from './modalFocus'
 
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
@@ -68,56 +69,11 @@ export function handleDialogEscape(
 export function useDialogFocus<T extends HTMLElement>(
   dialogRef: RefObject<T>,
   onClose: () => void,
+  active = true,
 ): void {
-  // Родитель часто передаёт inline-callback. Его новая ссылка не означает, что
-  // диалог переоткрыли: перезапуск эффекта вернул бы фокус наружу, а затем снова
-  // поставил бы его на первую кнопку внутри. В формах это отбирало фокус у поля
-  // после каждого введённого символа. Ref сохраняет свежий обработчик Escape,
-  // не перезапуская сам захват фокуса.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    const previous = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null
-    const restore = activateDialog(dialog, previous)
-
-    const onDocumentKeyDown = (event: KeyboardEvent) => {
-      handleDialogEscape(dialog, event, () => onCloseRef.current())
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return
-
-      const focusable = getVisibleFocusable(dialog)
-      if (focusable.length === 0) {
-        event.preventDefault()
-        dialog.focus()
-        return
-      }
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      const active = document.activeElement
-      if (event.shiftKey && (active === first || active === dialog || !focusable.includes(active as HTMLElement))) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && (active === last || !focusable.includes(active as HTMLElement))) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-
-    dialog.addEventListener('keydown', onKeyDown)
-    document.addEventListener('keydown', onDocumentKeyDown)
-    return () => {
-      dialog.removeEventListener('keydown', onKeyDown)
-      document.removeEventListener('keydown', onDocumentKeyDown)
-      restore()
-    }
-  }, [dialogRef])
+  useModalFocus(dialogRef, () => onCloseRef.current(), 0, active)
 }
 
 /**

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import http from 'node:http'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -787,6 +788,414 @@ test('stdio bridge logs HTTP JSON-RPC errors on notifications to stderr instead 
   assert.equal(code, 0)
   assert.equal(outLines.length, 0)
   assert.match(stderr, /Bad notification/u)
+})
+
+test('stdio bridge refreshes runtime-control on initialize, switches away from foreign 405, and probes fallback ports', async (t) => {
+  const spawnBridge = (env: Record<string, string | undefined>) => {
+    const child = spawn(process.execPath, [bridgePath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, ...env },
+    })
+    t.after(() => {
+      if (!child.killed) child.kill()
+    })
+    const outLines: string[] = []
+    const waiters: Array<() => void> = []
+    const rl = readline.createInterface({ input: child.stdout })
+    rl.on('line', (line) => {
+      outLines.push(line)
+      while (waiters.length > 0) waiters.shift()!()
+    })
+    const next = async (timeoutMs = 5000): Promise<Record<string, unknown>> => {
+      const deadline = Date.now() + timeoutMs
+      while (outLines.length === 0) {
+        const rem = deadline - Date.now()
+        if (rem <= 0) throw new Error('Timed out waiting for stdio bridge output')
+        await Promise.race([
+          new Promise<void>((resolve) => waiters.push(resolve)),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), rem)),
+        ])
+      }
+      return JSON.parse(outLines.shift()!) as Record<string, unknown>
+    }
+    const close = async () => {
+      child.stdin.end()
+      const code = await new Promise<number | null>((resolve) => child.once('exit', resolve))
+      rl.close()
+      assert.equal(code, 0)
+    }
+    return { child, next, close }
+  }
+
+  const startMock = async (handler: http.RequestListener) => {
+    const server = http.createServer(handler)
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const addr = server.address()
+    assert.ok(addr && typeof addr !== 'string')
+    t.after(async () => {
+      server.closeAllConnections?.()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    })
+    return { server, port: addr.port }
+  }
+
+  // Case 1: runtime-control.json written after bridge spawn while PORT returns HTML 404
+  const foreignDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-late-control-'))
+  t.after(async () => {
+    await fs.rm(foreignDir, { recursive: true, force: true })
+  })
+  const foreign404 = await startMock((_req, res) => {
+    res.statusCode = 404
+    res.setHeader('Content-Type', 'text/html')
+    res.end('<html>404 Not Found</html>')
+  })
+  const canaiMain = await startMock((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c) => chunks.push(c as Buffer))
+    req.on('end', () => {
+      if (req.method === 'DELETE') {
+        res.statusCode = 204
+        res.end()
+        return
+      }
+      if (req.method === 'GET' && req.url === '/api/status') {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ falConfigured: true, mockMode: false }))
+        return
+      }
+      if (req.method === 'GET' && req.url === '/api/mcp/status') {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ enabled: true }))
+        return
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method?: string }
+      if (body.method === 'notifications/initialized') {
+        res.statusCode = 202
+        res.end()
+        return
+      }
+      if (body.method === 'initialize') {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.setHeader('Mcp-Session-Id', 'sid-main')
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'canai-main', version: '1' } },
+        }))
+        return
+      }
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { content: [{ type: 'text', text: 'ok-main' }] },
+      }))
+    })
+  })
+
+  const bridge1 = spawnBridge({
+    CANAI_DATA_DIR: foreignDir,
+    PORT: String(foreign404.port),
+  })
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  await fs.writeFile(path.join(foreignDir, 'runtime-control.json'), JSON.stringify({ port: canaiMain.port }))
+  bridge1.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })}\n`)
+  const initRes1 = await bridge1.next()
+  assert.equal(initRes1.id, 1)
+  assert.equal((initRes1.result as { serverInfo?: { name?: string } })?.serverInfo?.name, 'canai-main')
+  await bridge1.close()
+
+  // Case 2: foreign server returning 405 occupies old port while runtime-control.json moves to server B
+  const switchDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-foreign-405-'))
+  t.after(async () => {
+    await fs.rm(switchDir, { recursive: true, force: true })
+  })
+  let serveForeign405 = false
+  const serverAOr405 = await startMock((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c) => chunks.push(c as Buffer))
+    req.on('end', () => {
+      if (serveForeign405) {
+        res.statusCode = 405
+        res.end('Method Not Allowed')
+        return
+      }
+      if (req.method === 'DELETE') {
+        res.statusCode = 204
+        res.end()
+        return
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method?: string }
+      if (body.method === 'notifications/initialized') {
+        res.statusCode = 202
+        res.end()
+        return
+      }
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'application/json')
+      res.setHeader('Mcp-Session-Id', 'sid-a-405')
+      res.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'server-a', version: '1' } },
+      }))
+    })
+  })
+  const serverB = await startMock((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c) => chunks.push(c as Buffer))
+    req.on('end', () => {
+      if (req.method === 'DELETE') {
+        res.statusCode = 204
+        res.end()
+        return
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method?: string }
+      if (body.method === 'notifications/initialized') {
+        res.statusCode = 202
+        res.end()
+        return
+      }
+      if (body.method === 'initialize') {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.setHeader('Mcp-Session-Id', 'sid-b-405')
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'server-b', version: '1' } },
+        }))
+        return
+      }
+      assert.equal(req.headers['mcp-session-id'], 'sid-b-405')
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { content: [{ type: 'text', text: 'switched-from-405' }] },
+      }))
+    })
+  })
+  await fs.writeFile(path.join(switchDir, 'runtime-control.json'), JSON.stringify({ port: serverAOr405.port }))
+  const bridge2 = spawnBridge({ CANAI_DATA_DIR: switchDir })
+  bridge2.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })}\n`)
+  assert.equal((await bridge2.next()).id, 1)
+
+  serveForeign405 = true
+  await fs.writeFile(path.join(switchDir, 'runtime-control.json'), JSON.stringify({ port: serverB.port }))
+  bridge2.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'canvas_status', arguments: {} } })}\n`)
+  const switchedRes = await bridge2.next()
+  assert.equal(switchedRes.id, 2)
+  assert.equal((switchedRes.result as { content?: Array<{ text?: string }> })?.content?.[0]?.text, 'switched-from-405')
+  await bridge2.close()
+
+  // Case 3: runtime-control.json absent, PORT returns HTML 404 -> fallback probe finds live CanAI port
+  const probeEmptyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-probe-'))
+  t.after(async () => {
+    await fs.rm(probeEmptyDir, { recursive: true, force: true })
+  })
+  const bridge3 = spawnBridge({
+    CANAI_DATA_DIR: probeEmptyDir,
+    PORT: String(foreign404.port),
+    CANAI_MCP_PROBE_PORTS: `${foreign404.port},${canaiMain.port}`,
+  })
+  bridge3.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })}\n`)
+  const probeInit = await bridge3.next()
+  assert.equal(probeInit.id, 1)
+  assert.equal((probeInit.result as { serverInfo?: { name?: string } })?.serverInfo?.name, 'canai-main')
+  await bridge3.close()
+})
+
+test('stdio bridge bypasses proxy env vars, fails fast on hanging initialize, and isolates fallback probe by CANAI_DATA_DIR', async (t) => {
+  const spawnBridge = (args: string[], env: Record<string, string | undefined>) => {
+    const child = spawn(process.execPath, [bridgePath, ...args], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, ...env },
+    })
+    t.after(() => {
+      if (!child.killed) child.kill()
+    })
+    let stderr = ''
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    const outLines: string[] = []
+    const waiters: Array<() => void> = []
+    const rl = readline.createInterface({ input: child.stdout })
+    rl.on('line', (line) => {
+      outLines.push(line)
+      while (waiters.length > 0) waiters.shift()!()
+    })
+    const next = async (timeoutMs = 5000): Promise<Record<string, unknown>> => {
+      const deadline = Date.now() + timeoutMs
+      while (outLines.length === 0) {
+        const rem = deadline - Date.now()
+        if (rem <= 0) throw new Error(`Timed out waiting for stdio bridge output; stderr=${stderr}`)
+        await Promise.race([
+          new Promise<void>((resolve) => waiters.push(resolve)),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), rem)),
+        ])
+      }
+      return JSON.parse(outLines.shift()!) as Record<string, unknown>
+    }
+    const close = async () => {
+      child.stdin.end()
+      const code = await new Promise<number | null>((resolve) => child.once('exit', resolve))
+      rl.close()
+      assert.equal(code, 0, `Expected exit 0, stderr=${stderr}`)
+      return stderr
+    }
+    return { child, next, close }
+  }
+
+  const startMockCanai = async (serverName: string, reportedDataDir: string) => {
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c) => chunks.push(c as Buffer))
+      req.on('end', () => {
+        if (req.method === 'DELETE') {
+          res.statusCode = 204
+          res.end()
+          return
+        }
+        if (req.method === 'GET' && req.url === '/api/status') {
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ falConfigured: true, mockMode: false }))
+          return
+        }
+        if (req.method === 'GET' && req.url === '/api/mcp/status') {
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ enabled: true, dataDir: reportedDataDir }))
+          return
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { id?: number; method?: string }
+        if (body.method === 'notifications/initialized') {
+          res.statusCode = 202
+          res.end()
+          return
+        }
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.setHeader('Mcp-Session-Id', `sid-${serverName}`)
+        res.end(JSON.stringify({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: serverName, version: '1' } },
+        }))
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    const addr = server.address()
+    assert.ok(addr && typeof addr !== 'string')
+    t.after(async () => {
+      server.closeAllConnections?.()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    })
+    return { server, port: addr.port }
+  }
+
+  // 1. Direct loopback HTTP ignores HTTP_PROXY/HTTPS_PROXY + NODE_USE_ENV_PROXY=1
+  const dir1 = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-direct-'))
+  t.after(async () => {
+    await fs.rm(dir1, { recursive: true, force: true })
+  })
+  const live1 = await startMockCanai('canai-direct', dir1)
+  const bridgeProxy = spawnBridge(['--url', `http://127.0.0.1:${live1.port}/mcp`], {
+    HTTP_PROXY: 'http://127.0.0.1:1',
+    HTTPS_PROXY: 'http://127.0.0.1:1',
+    NO_PROXY: '',
+    NODE_USE_ENV_PROXY: '1',
+  })
+  bridgeProxy.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } })}\n`)
+  const directInit = await bridgeProxy.next()
+  assert.equal(directInit.id, 0)
+  assert.equal((directInit.result as { serverInfo?: { name?: string } })?.serverInfo?.name, 'canai-direct')
+  const proxyStderr = await bridgeProxy.close()
+  const nonBootstrapStderr = proxyStderr
+    .replace(/^\(node:\d+\) \[UNDICI-EHPA\][\s\S]*?where the warning was created\)\r?\n?/gmu, '')
+    .trim()
+  assert.equal(nonBootstrapStderr, '')
+
+  // 2. Hanging stale port fails fast on initialize and recovers onto live port
+  const hangSockets = new Set<net.Socket>()
+  const hangServer = net.createServer((socket) => {
+    hangSockets.add(socket)
+    socket.on('close', () => hangSockets.delete(socket))
+  })
+  await new Promise<void>((resolve, reject) => {
+    hangServer.once('error', reject)
+    hangServer.listen(0, '127.0.0.1', resolve)
+  })
+  const hangAddr = hangServer.address()
+  assert.ok(hangAddr && typeof hangAddr !== 'string')
+  t.after(async () => {
+    for (const s of hangSockets) s.destroy()
+    await new Promise<void>((resolve) => hangServer.close(() => resolve()))
+  })
+
+  const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-hang-'))
+  t.after(async () => {
+    await fs.rm(dir2, { recursive: true, force: true })
+  })
+  const live2 = await startMockCanai('canai-fast-recover', dir2)
+  await fs.writeFile(path.join(dir2, 'runtime-control.json'), JSON.stringify({ port: hangAddr.port }))
+  const startedAt = Date.now()
+  const bridgeHang = spawnBridge([], {
+    CANAI_DATA_DIR: dir2,
+    CANAI_MCP_INIT_TIMEOUT_MS: '200',
+    CANAI_MCP_PROBE_PORTS: `${hangAddr.port},${live2.port}`,
+  })
+  bridgeHang.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })}\n`)
+  const hangRecovered = await bridgeHang.next(3000)
+  assert.ok(Date.now() - startedAt < 3000)
+  assert.equal(hangRecovered.id, 1)
+  assert.equal((hangRecovered.result as { serverInfo?: { name?: string } })?.serverInfo?.name, 'canai-fast-recover')
+  await bridgeHang.close()
+
+  // 3. Fallback probe matches CANAI_DATA_DIR and skips foreign CanAI instances
+  const otherDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-other-'))
+  const myDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-mcp-mine-'))
+  const deadPortServer = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    deadPortServer.once('error', reject)
+    deadPortServer.listen(0, '127.0.0.1', resolve)
+  })
+  const deadAddr = deadPortServer.address()
+  assert.ok(deadAddr && typeof deadAddr !== 'string')
+  await new Promise<void>((resolve) => deadPortServer.close(() => resolve()))
+  t.after(async () => {
+    await Promise.all([
+      fs.rm(otherDir, { recursive: true, force: true }),
+      fs.rm(myDir, { recursive: true, force: true }),
+    ])
+  })
+
+  const otherMock = await startMockCanai('other-canai', otherDir)
+  const myMock = await startMockCanai('my-canai', myDir)
+  await fs.writeFile(path.join(myDir, 'runtime-control.json'), JSON.stringify({ port: deadAddr.port }))
+  const bridgeIsolated = spawnBridge([], {
+    CANAI_DATA_DIR: myDir,
+    CANAI_MCP_PROBE_PORTS: `${otherMock.port},${myMock.port}`,
+  })
+  bridgeIsolated.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } })}\n`)
+  const isolatedInit = await bridgeIsolated.next()
+  assert.equal(isolatedInit.id, 1)
+  assert.equal((isolatedInit.result as { serverInfo?: { name?: string } })?.serverInfo?.name, 'my-canai')
+  await bridgeIsolated.close()
 })
 
 test.after(async () => {

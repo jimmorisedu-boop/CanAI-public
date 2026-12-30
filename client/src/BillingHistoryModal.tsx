@@ -157,7 +157,7 @@ export function BillingHistoryModal({
             </span>
             <span id="billing-history-title">{t('Transaction history')}</span>
           </div>
-          <button className="modal-close-btn icon-btn" onClick={onClose} title={t('Close (Esc)')} aria-label={t('Close')}>
+          <button type="button" className="modal-close-btn icon-btn" onClick={onClose} title={t('Close (Esc)')} aria-label={t('Close')}>
             <IconClose size={16} />
           </button>
         </div>

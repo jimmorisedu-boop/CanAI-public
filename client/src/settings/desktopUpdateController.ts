@@ -239,3 +239,58 @@ export class DesktopUpdateControllerImpl implements DesktopUpdateController {
 }
 
 export const desktopUpdateController = new DesktopUpdateControllerImpl()
+
+export const PASSIVE_UPDATE_CHECK_STORAGE_KEY = 'canai-desktop-update-last-check'
+export const PASSIVE_UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
+
+export function hasAvailableDesktopUpdate(
+  status: DesktopUpdateStatus | null,
+): status is DesktopUpdateStatus & { latest: NonNullable<DesktopUpdateStatus['latest']> } {
+  return Boolean((status?.phase === 'available' || status?.phase === 'ready') && status.latest?.version)
+}
+
+export interface PassiveUpdateCheckOptions {
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+  now?: () => number
+  intervalMs?: number
+}
+
+export async function runPassiveDesktopUpdateCheck(
+  controller: Pick<DesktopUpdateController, 'load' | 'check'>,
+  options: PassiveUpdateCheckOptions = {},
+): Promise<DesktopUpdateStatus | null> {
+  const now = options.now ?? (() => Date.now())
+  const intervalMs = options.intervalMs ?? PASSIVE_UPDATE_CHECK_INTERVAL_MS
+  const storage = options.storage === undefined
+    ? (typeof window !== 'undefined' ? (() => { try { return window.localStorage } catch { return null } })() : null)
+    : options.storage
+
+  let lastCheck = 0
+  if (storage) {
+    try {
+      const parsed = Number(storage.getItem(PASSIVE_UPDATE_CHECK_STORAGE_KEY) ?? '')
+      if (Number.isFinite(parsed) && parsed > 0) lastCheck = parsed
+    } catch {
+      // Storage unavailable (private mode / sandboxed iframe).
+    }
+  }
+
+  const currentTime = now()
+  if (lastCheck > 0 && currentTime - lastCheck < intervalMs) {
+    return controller.load().catch(() => null)
+  }
+
+  try {
+    const status = await controller.check()
+    if (storage && status.phase !== 'error') {
+      try {
+        storage.setItem(PASSIVE_UPDATE_CHECK_STORAGE_KEY, String(currentTime))
+      } catch {
+        // Ignore storage write errors.
+      }
+    }
+    return status
+  } catch {
+    return null
+  }
+}

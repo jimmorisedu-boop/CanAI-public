@@ -6,6 +6,7 @@ import path from 'node:path'
 import { Router } from 'express'
 import { MAX_MEDIA_UPLOAD_BYTES, MEDIA_UPLOAD_TOO_LARGE } from '../../packages/mediaUploadLimits.js'
 import { asyncHandler } from './asyncHandler.js'
+import { requireObjectBody } from './requestValidation.js'
 import {
   acknowledgeEditSession,
   EditSessionError,
@@ -70,7 +71,7 @@ export function createMediaEditRoutes(): Router {
   }))
 
   // data-URL путь оставлен для одноразовой миграции старых base64-ассетов из проекта
-  router.post('/assets', asyncHandler(async (req, res) => {
+  router.post('/assets', requireObjectBody('Invalid asset payload'), asyncHandler(async (req, res) => {
     const { dataUrl } = (req.body ?? {}) as { dataUrl?: unknown }
     if (typeof dataUrl !== 'string' || !/^data:(image|video)\//iu.test(dataUrl) || /^data:image\/svg\+xml/iu.test(dataUrl)) {
       return res.status(400).json({ error: 'Expected an image or video data URL' })
@@ -89,7 +90,7 @@ export function createMediaEditRoutes(): Router {
 
   // ── Открытие файла в Проводнике/Finder ───────────────────────
 
-  router.post('/media/reveal', asyncHandler(async (req, res) => {
+  router.post('/media/reveal', requireObjectBody('Invalid reveal payload'), asyncHandler(async (req, res) => {
     const { src } = (req.body ?? {}) as { src?: unknown }
     if (typeof src !== 'string' || !src.startsWith('/media/') || src.includes('..')) {
       return res.status(400).json({ error: 'Invalid file path' })
@@ -127,7 +128,7 @@ export function createMediaEditRoutes(): Router {
 
   // ── «Открыть в …» (внешний редактор) ────────────────────────
 
-  router.post('/edit-sessions', asyncHandler(async (req, res) => {
+  router.post('/edit-sessions', requireObjectBody('Invalid edit session payload'), asyncHandler(async (req, res) => {
     const { src, projectId, sourceItemId, sourceName, boardSource, boardName } =
       (req.body ?? {}) as Record<string, unknown>
     if (typeof src !== 'string' || !src.startsWith('/media/') || src.includes('..')) {
@@ -169,7 +170,7 @@ export function createMediaEditRoutes(): Router {
     }
   }))
 
-  router.patch('/edit-sessions/:id', asyncHandler(async (req, res) => {
+  router.patch('/edit-sessions/:id', requireObjectBody('Invalid edit confirmation payload'), asyncHandler(async (req, res) => {
     if (!isSafeEditIdentifier(req.params.id)) {
       return res.status(400).json({ error: 'Invalid session ID' })
     }

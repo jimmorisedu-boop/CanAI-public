@@ -12,6 +12,7 @@ import { prepareFalModelSetup, FalModelSetupError } from './falModelSetup.js'
 import { prepareFalModelTestSamples } from './falModelTestSamples.js'
 import { JobLimitError } from './jobs.js'
 import type { IncomingRef } from './refs.js'
+import { requireObjectBody } from './requestValidation.js'
 
 export const catalogLibraryRouter = Router()
 
@@ -30,7 +31,7 @@ const familyIds = (id: string) => {
 }
 
 catalogLibraryRouter.get('/catalog/library', (_req, res) => res.json(catalogLibrary.view()))
-catalogLibraryRouter.patch('/catalog/defaults', async (req, res, next) => {
+catalogLibraryRouter.patch('/catalog/defaults', requireObjectBody('Invalid catalog defaults payload'), async (req, res, next) => {
   try {
     await catalogLibrary.setDefaults(req.body?.defaults ?? {}, req.body?.revision)
     res.json(catalogLibrary.view())
@@ -58,13 +59,13 @@ catalogLibraryRouter.post('/catalog/models/:id/lifecycle', async (req, res, next
   } catch (error) { next(error) }
 })
 
-catalogLibraryRouter.post('/catalog/drafts', async (req, res, next) => {
+catalogLibraryRouter.post('/catalog/drafts', requireObjectBody('Invalid model draft payload'), async (req, res, next) => {
   try {
     await catalogLibrary.saveDraft(req.body?.model, req.body?.revision)
     res.json(catalogLibrary.view())
   } catch (error) { next(error) }
 })
-catalogLibraryRouter.post('/catalog/discover', async (req, res, next) => {
+catalogLibraryRouter.post('/catalog/discover', requireObjectBody('Invalid discover payload'), async (req, res, next) => {
   try {
     const result = await discoverFalModel(req.body?.url)
     const existing = catalogLibrary.models().find(model => model.endpoint === result.model.endpoint)

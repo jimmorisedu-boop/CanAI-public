@@ -16,22 +16,22 @@ import {
  */
 export function useEditNotices(sessions: PublicEditSession[], currentProjectId?: string | null) {
   const memory = useRef(createEditNoticeMemory())
-  const [, forceRender] = useState(0)
+  const [version, setVersion] = useState(0)
 
   const visible = useMemo(
     () => visibleEditNotices(sessions, memory.current, Date.now(), currentProjectId),
     // Перерасчёт по новому снапшоту и по «скрыть»/«забыть» ниже.
-    [sessions, currentProjectId, forceRender],
+    [sessions, currentProjectId, version],
   )
 
   const dismiss = useCallback((session: PublicEditSession) => {
     dismissEditNotice(memory.current, session)
-    forceRender((value) => value + 1)
+    setVersion((value) => value + 1)
   }, [])
 
   const forget = useCallback((sessionId: string) => {
     forgetEditNotices(memory.current, sessionId)
-    forceRender((value) => value + 1)
+    setVersion((value) => value + 1)
   }, [])
 
   return { visible, dismiss, forget }

@@ -29,8 +29,8 @@ export function AssistantPackageRefinement({projectId,conversationId,view,busy,o
     {selection.canSelect&&<>
       <h4>{t('Refine one draft material')}</h4>
       <p>{t('Describe changes to its current proposal. Review the new request price before sending; other materials stay saved.')}</p>
-      <button className="ui-btn quiet" disabled={!enabled} onClick={fromCanvas}>{t('Use canvas material selection')}</button>
-      <div role="group" aria-label={t('Material to refine')}>{selection.materials.map(m=><button key={m.itemId} className="ui-btn quiet" aria-pressed={m.itemId===itemId} disabled={!enabled} onClick={()=>{setItemId(m.itemId);setError('')}}>{t('Refine material · {0}',{0:m.name})}</button>)}</div>
+      <button type="button" className="ui-btn quiet" disabled={!enabled} onClick={fromCanvas}>{t('Use canvas material selection')}</button>
+      <div role="group" aria-label={t('Material to refine')}>{selection.materials.map(m=><button type="button" key={m.itemId} className="ui-btn quiet" aria-pressed={m.itemId===itemId} disabled={!enabled} onClick={()=>{setItemId(m.itemId);setError('')}}>{t('Refine material · {0}',{0:m.name})}</button>)}</div>
       {material&&<form onSubmit={event=>{event.preventDefault();void send()}}>
         <label>{t('Material feedback')}<textarea ref={feedbackField} aria-label={t('Material feedback')} value={feedback} maxLength={12000} disabled={!enabled} onChange={event=>setFeedback(event.target.value)} /></label>
         <button className="ui-btn" disabled={!enabled||!feedback.trim()} type="submit">{t(sending?'Working…':'Send material feedback')}</button>
@@ -42,7 +42,7 @@ export function AssistantPackageRefinement({projectId,conversationId,view,busy,o
       {versions.map(v=><details key={v.id}>
         <summary>{t('Version {0}',{0:v.number})}{v.chosen?' · '+t('Selected version'):''}</summary>
         {v.canvas.map(row=><div key={row.itemId}>{row.snapshot.kind==='image'?<AssistantImageComparison before={view.canvas.find(c=>c.itemId===row.itemId)?.before} after={row.snapshot}/>:<p>{String(row.snapshot.text??'')}</p>}</div>)}
-        <button className="ui-btn quiet" disabled={!enabled||v.chosen} onClick={()=>onVersion(v.id)}>{t('Use version {0} · {1}',{0:v.number,1:m.name})}</button>
+        <button type="button" className="ui-btn quiet" disabled={!enabled||v.chosen} onClick={()=>onVersion(v.id)}>{t('Use version {0} · {1}',{0:v.number,1:m.name})}</button>
       </details>)}
     </section>})}
   </section>

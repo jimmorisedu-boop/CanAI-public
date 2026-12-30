@@ -69,7 +69,7 @@ export function planGeneration(input: LaunchPlanInput): LaunchPlan {
   const refsToSend = typed ? refs : refs.filter((ref) => ref.kind !== 'text')
 
   const hasImageRefs = refs.some((ref) => ref.kind !== 'text') || Boolean(sketchTarget)
-  const hasVideoRefs = kind === 'video' && refs.some((ref) => ref.kind === 'video')
+  const hasVideoRefs = (kind === 'video' || kind === 'audio') && refs.some((ref) => ref.kind === 'video')
 
   const model = resolveModel(hasImageRefs, hasVideoRefs)
   const referenceRatio = referenceAspectRatio(refs, sketchTarget, itemById)

@@ -37,6 +37,7 @@ Drag the top handle to change the height. Choose Expand workbench for a wider, t
 - System labels follow the selected interface language; Assistant prompts, profile instructions, and chat messages remain in their original language.
 - Scroll the conversation independently. Back to latest reply returns to the newest answer. In short windows, scroll the panel to reach the composer and Send button.
 - Type / for /plan, /profile, /macro, /compare, /qa, /recipe, /expand, or /compact. Type @ to mention Studio Kit, cards, or macros. While Assistant is working, you can queue a follow-up.
+- Assistant surfaces model hints matching the selected references.
 
 ## Related topics
 

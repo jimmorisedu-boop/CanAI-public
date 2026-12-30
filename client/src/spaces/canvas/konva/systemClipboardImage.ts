@@ -37,6 +37,7 @@ interface ClipboardDeps {
    * Картинка ждёт её: придя первой, она была бы перетёрта текстом.
    */
   after?: Promise<unknown>
+  isCurrent?: () => boolean
 }
 
 async function repaintAsPng(blob: Blob): Promise<Blob> {
@@ -63,6 +64,8 @@ async function repaintAsPng(blob: Blob): Promise<Blob> {
  * и перерисовка занимают сотни миллисекунд, и к их концу браузер уже не считал
  * бы нажатие Ctrl+C «живым действием человека» — запись в буфер отклонялась бы.
  */
+class SupersededClipboardWrite extends Error {}
+
 export async function copyImageToSystemClipboard(
   item: CanvasItem,
   ownPayload: string,
@@ -79,13 +82,19 @@ export async function copyImageToSystemClipboard(
   const toPng = deps.toPng ?? repaintAsPng
   const png = (async () => {
     if (deps.after) await deps.after.catch(() => {})
+    if (deps.isCurrent && !deps.isCurrent()) throw new SupersededClipboardWrite()
     const response = await request(item.src!)
     if (!response.ok) throw new Error('Image is unavailable')
     const blob = await response.blob()
-    return needsPngConversion(blob.type) ? toPng(blob) : blob
+    const ready = needsPngConversion(blob.type) ? await toPng(blob) : blob
+    if (deps.isCurrent && !deps.isCurrent()) throw new SupersededClipboardWrite()
+    return ready
   })()
+  // Clipboard.write may reject before it observes the promised PNG.
+  void png.catch(() => {})
 
   try {
+    if (deps.isCurrent && !deps.isCurrent()) return false
     await write([new ClipboardItem({
       'image/png': png,
       // Метка нашего буфера едет рядом: без неё Ctrl+V внутри приложения
@@ -95,6 +104,7 @@ export async function copyImageToSystemClipboard(
     })])
     return true
   } catch (error) {
+    if (error instanceof SupersededClipboardWrite) return false
     // Браузер отказал (нет разрешения, картинка не читается) — внутренний
     // буфер при этом уже заполнен, копирование внутри приложения работает.
     // В журнал — обязательно: иначе «не вставляется в Фотошоп» не разобрать.

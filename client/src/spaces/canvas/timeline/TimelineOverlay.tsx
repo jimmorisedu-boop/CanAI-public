@@ -73,7 +73,7 @@ export function TimelineOverlay({ session, store }: { session: TimelineSession; 
   useDialogFocus(dialogRef, () => {
     if (inCanvas) return
     session.close()
-  })
+  }, !inCanvas)
 
   useEffect(() => {
     dialogRef.current?.focus({ preventScroll: true })
@@ -178,8 +178,8 @@ export function TimelineOverlay({ session, store }: { session: TimelineSession; 
     <div
       className={`timeline-overlay${inCanvas ? ' canvas' : ''}`}
       ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
+      role={inCanvas ? undefined : 'dialog'}
+      aria-modal={inCanvas ? undefined : true}
       aria-label={t('Clip editing')}
       tabIndex={-1}
     >

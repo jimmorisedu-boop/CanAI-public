@@ -13,15 +13,17 @@ import { installExitNotes, startLifeSigns } from './lifeSigns.js'
 import { startPresenceWarmup } from './boardPresence.js'
 import { markUiOpened, uiOpened } from './uiOpened.js'
 import { applyProxyDispatcher } from './proxyDispatcher.js'
-import { jobs } from './jobs.js'
+import { getJobsRecoveryStatus, jobs, markJobsRecoveryBlocked } from './jobs.js'
 import { LifecycleManager } from './lifecycle.js'
 import { attachMediaRoutes } from './mediaRoute.js'
 import { flushMacroRuns, restoreMacroRuns } from './macroRuns.js'
 import { startRemoteServer, stopRemoteServer } from './remoteRuntime.js'
 import { boardMediaFiles, ensureProjects, listProjects } from './projects.js'
 import { onboarding } from './onboarding.js'
-import { apiRouter, attachDesktopUpdates, attachLifecycle, attachMcpAllowViteDev, closeMcpStreams, mcpRouter, mediaImportManager } from './routes.js'
+import { apiRouter, attachDesktopUpdates, attachLifecycle, attachMcpAllowViteDev, attachMcpAuthToken, closeMcpStreams, mcpRouter, mediaImportManager } from './routes.js'
+import { ensureMcpAuthToken } from './mcp/authToken.js'
 import { closeBoardEventStreams } from './projectEvents.js'
+import { registerCanvasDeliveryListener } from './projectRoutes.js'
 import { closeWorkspaceEventStreams } from './projectWorkspaceRoutes.js'
 import { restoreJobs } from './runner.js'
 import { ensureMediaDir } from './storage.js'
@@ -99,7 +101,10 @@ async function main(): Promise<void> {
   await startEditionPostOnboarding()
   await ensureProjects()
   void workspaceDocuments.start().catch((error) => logError('project-documents', error))
-  await startAgentRuntime()
+  if (process.env.CANAI_ENABLE_AGENTS === '1') {
+    registerCanvasDeliveryListener((projectId, snapshot) => agentHost.acknowledgeCanvasDelivery(projectId, snapshot))
+    await startAgentRuntime()
+  }
   await startEditionPostWorkspace()
   // Раскладка media по доскам: чтобы материал доски можно было найти руками.
   // Ссылки при этом не меняются — где лежит файл, помнит индекс (mediaLayout).
@@ -110,25 +115,30 @@ async function main(): Promise<void> {
   if (sorted.skipped > 0) console.warn(`[CanAI] media: ${sorted.skipped} files not moved (occupied name or file holds another program)`)
   await mediaImportManager.recoverInterrupted()
 
-  // Recover jobs before media GC. A valid jobs backup can contain the only
-  // durable reference to a paid result or an ambiguous in-flight request;
-  // GC must see that recovered snapshot before deciding which media is unused.
-  const recoveredJobs = await restoreJobs()
-  await startEditionPostRestoreJobs()
-  if (recoveredJobs.restored > 0 || recoveredJobs.failed > 0) {
-    console.log(`[CanAI] jobs after restart: resumed ${recoveredJobs.restored}, retries required ${recoveredJobs.failed}`)
+  try {
+    const recoveredJobs = await restoreJobs()
+    if (recoveredJobs.restored > 0 || recoveredJobs.failed > 0) {
+      console.log(`[CanAI] задачи после перезапуска: продолжено ${recoveredJobs.restored}, требуют повтора ${recoveredJobs.failed}`)
+    }
+    await startEditionPostRestoreJobs()
+  } catch (error) {
+    markJobsRecoveryBlocked(error instanceof Error ? error.message : undefined)
+    logError('jobs-recovery', error)
+    console.warn('[CanAI] очередь задач повреждена, запуск генерации заблокирован до проверки файлов')
   }
-
-  // Сначала безопасно завершаем GC, затем открываем API. Даже на старте щадим
-  // свежие файлы: они могли появиться перед аварийным завершением до autosave.
-  const startupGc = await gcMedia(GC_MIN_AGE_MS)
-  if (startupGc.removed > 0) console.log(`[CanAI] GC: removed ${startupGc.removed} unused media files`)
+  // Restore first. Otherwise a valid-JSON file with invalid jobs could let GC
+  // run before schema validation and delete media from the lost queue suffix.
+  if (getJobsRecoveryStatus().state !== 'blocked') {
+    const startupGc = await gcMedia(GC_MIN_AGE_MS)
+    if (startupGc.removed > 0) console.log(`[CanAI] GC: удалено ${startupGc.removed} неиспользуемых media-файлов`)
+  }
   // Опись портативных компонентов: одна строка в логе, если чего-то нет.
   // Ничего не качает — это ответ на вопрос «почему у него не работает» без
   // переписки, а кнопки живут в настройках.
   const missing = missingComponentsLine(await componentInventory())
   if (missing) console.log(`[CanAI] ${missing}`)
   setInterval(() => {
+    if (getJobsRecoveryStatus().state === 'blocked') return
     gcMedia(GC_MIN_AGE_MS)
       .then(({ removed }) => removed > 0 && console.log(`[CanAI] GC: removed ${removed} media files (scheduled)`))
       .catch((err) => logError('gc', err))
@@ -141,8 +151,15 @@ async function main(): Promise<void> {
   const allowViteDev = process.env.CANAI_STRICT_ORIGIN !== '1'
     && (process.env.NODE_ENV !== 'production' || !hasDist)
 
+  const mcpToken = await ensureMcpAuthToken()
+  attachMcpAuthToken(mcpToken)
+
   const app = express()
+  app.disable('x-powered-by')
   app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Frame-Options', 'DENY')
     const rawHost = String(req.headers.host ?? '').toLowerCase()
     // [::1]:8787 — валидный loopback; наивный split(':')[0] превращал его в '['
     const hostname = rawHost.startsWith('[')
@@ -214,7 +231,7 @@ async function main(): Promise<void> {
 
   // строго loopback: API умеет запускать программы (edit-sessions) и тратить ключ fal —
   // из локальной сети (Wi-Fi кафе, офис) он никому виден быть не должен
-  const lifecycle = new LifecycleManager(config.runtimeControlFile, config.port)
+  const lifecycle = new LifecycleManager(config.runtimeControlFile, config.port, process.pid, mcpToken)
   const server = http.createServer(app)
   const editionHttp = attachEditionHttp(server, hasDist)
   const shutdown = async (): Promise<void> => {
@@ -235,10 +252,6 @@ async function main(): Promise<void> {
       await flushMacroRuns()
     } catch (error) {
       logError('shutdown-macro-runs', error)
-    }
-    try {
-    } catch (error) {
-      logError('shutdown-share-funnel', error)
     }
     try {
       await stopRemoteServer()

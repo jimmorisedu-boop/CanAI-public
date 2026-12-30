@@ -1,4 +1,7 @@
 import express, { Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
+import { safeServerError } from './apiError.js'
+import { compileBodyValidator } from './requestValidation.js'
 import { isCanvasSnapshot } from './canvasSnapshot.js'
 import {
   createProject,
@@ -23,7 +26,14 @@ import { boardPresenceSummary } from './boardPresence.js'
 import { logNote } from './log.js'
 import { conflictLine, repeatedWriteLine } from './projectWriteLog.js'
 import { missingCanvasMedia } from './canvasMediaIntegrity.js'
-import { agentHost } from './agents/runtime.js'
+
+export type CanvasDeliveryListener = (projectId: string, snapshot: unknown) => Promise<void>
+const canvasDeliveryListeners = new Set<CanvasDeliveryListener>()
+
+export function registerCanvasDeliveryListener(listener: CanvasDeliveryListener): () => void {
+  canvasDeliveryListeners.add(listener)
+  return () => { canvasDeliveryListeners.delete(listener) }
+}
 
 // CRUD досок + чтение/запись холста
 export const projectRouter = Router()
@@ -33,7 +43,7 @@ function reqProjectId(req: express.Request): string | null {
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null
 }
 
-projectRouter.get('/projects', async (_req, res) => {
+projectRouter.get('/projects', asyncHandler(async (_req, res) => {
   try {
     const list = await listProjects()
     const projects = await Promise.all(
@@ -47,13 +57,34 @@ projectRouter.get('/projects', async (_req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not read the board list' })
   }
-})
+}))
 
-projectRouter.post('/projects', async (req, res) => {
-  const { name, initialSnapshot } = (req.body ?? {}) as { name?: unknown; initialSnapshot?: unknown }
-  if (name !== undefined && typeof name !== 'string') {
-    return res.status(400).json({ error: 'Invalid board name' })
+const validateCreateProjectBody = compileBodyValidator({
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    initialSnapshot: { type: 'object' },
+  },
+}, 'Invalid board data')
+
+projectRouter.post('/projects', asyncHandler(async (req, res) => {
+  const checked = validateCreateProjectBody(req.body ?? {})
+  if (!checked.ok) {
+    const raw = (req.body ?? {}) as { name?: unknown; initialSnapshot?: unknown }
+    if (req.body !== undefined && (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body))) {
+      return res.status(400).json({ error: 'Invalid board data', code: 'INVALID_BODY' })
+    }
+    if (raw.name !== undefined && typeof raw.name !== 'string') {
+      return res.status(400).json({ error: 'Invalid board name' })
+    }
+    if (raw.initialSnapshot !== undefined && !isCanvasSnapshot(raw.initialSnapshot)) {
+      return res.status(400).json({
+        error: 'Invalid board data (images/videos must use /media/… links, not base64)',
+      })
+    }
+    return res.status(400).json({ error: checked.error, code: 'INVALID_BODY' })
   }
+  const { name, initialSnapshot } = (req.body ?? {}) as { name?: unknown; initialSnapshot?: unknown }
   if (initialSnapshot !== undefined && !isCanvasSnapshot(initialSnapshot)) {
     return res.status(400).json({
       error: 'Invalid board data (images/videos must use /media/… links, not base64)',
@@ -66,9 +97,9 @@ projectRouter.post('/projects', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not create board' })
   }
-})
+}))
 
-projectRouter.patch('/projects/:id', async (req, res) => {
+projectRouter.patch('/projects/:id', asyncHandler(async (req, res) => {
   const body = req.body
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return res.status(400).json({ error: 'Invalid board update' })
@@ -98,9 +129,9 @@ projectRouter.patch('/projects/:id', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not refresh board' })
   }
-})
+}))
 
-projectRouter.delete('/projects/:id', async (req, res) => {
+projectRouter.delete('/projects/:id', asyncHandler(async (req, res) => {
   try {
     const project = await trashProject(req.params.id)
     if (!project) return res.status(404).json({ error: 'Board not found' })
@@ -108,17 +139,17 @@ projectRouter.delete('/projects/:id', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not delete board' })
   }
-})
+}))
 
-projectRouter.get('/project-trash', async (_req, res) => {
+projectRouter.get('/project-trash', asyncHandler(async (_req, res) => {
   try {
     res.json({ projects: await listTrashedProjects() })
   } catch {
     res.status(500).json({ error: 'Could not read Trash' })
   }
-})
+}))
 
-projectRouter.post('/project-trash/:id/restore', async (req, res) => {
+projectRouter.post('/project-trash/:id/restore', asyncHandler(async (req, res) => {
   try {
     const project = await restoreTrashedProject(req.params.id)
     if (!project) return res.status(404).json({ error: 'Board not found in trash' })
@@ -126,14 +157,14 @@ projectRouter.post('/project-trash/:id/restore', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not restore board' })
   }
-})
+}))
 
 // Очистить корзину целиком. Срока жизни у неё нет намеренно (восстановление
 // доски должно работать и через месяц), но чистить по одной доске — работа на
 // час: у пользователя их накопилось шесть десятков, и они держали 766 МБ медиа,
 // которые иначе убрал бы сборщик мусора (найдено прогоном 20.08.2026).
 // Возвращаем, сколько удалили: человеку важно видеть, что действие сработало.
-projectRouter.delete('/project-trash', async (_req, res) => {
+projectRouter.delete('/project-trash', asyncHandler(async (_req, res) => {
   try {
     const trashed = await listTrashedProjects()
     let deleted = 0
@@ -144,9 +175,9 @@ projectRouter.delete('/project-trash', async (_req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not empty Trash' })
   }
-})
+}))
 
-projectRouter.delete('/project-trash/:id', async (req, res) => {
+projectRouter.delete('/project-trash/:id', asyncHandler(async (req, res) => {
   try {
     const deleted = await deleteTrashedProjectPermanently(req.params.id)
     if (!deleted) return res.status(404).json({ error: 'Board not found in trash' })
@@ -154,9 +185,9 @@ projectRouter.delete('/project-trash/:id', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not permanently delete the board' })
   }
-})
+}))
 
-projectRouter.get('/projects/:id/versions', async (req, res) => {
+projectRouter.get('/projects/:id/versions', asyncHandler(async (req, res) => {
   try {
     const versions = await listProjectVersions(req.params.id)
     if (!versions) return res.status(404).json({ error: 'Board not found' })
@@ -164,9 +195,9 @@ projectRouter.get('/projects/:id/versions', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not read the board versions' })
   }
-})
+}))
 
-projectRouter.post('/projects/:id/versions/:version/restore', async (req, res) => {
+projectRouter.post('/projects/:id/versions/:version/restore', asyncHandler(async (req, res) => {
   try {
     const project = await restoreProjectVersion(req.params.id, req.params.version)
     if (!project) return res.status(404).json({ error: 'Version not found' })
@@ -174,9 +205,9 @@ projectRouter.post('/projects/:id/versions/:version/restore', async (req, res) =
   } catch {
     res.status(500).json({ error: 'Could not restore version' })
   }
-})
+}))
 
-projectRouter.get('/projects/:id/events', async (req, res) => {
+projectRouter.get('/projects/:id/events', asyncHandler(async (req, res) => {
   const id = req.params.id
   if (!isSafeProjectId(id)) return res.status(400).json({ error: 'Invalid board' })
 
@@ -282,9 +313,9 @@ projectRouter.get('/projects/:id/events', async (req, res) => {
     }
   }, 20_000)
   ping.unref()
-})
+}))
 
-projectRouter.get('/project', async (req, res) => {
+projectRouter.get('/project', asyncHandler(async (req, res) => {
   const id = reqProjectId(req)
   if (!id) return res.status(400).json({ error: 'Missing board' })
   try {
@@ -299,9 +330,9 @@ projectRouter.get('/project', async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Could not read the board' })
   }
-})
+}))
 
-projectRouter.post('/project', async (req, res) => {
+projectRouter.post('/project', asyncHandler(async (req, res) => {
   const id = reqProjectId(req)
   if (!id) return res.status(400).json({ error: 'Missing board' })
   const { snapshot, expectedRevision, conflictKey } = (req.body ?? {}) as {
@@ -393,21 +424,22 @@ projectRouter.post('/project', async (req, res) => {
     // старым номером ревизии — доска уже записана, и повтор раньше уходил в
     // конфликтную копию «из-за другой вкладки», которой не было.
     res.json({ ok: true, revision: result.revision })
-    // The regular browser save is the commit point for staged agent canvas
-    // results.  The Host only updates its receipt after this durable write;
-    // it never rewrites the open board behind the browser.
-    void agentHost.acknowledgeCanvasDelivery(id, snapshot).catch((error) => {
-      logNote('agents', `Could not confirm delivery of result ${id}: ${error instanceof Error ? error.message : String(error)}`)
-    })
+    // Notify optional listeners (for example Agent Host when CANAI_ENABLE_AGENTS=1)
+    // after the browser durable write commits; listeners never rewrite open boards.
+    for (const listener of canvasDeliveryListeners) {
+      void listener(id, snapshot).catch((error) => {
+        logNote('project', `Canvas delivery listener failed for ${id}: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    }
   } catch {
     res.status(500).json({ error: 'Could not save the board' })
   }
-})
+}))
 
 // Нумерация экспорта: клиент просит номера для меток, сервер их выдаёт и
 // запоминает. Имя доски берём ЗДЕСЬ, а не с клиента: оно должно совпадать с
 // тем, по которому считается счётчик, иначе номера разъедутся с именами.
-projectRouter.post('/exports/reserve', async (req, res) => {
+projectRouter.post('/exports/reserve', asyncHandler(async (req, res) => {
   try {
     const body = (req.body ?? {}) as { project?: unknown; groups?: unknown }
     const id = typeof body.project === 'string' ? body.project.trim() : ''
@@ -426,6 +458,6 @@ projectRouter.post('/exports/reserve', async (req, res) => {
     const board = exportBoardName(meta?.name)
     res.json({ board, starts: await reserveExportNumbers(board, groups) })
   } catch (error) {
-    res.status(500).json({ error: error instanceof Error ? error.message : 'Could not issue numbers' })
+    safeServerError(res, error, 'Could not issue numbers', 'EXPORT_RESERVE_FAILED', 'exports')
   }
-})
+}))

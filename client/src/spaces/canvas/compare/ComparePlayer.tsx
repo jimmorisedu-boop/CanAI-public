@@ -48,7 +48,7 @@ export function ComparePlayer({
   const t = useT()
   return (
     <div className="compare-player">
-      <button
+      <button type="button"
         className="compare-play"
         aria-label={playing ? t('Pause') : t('Play')}
         title={playing ? t('Pause (Space)') : t('Play (Space)')}
@@ -90,7 +90,7 @@ export function ComparePlayer({
       <div className="compare-player-options" id="compare-playback-options" hidden={!showOptions}>
         <div className="compare-rates">
           {RATES.map((value) => (
-            <button
+            <button type="button"
               key={value}
               className={`compare-rate ${rate === value ? 'on' : ''}`}
               onClick={() => onRate(value)}

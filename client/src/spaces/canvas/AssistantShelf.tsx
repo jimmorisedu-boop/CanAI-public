@@ -180,6 +180,7 @@ export function AssistantShelf({
   projectId,
   store,
   models,
+  refs,
   height,
   shelfRef,
   fitHistory = false,
@@ -198,6 +199,7 @@ export function AssistantShelf({
   projectId: string
   store: CanvasStore
   models: CatalogModel[]
+  refs?: readonly SelectionRef[]
   height: number
   shelfRef?: RefObject<HTMLElement>
   fitHistory?: boolean
@@ -505,7 +507,7 @@ export function AssistantShelf({
   const shelfBody = (
     <>
       <header className="assistant-shelf-head">
-        <button
+        <button type="button"
           className="icon-btn"
           aria-label={t('Chats')}
           aria-expanded={snapshot.drawerOpen}
@@ -536,6 +538,7 @@ export function AssistantShelf({
             models,
             selectedModelId: snapshot.active?.meta.selectedModelId,
             chatLoadState: snapshot.loadState,
+            refs,
           }).map((option) => (
             <option key={option.value} value={option.value} disabled={option.disabled} title={option.title}>
               {option.label}
@@ -558,7 +561,7 @@ export function AssistantShelf({
             </svg>
           </button>
         )}
-        <button
+        <button type="button"
           className="icon-btn"
           aria-label={t('New chat')}
           onClick={() => {

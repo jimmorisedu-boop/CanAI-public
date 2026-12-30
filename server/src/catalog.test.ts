@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CATALOG, DEFAULT_MODEL, inferKind, normalizeEndpoint } from './catalog.js'
+import { CATALOG, DEFAULT_MODEL, inferKind, normalizeEndpoint, resolveModel } from './catalog.js'
 import { validateModelRefs } from './modelRefLimits.js'
+import { prepareImageParams } from '../../packages/model-catalog/imageParams.js'
 import { mediaLaunchUsd } from '../../packages/model-catalog/mediaCost.js'
 
 test('normalizeEndpoint accepts endpoint ids and official fal.ai model links', () => {
@@ -27,6 +28,18 @@ test('video edit endpoints are classified as video before generic edit', () => {
   assert.equal(inferKind('xai/grok-imagine-video/edit-video'), 'video')
   assert.equal(inferKind('owner/video-edit'), 'video')
   assert.equal(inferKind('fal-ai/flux/dev/image-edit'), 'image')
+})
+
+test('image endpoints from video-named families are classified as image', () => {
+  assert.equal(inferKind('kling/v4/image-to-image'), 'image')
+  assert.equal(inferKind('fal-ai/kling-image/o3/image-to-image'), 'image')
+  assert.equal(inferKind('fal-ai/kling-image/o1'), 'image')
+  assert.equal(inferKind('fal-ai/wan/v2.7/pro/edit'), 'image')
+  assert.equal(inferKind('fal-ai/hunyuan-image/v3/instruct/edit'), 'image')
+  assert.equal(inferKind('luma/agent/uni-1/v1/max/edit'), 'image')
+  assert.equal(inferKind('google/gemini-omni-flash/edit'), 'video')
+  assert.equal(inferKind('kling-video/v2.5/image-to-video'), 'video')
+  assert.equal(inferKind('bytedance/seedance-2.0/image-to-video'), 'video')
 })
 
 test('fal OpenRouter endpoints are classified as text', () => {
@@ -352,13 +365,18 @@ test('Seedance 2.5 reference limits reject only the schema boundaries', () => {
   ]) ?? '', /no more than 10$/i)
 })
 
-test('на канвасе у звука одна модель — разделение дорожки', () => {
-  // Решение пользователя 19.08.2026: чип «Звук» перестал быть генерацией и
-  // стал разделением. Музыка и озвучка НЕ удалены — они скрыты с канваса и
-  // остаются доступны в нодах, поэтому проверяем и то, и другое.
+test('на канвасе у звука видны разделение дорожки, Seed Audio 1.5, Lyria 3.5 и Mirelo SFX 2.1', () => {
   const audio = CATALOG.filter((model) => model.kind === 'audio')
   const onCanvas = audio.filter((model) => !model.canvasHidden)
-  assert.deepEqual(onCanvas.map((model) => model.id), ['sam-audio-separate'])
+  assert.deepEqual(
+    onCanvas.map((model) => model.id),
+    ['sam-audio-separate', 'seed-audio-1-5', 'lyria-3-5', 'mirelo-sfx-2-1', 'seed-audio-1-5-video'],
+  )
+  const lyria35 = audio.find((model) => model.id === 'lyria-3-5')!
+  assert.equal(lyria35.endpoint, 'google/lyria-3.5')
+  assert.equal(lyria35.imageInputField, 'image_url')
+  assert.equal(lyria35.maxImageRefs, 1)
+  assert.equal(lyria35.pricing?.usd, 0.1)
   for (const id of ['lyria', 'eleven-tts', 'eleven-sfx']) {
     assert.ok(audio.some((model) => model.id === id), `${id} должна остаться для нод`)
   }
@@ -433,6 +451,8 @@ test('bundled catalog includes Seedream 5.5, Nano Banana 3, Happy Wan, Happy Wan
     nano3.params?.find((param) => param.name === 'resolution')?.options?.map((option) => option.value),
     ['1K', '2K', '4K', '8K'],
   )
+  assert.ok(nano3.params?.some((param) => param.name === 'system_prompt'))
+  assert.ok(nano3Edit.params?.some((param) => param.name === 'system_prompt'))
   assert.equal(mediaLaunchUsd(nano3, {}), null)
 
   const happyWan = CATALOG.find((item) => item.id === 'happy-wan')!
@@ -469,4 +489,121 @@ test('bundled catalog includes Seedream 5.5, Nano Banana 3, Happy Wan, Happy Wan
   assert.equal(flux3I2v.endImageInputField, 'end_image_url')
   assert.equal(flux3I2v.maxImageRefs, 2)
   assert.equal(mediaLaunchUsd(flux3, { resolution: '2K', duration: 5 }), 2)
+})
+
+test('bundled catalog includes FLUX.2 Pro Edit and FLUX.2 Max Edit with 4MP image_size adapter', () => {
+  for (const [id, endpoint, usd2k, usd4mp] of [
+    ['flux-2-pro-edit', 'fal-ai/flux-2-pro/edit', 0.06, 0.075],
+    ['flux-2-max-edit', 'fal-ai/flux-2-max/edit', 0.13, 0.16],
+  ] as const) {
+    const model = CATALOG.find((item) => item.id === id)!
+    assert.ok(model, `${id} missing from CATALOG`)
+    assert.equal(model.endpoint, endpoint)
+    assert.equal(model.refs, true)
+    assert.equal(model.imageInputField, 'image_urls')
+    assert.equal(model.minImageRefs, 1)
+    assert.equal(model.maxImageRefs, 9)
+
+    const prepared = prepareImageParams(
+      model,
+      { aspect_ratio: '16:9', resolution: '2K' },
+      [{ kind: 'image', src: '/media/ref1.jpg', width: 1920, height: 1080 }],
+    )
+    assert.equal(prepared.aspect_ratio, undefined)
+    assert.equal(prepared.resolution, undefined)
+    assert.deepEqual(prepared.image_size, { width: 2048, height: 1152 })
+    assert.equal(mediaLaunchUsd(model, { resolution: '2K' }), usd2k)
+
+    const max169 = prepareImageParams(
+      model,
+      { aspect_ratio: '16:9', resolution: '4MP' },
+      [{ kind: 'image', src: '/media/ref1.jpg', width: 1920, height: 1080 }],
+    )
+    assert.deepEqual(max169.image_size, { width: 2560, height: 1440 })
+
+    const maxSquare = prepareImageParams(
+      model,
+      { aspect_ratio: '1:1', resolution: '4MP' },
+      [{ kind: 'image', src: '/media/ref1.jpg', width: 1920, height: 1080 }],
+    )
+    assert.deepEqual(maxSquare.image_size, { width: 2000, height: 2000 })
+
+    const maxAuto = prepareImageParams(
+      model,
+      { aspect_ratio: 'auto', resolution: '4MP' },
+      [{ kind: 'image', src: '/media/ref1.jpg', width: 1920, height: 1080 }],
+    )
+    assert.deepEqual(maxAuto.image_size, { width: 2560, height: 1440 })
+    assert.equal(mediaLaunchUsd(model, { resolution: '4MP' }), usd4mp)
+  }
+})
+
+test('bundled catalog includes FLUX 3.1 Image Edit and Meta Muse Image 2 Edit', () => {
+  const flux31 = CATALOG.find((item) => item.id === 'flux-3-1-edit')!
+  assert.ok(flux31)
+  assert.equal(flux31.endpoint, 'blackforestlabs/flux-3.1/edit-image')
+  assert.equal(flux31.kind, 'image')
+  assert.equal(inferKind(flux31.endpoint), 'image')
+  assert.equal(flux31.refs, true)
+  assert.equal(flux31.imageInputField, 'image_urls')
+  assert.equal(flux31.maxImageRefs, 10)
+  assert.deepEqual(
+    flux31.params?.find((param) => param.name === 'resolution')?.options?.map((o) => o.value),
+    ['1k', '2k', '4k'],
+  )
+  assert.equal(mediaLaunchUsd(flux31, { resolution: '1k' }), 0.03)
+  assert.equal(mediaLaunchUsd(flux31, { resolution: '2k' }), 0.06)
+  assert.equal(mediaLaunchUsd(flux31, { resolution: '4k' }), 0.28)
+
+  const muse = CATALOG.find((item) => item.id === 'muse-image-2-edit')!
+  assert.ok(muse)
+  assert.equal(muse.endpoint, 'meta/muse-image-2/edit')
+  assert.equal(muse.kind, 'image')
+  assert.equal(muse.refs, true)
+  assert.equal(muse.imageInputField, 'image_urls')
+  assert.equal(muse.maxImageRefs, 10)
+  assert.equal(mediaLaunchUsd(muse, { resolution: '4MP' }), 0.01)
+
+  const muse4mp = prepareImageParams(
+    muse,
+    { aspect_ratio: '16:9', resolution: '4MP' },
+    [{ kind: 'image', src: '/media/ref1.jpg', width: 1920, height: 1080 }],
+  )
+  assert.deepEqual(muse4mp.image_size, { width: 2560, height: 1440 })
+
+  const museAutoNoDims = prepareImageParams(
+    muse,
+    { aspect_ratio: 'auto', resolution: '2K' },
+    [{ kind: 'image', src: '/media/ref1.jpg' }],
+  )
+  assert.equal('image_size' in museAutoNoDims, false)
+  assert.equal('aspect_ratio' in museAutoNoDims, false)
+})
+
+test('bundled catalog includes ElevenLabs v4 TTS with promptInputField text and emotion tag support', () => {
+  const tts4 = CATALOG.find((item) => item.id === 'eleven-v4-tts')!
+  assert.ok(tts4)
+  assert.equal(tts4.endpoint, 'elevenlabs/tts/eleven-v4')
+  assert.equal(tts4.kind, 'audio')
+  assert.equal(tts4.canvasHidden, true)
+  assert.equal(tts4.promptInputField, 'text')
+  assert.equal(tts4.pricing?.usd, 0.08)
+  assert.equal(tts4.pricing?.perPromptChars, 1000)
+
+  const resolved = resolveModel('eleven-v4-tts', 'audio', false)
+  assert.equal(resolved.endpoint, 'elevenlabs/tts/eleven-v4')
+  assert.equal(resolved.promptInput, 'text')
+})
+
+test('bundled catalog includes Google Lyria 3 Pro music model', () => {
+  const lyria3 = CATALOG.find((item) => item.id === 'lyria-3-pro')!
+  assert.ok(lyria3)
+  assert.equal(lyria3.endpoint, 'fal-ai/lyria3/pro')
+  assert.equal(lyria3.kind, 'audio')
+  assert.equal(lyria3.canvasHidden, true)
+  assert.ok(!lyria3.englishPromptOnly)
+
+  const resolved = resolveModel('lyria-3-pro', 'audio', false)
+  assert.equal(resolved.endpoint, 'fal-ai/lyria3/pro')
+  assert.equal(resolved.promptInput, 'prompt')
 })

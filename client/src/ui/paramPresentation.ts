@@ -1,4 +1,4 @@
-import type { ParamSpec } from '../types'
+import type { JobKind, ParamSpec } from '../types'
 import { t } from '../i18n/translate.js'
 
 // Display only: preserve the provider's keys, values and dependency rules.
@@ -17,6 +17,13 @@ const labels: Record<string, string> = {
 
 export function paramDisplayLabel(spec: ParamSpec): string {
   return labels[paramPresentationKey(spec)] ?? spec.label
+}
+
+export function negativePromptPlaceholder(kind?: JobKind): string {
+  if (kind === 'image') return 'What to exclude from the image'
+  if (kind === 'video') return 'What to exclude from the video'
+  if (kind === 'audio') return 'What to exclude from the audio'
+  return 'What to exclude'
 }
 
 // fal's ImageSizePreset contract: fal-ai/fal, toolkit/image/image.py.

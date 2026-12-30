@@ -320,6 +320,7 @@ export function addImportedRectImpl(
   },
   rect: { x: number; y: number; w: number; h: number },
   select = true,
+  captureHistory = true,
 ): string {
   const base = {
     x: rect.x, y: rect.y, w: rect.w, h: rect.h,
@@ -328,10 +329,10 @@ export function addImportedRectImpl(
     assetChecksum: file.assetChecksum,
   }
   if (file.kind === 'audio') {
-    return store.addItem({ kind: 'audio', ...base, duration: file.duration }, { select })
+    return store.addItem({ kind: 'audio', ...base, duration: file.duration }, { select, captureHistory })
   }
   return store.addItem(
     { kind: file.kind, ...base, naturalWidth: file.naturalW, naturalHeight: file.naturalH },
-    { select },
+    { select, captureHistory },
   )
 }

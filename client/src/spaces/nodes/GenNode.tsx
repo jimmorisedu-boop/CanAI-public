@@ -112,6 +112,7 @@ function ModelPicker({
       )}
       {eff && eff.params.length > 0 && (
         <ParamControls
+          kind={eff.kind}
           params={nodePanelParams(eff, data.params ?? {}, hasMediaRefs)}
           values={data.params ?? {}}
           onChange={(next) => updateNodeData(id, { params: next })}
@@ -377,7 +378,7 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
         <span className="gen-node-title">
           {translate(nodeTitle)}
         </span>
-        <button className="gen-node-del icon-btn" title={translate('Delete node')} onClick={remove}>
+        <button type="button" className="gen-node-del icon-btn" title={translate('Delete node')} aria-label={translate('Delete node')} onClick={remove}>
           <IconClose size={15} />
         </button>
       </div>
@@ -439,9 +440,9 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
                     {data.assetSlot == null
                       ? inputPortModel.dynamicInputCount > 1 &&
                         connectedInputLabels.length > 0
-                        ? `Board selections feed connected outputs: ${connectedInputLabels
-                            .map((label) => `“${label}”`)
-                            .join(', ')}. Each type has its own count.`
+                        ? translate('Board selections feed connected outputs: {0}. Each type has its own count.', {
+                            0: connectedInputLabels.map((label) => `“${label}”`).join(', '),
+                          })
                         : translate('What you select on the board before running the macro comes here: images and videos go to “images”, text goes to “text”.')
                       : translate('Input uses Asset {0}.', { 0: data.assetSlot + 1 })}
                   </>
@@ -460,7 +461,7 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
                 placeholder={translate('Separator between texts (newline by default)…')}
               />
               <InlineNotice className="node-inline-notice" tone="info">
-                Combines text from all connected inputs into one text.
+                {translate('Combines text from all connected inputs into one text.')}
               </InlineNotice>
             </>
           ) : isNote ? (
@@ -482,8 +483,10 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
                     </div>
                   )}
                   <button
+                    type="button"
                     className="node-media-clear icon-btn"
                     title={translate('Delete file')}
+                    aria-label={translate('Delete file')}
                     onClick={handleClearFile}
                   >
                     <IconTrash size={14} />
@@ -570,7 +573,7 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
 
               {history.length > 1 && (
                 <div className="node-history nodrag">
-                  <button
+                  <button type="button"
                     className="node-history-btn icon-btn"
                     disabled={viewIndex <= 0}
                     onClick={() => updateNodeData(id, { viewIndex: viewIndex - 1 })}
@@ -580,7 +583,7 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
                   <span className="node-history-count">
                     {viewIndex + 1}/{history.length}
                   </span>
-                  <button
+                  <button type="button"
                     className="node-history-btn icon-btn"
                     disabled={viewIndex >= history.length - 1}
                     onClick={() => updateNodeData(id, { viewIndex: viewIndex + 1 })}
@@ -592,7 +595,7 @@ export function GenNode({ id, data, selected }: NodeProps<CanaiNode>) {
 
               <ResultPreview result={viewed} />
               {viewed && (
-                <button
+                <button type="button"
                   className="node-to-canvas nodrag"
                   title={translate('Add result to canvas')}
                   onClick={() => requestCanvasPlace(viewed, metaFor(data.kind).title)}

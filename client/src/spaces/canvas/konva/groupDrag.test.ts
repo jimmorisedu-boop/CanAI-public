@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CanvasStore } from './canvasStore'
+import { altCopyIds } from './altDragCopy'
 import { armLostDragEndSafety } from './dragEndSafety'
 import { beginGroupDrag, commitGroupDrag, groupDragFollowers, groupDragPositions, isGroupDragMember, moveGroupDrag } from './groupDrag'
 
@@ -235,4 +236,85 @@ test('группу пишет один dragend, остальные участн�
   const items = store.getSelectableItems()
   assert.equal(items[1].x - items[0].x, 200)
   assert.equal(items[2].x - items[1].x, 200)
+})
+
+test('прикреплённая голосовая заметка едет вместе с целевым объектом одним шагом истории и не копируется по Alt', () => {
+  const store = new CanvasStore()
+  store.loadDoc({
+    version: 1,
+    camera: { x: 0, y: 0, scale: 1 },
+    items: [
+      { id: 'img_1', kind: 'image', x: 100, y: 200, w: 300, h: 200, src: '/media/a.png' },
+      { id: 'v_1', kind: 'audio', x: 428, y: 200, w: 340, h: 132, src: '/media/v1.webm', isVoiceNote: true, targetItemId: 'img_1' },
+      { id: 'v_other', kind: 'audio', x: 428, y: 400, w: 340, h: 132, src: '/media/v2.webm', isVoiceNote: true, targetItemId: 'img_2' },
+    ],
+  })
+  store.setSelection(['img_1'])
+  const imgNode = new FakeNode('img_1', 100, 200)
+  const voiceNode = new FakeNode('v_1', 428, 200)
+  const session = beginGroupDrag(store, 'img_1', [imgNode, voiceNode])
+
+  // Alt+Drag копирует только сам целевой объект, но не прикреплённую заметку
+  assert.deepEqual(altCopyIds(store, session), ['img_1'])
+
+  imgNode.position({ x: 180, y: 250 })
+  moveGroupDrag(session)
+  assert.deepEqual(voiceNode.position(), { x: 508, y: 250 })
+
+  commitGroupDrag(store, session)
+  assert.deepEqual(
+    { img: store.getItem('img_1'), v1: store.getItem('v_1'), vOther: store.getItem('v_other') },
+    {
+      img: { ...store.getItem('img_1')!, x: 180, y: 250 },
+      v1: { ...store.getItem('v_1')!, x: 508, y: 250 },
+      vOther: { ...store.getItem('v_other')!, x: 428, y: 400 },
+    },
+  )
+
+  store.undo()
+  assert.equal(store.getItem('img_1')?.x, 100)
+  assert.equal(store.getItem('v_1')?.x, 428)
+})
+
+test('скрытая или несмонтированная прикреплённая заметка всё равно сдвигается в модели', () => {
+  const store = new CanvasStore()
+  store.loadDoc({
+    version: 1,
+    camera: { x: 0, y: 0, scale: 1 },
+    items: [
+      { id: 'img_1', kind: 'image', x: 50, y: 60, w: 200, h: 150, src: '/media/a.png' },
+      { id: 'v_1', kind: 'audio', x: 278, y: 60, w: 340, h: 92, src: '/media/v1.webm', isVoiceNote: true, targetItemId: 'img_1' },
+    ],
+  })
+  store.setSelection(['img_1'])
+  const imgNode = new FakeNode('img_1', 50, 60)
+  const session = beginGroupDrag(store, 'img_1', [imgNode])
+  imgNode.position({ x: 90, y: 110 })
+  commitGroupDrag(store, session)
+
+  assert.equal(store.getItem('img_1')?.x, 90)
+  assert.equal(store.getItem('v_1')?.x, 318)
+  assert.equal(store.getItem('v_1')?.y, 110)
+})
+
+test('перенос самой голосовой заметки не сдвигает целевой объект', () => {
+  const store = new CanvasStore()
+  store.loadDoc({
+    version: 1,
+    camera: { x: 0, y: 0, scale: 1 },
+    items: [
+      { id: 'img_1', kind: 'image', x: 100, y: 200, w: 300, h: 200, src: '/media/a.png' },
+      { id: 'v_1', kind: 'audio', x: 428, y: 200, w: 340, h: 132, src: '/media/v1.webm', isVoiceNote: true, targetItemId: 'img_1' },
+    ],
+  })
+  store.setSelection(['v_1'])
+  const voiceNode = new FakeNode('v_1', 428, 200)
+  const session = beginGroupDrag(store, 'v_1', [voiceNode])
+  voiceNode.position({ x: 500, y: 260 })
+  commitGroupDrag(store, session)
+
+  assert.equal(store.getItem('v_1')?.x, 500)
+  assert.equal(store.getItem('v_1')?.y, 260)
+  assert.equal(store.getItem('img_1')?.x, 100)
+  assert.equal(store.getItem('img_1')?.y, 200)
 })

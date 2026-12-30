@@ -1,4 +1,5 @@
 import type { Request, Response, Router } from 'express'
+import { asyncHandler } from './asyncHandler.js'
 import type { AgentTaskJournal } from './agents/journal.js'
 import type { PromptChatRepository } from './promptChatStorage.js'
 import type { WorkspaceDraftEngine } from './workspace-drafts/engine.js'
@@ -95,33 +96,33 @@ export function mountPromptChatDraftRoutes(router: Router, options: {
     if (res.locals.remoteTablet !== true) return true
     res.status(403).json({ error: 'Task drafts are available only on this computer', code: 'WORKSPACE_DRAFT_LOCAL_ONLY' }); return false
   }
-  router.get(route, async (req, res) => {
+  router.get(route, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res); if (!projectId) return
     try { res.json({ draft: await options.drafts.review({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId }) }) }
     catch (error) { options.sendError(res, error) }
-  })
-  router.get(`${route}/quality`,async(req,res)=>{
+  }))
+  router.get(`${route}/quality`,asyncHandler(async(req,res)=>{
     if(!local(res))return
     const projectId=await options.requireProject(req,res);if(!projectId)return
     try{res.json({quality:await options.drafts.quality({projectId,conversationId:req.params.conversationId,messageId:req.params.messageId})})}catch(error){options.sendError(res,error)}
-  })
-  router.get(`${route}/cycle`,async(req,res)=>{
+  }))
+  router.get(`${route}/cycle`,asyncHandler(async(req,res)=>{
     if(!local(res))return
     const projectId=await options.requireProject(req,res);if(!projectId)return
     try{res.json({cycle:await options.drafts.cycle({projectId,conversationId:req.params.conversationId,messageId:req.params.messageId})})}catch(error){options.sendError(res,error)}
-  })
-  router.post(`${route}/cycle/:action`,async(req,res)=>{
+  }))
+  router.post(`${route}/cycle/:action`,asyncHandler(async(req,res)=>{
     if(!local(res))return
     const projectId=await options.requireProject(req,res);if(!projectId)return
     try{res.json({cycle:await options.drafts.cycle({projectId,conversationId:req.params.conversationId,messageId:req.params.messageId},req.params.action,typeof req.body?.requestId==='string'?req.body.requestId:'')})}catch(error){options.sendError(res,error)}
-  })
-  router.post(`${route}/quality/:action`,async(req,res)=>{
+  }))
+  router.post(`${route}/quality/:action`,asyncHandler(async(req,res)=>{
     if(!local(res))return
     const projectId=await options.requireProject(req,res);if(!projectId)return
     try{const result=await options.drafts.quality({projectId,conversationId:req.params.conversationId,messageId:req.params.messageId},req.params.action,req.body);res.json(req.params.action==='quote'?{quote:result}:{quality:result})}catch(error){options.sendError(res,error)}
-  })
-  router.post(`${route}/:action`, async (req, res) => {
+  }))
+  router.post(`${route}/:action`, asyncHandler(async (req, res) => {
     if (!local(res)) return
     const projectId = await options.requireProject(req, res); if (!projectId) return
     const action = req.params.action, body = req.body as Record<string, unknown>, revision = body?.expectedRevision
@@ -132,5 +133,5 @@ export function mountPromptChatDraftRoutes(router: Router, options: {
     }
     try { res.json({ draft: await options.drafts.action({ projectId, conversationId: req.params.conversationId, messageId: req.params.messageId }, action as 'apply', body.requestId, revision as number | undefined, body.path as string | undefined) }) }
     catch (error) { options.sendError(res, error) }
-  })
+  }))
 }

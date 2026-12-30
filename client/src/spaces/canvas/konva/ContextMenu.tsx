@@ -45,6 +45,19 @@ import { placeContextMenu, type ContextMenuPlacement } from './contextMenuPlacem
 const useMenuLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 const MENU_INSET = 8
 
+export function dismissContextMenuOnEscape(
+  event: Pick<KeyboardEvent, 'key' | 'preventDefault' | 'stopPropagation'>,
+  onClose: () => void,
+  focusTarget: Pick<HTMLElement, 'focus'> | null,
+): boolean {
+  if (event.key !== 'Escape') return false
+  event.preventDefault()
+  event.stopPropagation()
+  onClose()
+  focusTarget?.focus({ preventScroll: true })
+  return true
+}
+
 
 export interface MenuState {
   x: number // экранные координаты внутри .konva-wrap
@@ -153,12 +166,19 @@ export function ContextMenu({
   }, [placementKey])
 
   useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const close = () => onClose()
+    const onKeyDown = (event: KeyboardEvent) => {
+      dismissContextMenuOnEscape(event, onClose, previousFocus)
+    }
     window.addEventListener('click', close)
     window.addEventListener('contextmenu', close, { capture: true })
+    window.addEventListener('keydown', onKeyDown, true)
+    menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
     return () => {
       window.removeEventListener('click', close)
       window.removeEventListener('contextmenu', close, { capture: true })
+      window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [onClose])
 
@@ -228,26 +248,26 @@ export function ContextMenu({
         <>
           {item && (
             <>
-              <button className="add-menu-item" onClick={() => run(() => copySelected(store))}>
+              <button type="button" className="add-menu-item" onClick={() => run(() => copySelected(store))}>
                 <IconCopy size={16} />
                 <span className="mi-label">{t('Copy')}</span>
                 <kbd>Ctrl+C</kbd>
               </button>
               {!hasMultiSelection && onCopyItemLink && (
-                <button className="add-menu-item" onClick={() => run(() => onCopyItemLink(item.id))}>
+                <button type="button" className="add-menu-item" onClick={() => run(() => onCopyItemLink(item.id))}>
                   <IconLink size={16} />
                   <span className="mi-label">{t('Copy link')}</span>
                 </button>
               )}
               {item.kind === 'text' && (
-                <button className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => store.autoFitText(item.id))}>
+                <button type="button" className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => store.autoFitText(item.id))}>
                   <IconFit size={16} />
                   <span className="mi-label">{t('Expand text')}</span>
                 </button>
               )}
               {item.kind === 'image' && item.src && (
                 <>
-                  <button
+                  <button type="button"
                     className="add-menu-item"
                     disabled={!canMutateTarget}
                     onClick={() =>
@@ -258,11 +278,11 @@ export function ContextMenu({
                     <span className="mi-label">{t('Open in editor')}</span>
                     <kbd>F2</kbd>
                   </button>
-                  <button className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => setSketchTarget(item.id))}>
+                  <button type="button" className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => setSketchTarget(item.id))}>
                     <IconSketch size={16} />
                     <span className="mi-label">{t('Sketch overlay')}</span>
                   </button>
-                  <button className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => setCropTarget(item.id))}>
+                  <button type="button" className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => setCropTarget(item.id))}>
                     <IconCrop size={16} />
                     <span className="mi-label">{t('Crop')}</span>
                   </button>
@@ -270,12 +290,12 @@ export function ContextMenu({
               )}
               {item.kind === 'video' && (
                 <>
-                  <button className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => setTimelineTarget(item.id))}>
+                  <button type="button" className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => setTimelineTarget(item.id))}>
                     <IconTimeline size={16} />
                     <span className="mi-label">{t('Clip editing')}</span>
                     <kbd>T</kbd>
                   </button>
-                  <button className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => extractAudioFromItem(store, item.id))}>
+                  <button type="button" className="add-menu-item" disabled={!canMutateTarget} onClick={() => runOwned([item.id], () => extractAudioFromItem(store, item.id))}>
                     <IconSound size={16} />
                     <span className="mi-label">{t('Separate audio')}</span>
                   </button>
@@ -285,7 +305,7 @@ export function ContextMenu({
                 /* исходник назначается тем, что с него начинают: щёлкнул
                    правой по той картинке, от которой пляшешь; если выделено 2+
                    медиа — открываем сравнение сразу */
-                <button
+                <button type="button"
                   className="add-menu-item"
                   onClick={() => run(() => {
                     const visuals = store.getSelectedItems().filter(
@@ -308,11 +328,11 @@ export function ContextMenu({
               )}
               {(item.kind === 'image' || item.kind === 'video' || item.kind === 'audio') && item.src && (
                 <>
-                  <button className="add-menu-item" onClick={() => run(download)}>
+                  <button type="button" className="add-menu-item" onClick={() => run(download)}>
                     <IconDownload size={16} />
                     <span className="mi-label">{item.kind === 'audio' ? t('Download audio') : t('Download')}</span>
                   </button>
-                  <button
+                  <button type="button"
                     className="add-menu-item"
                     onClick={() =>
                       run(() => api.revealFile(item.src!).catch((err) => showErrorToast(err.message || t('Error'))))
@@ -326,13 +346,13 @@ export function ContextMenu({
             </>
           )}
           {hasMultiSelection && hasExportableSelection && (
-            <button className="add-menu-item" onClick={() => run(() => void downloadSelectionZip())}>
+            <button type="button" className="add-menu-item" onClick={() => run(() => void downloadSelectionZip())}>
               <IconDownload size={16} />
               <span className="mi-label">{t('Download selection (ZIP)')}</span>
             </button>
           )}
           {hasMarkedSelection && (
-            <button
+            <button type="button"
               className="add-menu-item"
               disabled={!canMutateSelection}
               onClick={() => runOwned([...store.getSelectedIds()], () => store.setMarks([...store.getSelectedIds()], undefined))}
@@ -350,29 +370,29 @@ export function ContextMenu({
               {/* до этого в архив можно было попасть ТОЛЬКО перетаскиванием на
                   плитку — жест, о котором нельзя догадаться (F-16) */}
               {hasArchivableSelection && (
-                <button className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned(archiveTargets(store, item.id), () => { archiveSelection(store, archiveTargets(store, item.id)) })}>
+                <button type="button" className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned(archiveTargets(store, item.id), () => { archiveSelection(store, archiveTargets(store, item.id)) })}>
                   <IconArchive size={16} />
                   <span className="mi-label">{t('To Archive')}</span>
                   <kbd>Shift+Del</kbd>
                 </button>
               )}
-               <button className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.bringToFront([...store.getSelectedIds()]))}>
+               <button type="button" className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.bringToFront([...store.getSelectedIds()]))}>
                 <IconToFront size={16} />
                 <span className="mi-label">{t('Bring to front')}</span>
               </button>
-               <button className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.sendToBack([...store.getSelectedIds()]))}>
+               <button type="button" className="add-menu-item" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.sendToBack([...store.getSelectedIds()]))}>
                 <IconToBack size={16} />
                 <span className="mi-label">{t('Send to back')}</span>
               </button>
               <div className="add-menu-divider" />
-               <button className="add-menu-item danger" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.removeSelected())}>
+               <button type="button" className="add-menu-item danger" disabled={!canMutateSelection} onClick={() => runOwned([...store.getSelectedIds()], () => store.removeSelected())}>
                 <IconTrash size={16} />
                 <span className="mi-label">{t('Delete')}</span>
                 <kbd>Del</kbd>
               </button>
             </>
           ) : pending?.status === 'loading' ? (
-            <button
+            <button type="button"
               className="add-menu-item danger"
               disabled={!pending.jobId || !canMutateTarget}
               onClick={() => run(() => {
@@ -385,7 +405,7 @@ export function ContextMenu({
               <span className="mi-label">{pending.taskType === 'media-import' ? t('Stop download') : t('Stop generation')}</span>
             </button>
           ) : (
-             <button className="add-menu-item danger" disabled={!canMutateTarget} onClick={() => runOwned([...store.getSelectedIds()], () => store.removeSelected())}>
+             <button type="button" className="add-menu-item danger" disabled={!canMutateTarget} onClick={() => runOwned([...store.getSelectedIds()], () => store.removeSelected())}>
               <IconTrash size={16} />
               <span className="mi-label">{t('Remove card')}</span>
               <kbd>Del</kbd>
@@ -394,30 +414,30 @@ export function ContextMenu({
         </>
       ) : (
         <>
-          <button className="add-menu-item" onClick={() => run(() => onAdd('image', menu.world))}>
+          <button type="button" className="add-menu-item" onClick={() => run(() => onAdd('image', menu.world))}>
             <IconImage size={16} />
             <span className="mi-label">{t('Add image')}</span>
           </button>
-          <button className="add-menu-item" onClick={() => run(() => onAdd('video', menu.world))}>
+          <button type="button" className="add-menu-item" onClick={() => run(() => onAdd('video', menu.world))}>
             <IconVideo size={16} />
             <span className="mi-label">{t('Add video')}</span>
           </button>
-          <button className="add-menu-item" onClick={() => run(() => onAdd('text', menu.world))}>
+          <button type="button" className="add-menu-item" onClick={() => run(() => onAdd('text', menu.world))}>
             <IconText size={16} />
             <span className="mi-label">{t('Add text')}</span>
           </button>
           <div className="add-menu-divider" />
-          <button className="add-menu-item" disabled={!hasClipboard()} onClick={() => run(() => paste(store, menu.world, viewport))}>
+          <button type="button" className="add-menu-item" disabled={!hasClipboard()} onClick={() => run(() => paste(store, menu.world, viewport))}>
             <IconPaste size={16} />
             <span className="mi-label">{t('Paste')}</span>
             <kbd>Ctrl+V</kbd>
           </button>
-          <button className="add-menu-item" onClick={() => run(() => store.selectAll())}>
+          <button type="button" className="add-menu-item" onClick={() => run(() => store.selectAll())}>
             <IconSelectAll size={16} />
             <span className="mi-label">{t('Select all')}</span>
             <kbd>Ctrl+A</kbd>
           </button>
-          <button className="add-menu-item" onClick={() => run(() => zoomToFit(store, viewport))}>
+          <button type="button" className="add-menu-item" onClick={() => run(() => zoomToFit(store, viewport))}>
             <IconFit size={16} />
             <span className="mi-label">{t('Show all')}</span>
             <kbd>Shift+1</kbd>

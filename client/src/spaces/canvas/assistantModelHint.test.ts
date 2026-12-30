@@ -92,3 +92,21 @@ test('hidden, archived, and disabled text models are excluded from options and f
   assert.match(options[0]!.label, /^Model not available/)
   assert.deepEqual(options.slice(1).map((o) => o.value), ['gemini', 'claude'])
 })
+
+test('when video is selected, assistantModelOptions shows only video-capable text models', () => {
+  const mixedCatalog = [
+    { id: 'gemini', name: 'Gemini 3.8 Flash', kind: 'text', inputModalities: ['text', 'image', 'video', 'audio'] },
+    { id: 'chatgpt', name: 'GPT-6 Sol', kind: 'text', inputModalities: ['text', 'image'] },
+    { id: 'claude', name: 'Claude Opus 5.5', kind: 'text', inputModalities: ['text', 'image'] },
+    { id: 'qwen', name: 'Qwen 3.8 Max', kind: 'text', inputModalities: ['text', 'image', 'video'] },
+  ]
+  const options = assistantModelOptions({
+    models: mixedCatalog,
+    selectedModelId: 'chatgpt',
+    chatLoadState: 'ready',
+    refs: [{ kind: 'video' }],
+  })
+  assert.equal(options[0]!.value, 'chatgpt')
+  assert.equal(options[0]!.disabled, true)
+  assert.deepEqual(options.slice(1).map((o) => o.value), ['gemini', 'qwen'])
+})

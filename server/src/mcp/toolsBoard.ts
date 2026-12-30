@@ -30,6 +30,14 @@ import {
   resolveBoard,
 } from './boardHelpers.js'
 import { loadImageAsMcpBlock, renderCanvasPreview, type PreviewImageFormat } from './previewRenderer.js'
+import {
+  analyzeBoardNotes,
+  isBoardNote,
+  loadAudioAsMcpBlock,
+  resolveAudioMimeType,
+  resolveItemDiskFile,
+} from './noteHelpers.js'
+import { resolveMcpVoiceService } from './toolsNotes.js'
 import { jsonTextResult, McpToolError, type McpContentBlock, type RegisteredMcpTool } from './types.js'
 
 const LIST_BOARDS_CONCURRENCY = 8
@@ -98,6 +106,7 @@ export const boardTools: RegisteredMcpTool[] = [
       const existingBoardIds = new Set(projects.map((project) => project.id))
       const holderById = new Map(listBoardHolders().map((entry) => [entry.projectId, entry.holder]))
       const openIds = [...activeBoardIdSet()].filter((id) => existingBoardIds.has(id))
+      const extra = ctx.extraStatus ? await ctx.extraStatus().catch(() => undefined) : undefined
       return jsonTextResult({
         mockMode: config.mockMode,
         falConfigured: Boolean(config.falKey),
@@ -113,6 +122,7 @@ export const boardTools: RegisteredMcpTool[] = [
             lastSeen: holder?.lastSeen ?? null,
           }
         }),
+        ...(extra ?? {}),
       })
     },
   },
@@ -255,10 +265,12 @@ export const boardTools: RegisteredMcpTool[] = [
         properties: {
           boardId: { type: 'string', description: 'Board ID or CanAI board URL (optional if one board is open or exists).' },
           kind: { type: 'string', enum: ['image', 'video', 'text', 'link', 'audio', 'ink'] },
+          voiceNotesOnly: { type: 'boolean', description: 'Return only voice notes (kind="audio" with isVoiceNote=true).' },
+          targetItemId: { type: 'string', description: 'Filter to notes explicitly attached to this target item ID.' },
           mark: { type: 'number', description: 'Filter items by export group mark number.' },
           selectedOnly: { type: 'boolean', description: 'Return only items currently selected in the open desktop or tablet UI.' },
           viewportOnly: { type: 'boolean', description: 'Return only items intersecting the currently active UI viewport (ignored if region is provided).' },
-          search: { type: 'string', description: 'Case-insensitive substring match against text, name, prompt, or link title/url.' },
+          search: { type: 'string', description: 'Case-insensitive substring match against text, voiceTranscript, name, prompt, or link title/url.' },
           region: {
             type: 'object',
             properties: {
@@ -286,6 +298,8 @@ export const boardTools: RegisteredMcpTool[] = [
       const selectedOnly = args.selectedOnly === true
       const liveViewport = boardViewport(board.projectId)
       const kind = typeof args.kind === 'string' ? args.kind : null
+      const voiceNotesOnly = args.voiceNotesOnly === true
+      const targetItemId = typeof args.targetItemId === 'string' && args.targetItemId.trim() ? args.targetItemId.trim() : null
       const mark = finiteNumber(args.mark)
       const search = typeof args.search === 'string' ? args.search.trim().toLowerCase() : ''
       const rawRegion = isRecord(args.region) ? args.region : null
@@ -306,10 +320,12 @@ export const boardTools: RegisteredMcpTool[] = [
       const filtered = snap.items.filter((item) => {
         if (selectedOnly && !selectedSet.has(String(item.id))) return false
         if (kind && item.kind !== kind) return false
+        if (voiceNotesOnly && !(item.kind === 'audio' && item.isVoiceNote === true)) return false
+        if (targetItemId && item.targetItemId !== targetItemId) return false
         if (mark !== undefined && item.mark !== mark) return false
         if (search) {
           const link = isRecord(item.link) ? item.link : null
-          const hay = [item.id, item.name, item.text, item.prompt, link?.title, link?.url]
+          const hay = [item.id, item.name, item.text, item.voiceTranscript, item.prompt, link?.title, link?.url]
             .filter((v): v is string => typeof v === 'string')
             .join('\n')
             .toLowerCase()
@@ -360,6 +376,8 @@ export const boardTools: RegisteredMcpTool[] = [
           boardId: { type: 'string' },
           itemId: { type: 'string' },
           includeImage: { type: 'boolean', description: 'Attach image pixels when item is an image (default true).' },
+          includeAudio: { type: 'boolean', description: 'Attach native MCP audio block when item is an audio or voice note (default false).' },
+          transcribe: { type: 'boolean', description: 'Transcribe audio/voice note on the fly when item is audio (default false).' },
           maxImageSize: { type: 'number', description: 'Max width/height in pixels for returned image (128..2048, default 1024).' },
         },
         required: ['itemId'],
@@ -367,7 +385,7 @@ export const boardTools: RegisteredMcpTool[] = [
       },
       annotations: { readOnlyHint: true },
     },
-    handler: async (args) => {
+    handler: async (args, ctx) => {
       const board = await resolveBoard(args.boardId)
       const loaded = await loadProjectSnapshot(board.projectId)
       if (!loaded) throw new McpToolError('Board snapshot not found', 'BOARD_NOT_FOUND')
@@ -394,7 +412,81 @@ export const boardTools: RegisteredMcpTool[] = [
           // Missing media file on disk: omit localPath cleanly.
         }
       }
-      return jsonTextResult({ boardId: board.projectId, item, ...(localPath ? { localPath } : {}) }, extra)
+      let audioBytes: number | undefined
+      let audioSkippedReason: string | undefined
+      if (args.includeAudio === true && item.kind === 'audio' && typeof item.src === 'string') {
+        const loadedAudio = await loadAudioAsMcpBlock(item.src, item.mime)
+        if (loadedAudio.block) {
+          extra.push(loadedAudio.block)
+          audioBytes = loadedAudio.sizeBytes
+          localPath ??= loadedAudio.localPath
+        } else {
+          audioBytes = loadedAudio.sizeBytes
+          audioSkippedReason = loadedAudio.skippedReason
+        }
+      }
+
+      let transcription: Record<string, unknown> | undefined
+      if (args.transcribe === true && item.kind === 'audio' && localPath) {
+        try {
+          const buf = await fs.readFile(localPath)
+          const mime = resolveAudioMimeType(String(item.src ?? ''), item.mime)
+          const result = await resolveMcpVoiceService(ctx).transcribe(buf, mime, {
+            allowFalFallbackWhileDownloading: false,
+          })
+          transcription = {
+            text: result.text.trim(),
+            engine: result.engine,
+            duration: result.duration,
+            silent: Boolean(result.silent),
+            modelState: result.modelState,
+          }
+        } catch {
+          // Keep item inspection resilient if audio decoding fails.
+        }
+      }
+
+      const noteExtras: Record<string, unknown> = {}
+      if (item.isVoiceNote === true) {
+        const noteAnalysis = analyzeBoardNotes(snap.items, {
+          includeVoice: true,
+          includeInk: false,
+          noteItemIds: new Set([itemId]),
+        })
+        const match = noteAnalysis.voiceNotes[0]
+        noteExtras.transcript = typeof item.voiceTranscript === 'string' ? item.voiceTranscript : null
+        if (match) {
+          noteExtras.relation = match.relation
+          if (match.targetItem) {
+            const rawTarget = snap.items.find((entry) => entry.id === match.targetItem!.id)
+            const diskTarget = rawTarget ? await resolveItemDiskFile(rawTarget) : null
+            noteExtras.targetItem = diskTarget
+              ? { ...match.targetItem, localPath: diskTarget.localPath }
+              : match.targetItem
+          }
+        }
+      } else if (!isBoardNote(item)) {
+        const itemNotes = analyzeBoardNotes(snap.items, { targetItemIds: new Set([itemId]) })
+        const bundle = itemNotes.byTargetItem.find((entry) => entry.targetItem.id === itemId)
+        if (bundle?.voiceNotes.length) {
+          noteExtras.attachedVoiceNotes = await Promise.all(bundle.voiceNotes.map(async (voice) => {
+            const rawVoice = snap.items.find((entry) => entry.id === voice.itemId)
+            const diskVoice = rawVoice ? await resolveItemDiskFile(rawVoice) : null
+            return diskVoice ? { ...voice, localPath: diskVoice.localPath, audioBytes: diskVoice.sizeBytes } : voice
+          }))
+        }
+        if (bundle?.inkAnnotation) noteExtras.overlappingInk = bundle.inkAnnotation
+      }
+
+      return jsonTextResult({
+        boardId: board.projectId,
+        item,
+        ...(localPath ? { localPath } : {}),
+        ...(audioBytes !== undefined ? { audioBytes } : {}),
+        ...(audioSkippedReason ? { audioSkippedReason } : {}),
+        ...(transcription ? { transcription } : {}),
+        ...noteExtras,
+      }, extra)
     },
   },
   {

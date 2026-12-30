@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+
 const root = new URL('../packages/model-catalog/', import.meta.url)
 const names = ['catalog.ts', 'gpt26Models.ts', 'imageCapacity.ts', 'imageParams.ts', 'gptImagePricing.ts', 'mediaCost.ts', 'canonBridge.ts', 'macroModels.ts', 'parameterRules.ts', 'version.ts', 'package.json']
 const files = {}
-// ⚠️ Хеш — по тексту с переводами строк LF, как он лежит в git: на Windows
-// git выдаёт файлы с CRLF, и сырые байты давали бы разные хеши на разных
-// машинах одного и того же выпуска.
-const text = async (name) => (await readFile(new URL(name, root), 'utf8')).replace(/\r\n/g, '\n')
-for (const name of names) files[name] = createHash('sha256').update(await text(name)).digest('hex')
-const manifest = { schemaVersion: 1, revision: '2026-12-09.2', files }
+const canonicalText = async (name) => (await readFile(new URL(name, root), 'utf8')).replace(/\r\n?/gu, '\n')
+const versionSource = await canonicalText('version.ts')
+const revisionMatch = versionSource.match(/^export const CATALOG_REVISION = '([^'\n]+)'$/mu)
+if (!revisionMatch) throw new Error('version.ts must contain a string CATALOG_REVISION')
+for (const name of names) files[name] = createHash('sha256').update(await canonicalText(name), 'utf8').digest('hex')
+const manifest = { schemaVersion: 1, revision: revisionMatch[1], files }
 const target = new URL('release.json', root)
 if (process.argv.includes('--check')) {
   const saved = JSON.parse(await readFile(target, 'utf8'))

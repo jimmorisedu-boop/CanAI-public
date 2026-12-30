@@ -8,6 +8,7 @@ export interface RuntimeControlDocument {
   pid: number
   instanceId: string
   shutdownToken: string
+  mcpToken?: string
 }
 
 function parseControlDocument(value: unknown): RuntimeControlDocument | null {
@@ -38,6 +39,7 @@ export class LifecycleManager {
     private readonly controlFile: string,
     private readonly port: number,
     private readonly pid = process.pid,
+    private readonly mcpToken?: string,
   ) {}
 
   get shuttingDown(): boolean {
@@ -51,6 +53,7 @@ export class LifecycleManager {
       pid: this.pid,
       instanceId: this.instanceId,
       shutdownToken: this.shutdownToken,
+      ...(this.mcpToken ? { mcpToken: this.mcpToken } : {}),
     }
     await fs.mkdir(path.dirname(this.controlFile), { recursive: true })
     const tmp = `${this.controlFile}.${this.instanceId}.tmp`

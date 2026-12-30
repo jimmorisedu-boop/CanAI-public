@@ -198,12 +198,12 @@ export function PromptChatDrawer({
       >
         <header className="prompt-chat-drawer-head">
           <strong>{t('Chats')}</strong>
-          <button className="icon-btn" aria-label={t('Close chats')} onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label={t('Close chats')} onClick={onClose}>
             <IconClose size={16} />
           </button>
         </header>
 
-        <button
+        <button type="button"
           className="prompt-chat-new"
           data-drawer-focus
           onClick={() => {
@@ -264,7 +264,7 @@ export function PromptChatDrawer({
                     }}
                   />
                 ) : (
-                  <button
+                  <button type="button"
                     className="prompt-chat-conversation-main"
                     data-conversation-row
                     aria-current={item.id === activeId ? 'true' : undefined}
@@ -287,7 +287,7 @@ export function PromptChatDrawer({
                     </span>
                   </button>
                 )}
-                <button
+                <button type="button"
                   className="prompt-chat-row-menu icon-btn"
                   aria-label={t('Chat actions “{0}”', { 0: displayTitle })}
                   aria-expanded={menuId === item.id}
@@ -297,10 +297,10 @@ export function PromptChatDrawer({
                 </button>
                 {menuId === item.id && (
                   <div className="prompt-chat-row-actions" role="menu">
-                    <button role="menuitem" onClick={() => startRename(item)}>
+                    <button type="button" role="menuitem" onClick={() => startRename(item)}>
                       <IconEdit size={14} />  {t('Rename')}
                     </button>
-                    <button role="menuitem" className="danger" onClick={() => void moveToTrash(item)}>
+                    <button type="button" role="menuitem" className="danger" onClick={() => void moveToTrash(item)}>
                       <IconTrash size={14} />  {t('Delete')}
                     </button>
                   </div>
@@ -318,14 +318,14 @@ export function PromptChatDrawer({
               return (
               <article key={item.id}>
                 <span title={displayTitle}>{displayTitle}</span>
-                <button
+                <button type="button"
                   className="icon-btn"
                   aria-label={t('Restore chat “{0}”', { 0: displayTitle })}
                   onClick={() => onRestore(item.id)}
                 >
                   <IconRestore size={14} />
                 </button>
-                <button
+                <button type="button"
                   className="icon-btn danger"
                   aria-label={t('Delete the “{0}” chat permanently', { 0: displayTitle })}
                   onClick={() => setPermanent(item)}
@@ -341,7 +341,7 @@ export function PromptChatDrawer({
         {undo && (
           <div className="prompt-chat-undo" role="status">
             <span>{t('Chat deleted')}</span>
-            <button onClick={() => {
+            <button type="button" onClick={() => {
               void onRestore(undo.id)
               setUndo(null)
             }}>{t('Cancel')}</button>
@@ -353,8 +353,8 @@ export function PromptChatDrawer({
             <strong>{t('Delete "{0}"?', { 0: permanent.title })}</strong>
             <p>{t('History and its references cannot be restored.')}</p>
             <div>
-              <button onClick={() => setPermanent(null)}>{t('Cancel')}</button>
-              <button className="danger" onClick={() => {
+              <button type="button" onClick={() => setPermanent(null)}>{t('Cancel')}</button>
+              <button type="button" className="danger" onClick={() => {
                 void onPermanentDelete(permanent.id)
                 setPermanent(null)
               }}>{t('Delete permanently')}</button>

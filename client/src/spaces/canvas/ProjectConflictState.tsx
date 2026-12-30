@@ -58,14 +58,14 @@ export function ProjectConflictState({
         // копия оставалась в галерее навсегда, и человек, выбравший последнюю
         // версию, обнаруживал две доски (жалоба тестировщика 18.09.2026).
         detail={t('Changes from this tab are saved as "{0}". The original board remains with the changes from the other tab. The tab can be safely closed. If you don’t need a copy, remove it; it will go into the trash, where you can always return it.', { 0: conflict.recoveryProject.name })}
-        action={{ label: "Open my copy", onClick: onOpenCopy }}
+        action={{ label: t('Open my copy'), onClick: onOpenCopy }}
         secondary={{
-          label: discarding ? "Let's remove..." : "Remove copy and continue",
+          label: discarding ? t("Let's remove...") : t('Remove copy and continue'),
           onClick: onUseServer,
           disabled: discarding,
         }}
       >
-        <button onClick={onDownload}>{t('Download JSON')}</button>
+        <button type="button" onClick={onDownload}>{t('Download JSON')}</button>
       </OperationState>
     )
   }
@@ -76,18 +76,18 @@ export function ProjectConflictState({
       <OperationState
         tone="warning"
         title={t('The latest changes have not been saved yet')}
-        detail='The snapshot contains inaccessible media files or command board links. Download the JSON, return the original files and click "Retry"; or return to the board and delete the problematic object. Without the original files, complete recovery is impossible.'
+        detail={t('The snapshot contains inaccessible media files or team board links. Download the JSON, return the original files and click "Retry"; or return to the board and delete the problematic object. Without the original files, complete recovery is impossible.')}
         action={{
-          label: retrying ? "Checking…" : "Retry",
+          label: retrying ? t('Checking…') : t('Retry'),
           onClick: onRetry,
           disabled: retrying,
         }}
       >
-        {conflict && <button onClick={onDownload}>{t('Download JSON')}</button>}
+        {conflict && <button type="button" onClick={onDownload}>{t('Download JSON')}</button>}
         {canRestoreCloud && onRestoreCloud && (
-          <button onClick={onRestoreCloud}>{t('Restore from network board')}</button>
+          <button type="button" onClick={onRestoreCloud}>{t('Restore from network board')}</button>
         )}
-        <button onClick={onRepair}>{t('Return to the board and correct')}</button>
+        <button type="button" onClick={onRepair}>{t('Return to the board and correct')}</button>
       </OperationState>
     )
   }
@@ -103,8 +103,8 @@ export function ProjectConflictState({
           disabled: retrying,
         }}
       >
-        {onResumeMcp && <button onClick={onResumeMcp}>{t('Return to board')}</button>}
-        {conflict && <button onClick={onDownload}>{t('Download JSON')}</button>}
+        {onResumeMcp && <button type="button" onClick={onResumeMcp}>{t('Return to board')}</button>}
+        {conflict && <button type="button" onClick={onDownload}>{t('Download JSON')}</button>}
       </OperationState>
     )
   }
@@ -116,12 +116,13 @@ export function ProjectConflictState({
         ? t('A copy has been created, but the latest changes are still only in this tab. Do not close it until the retry is successful.')
         : t('The server did not acknowledge the conflicting copy. Download the JSON before closing the tab.')}
       action={canRetry ? {
-        label: retrying ? "Saving…" : "Retry",
+        label: retrying ? t('Saving…') : t('Retry'),
         onClick: onRetry,
         disabled: retrying,
       } : undefined}
     >
-      {conflict && <button onClick={onDownload}>{t('Download JSON')}</button>}
+      {conflict && <button type="button" onClick={onDownload}>{t('Download JSON')}</button>}
+      {!canRetry && <button type="button" onClick={onUseServer}>{t('Return to board')}</button>}
     </OperationState>
   )
 }

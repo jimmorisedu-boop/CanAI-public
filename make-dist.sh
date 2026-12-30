@@ -33,11 +33,17 @@ FFPROBE="$ROOT/runtime/media-tools/ffprobe"
 if [ ! -x "$FFMPEG" ] || [ ! -x "$FFPROBE" ]; then
   die 'runtime/media-tools/ffmpeg is missing; run scripts/build-ffmpeg-macos.sh first'
 fi
-CONFIG="$("$FFMPEG" -hide_banner -version 2>&1 | grep configuration || true)"
+FFMPEG_VERSION_OUTPUT="$("$FFMPEG" -hide_banner -version 2>&1)" \
+  || die 'runtime/media-tools/ffmpeg -version failed'
+CONFIG="$(print -r -- "$FFMPEG_VERSION_OUTPUT" | grep -m 1 '^[[:space:]]*configuration:' || true)"
+[ -n "$CONFIG" ] || die 'runtime/media-tools/ffmpeg -version did not report its configuration'
 for forbidden in enable-gpl libx264 libx265 nonfree; do
   print -r -- "$CONFIG" | grep -q -- "$forbidden" \
     && die "the ffmpeg build contains a GPL component ($forbidden); it cannot be distributed"
 done
+FFPROBE_VERSION_OUTPUT="$("$FFPROBE" -version 2>&1)" \
+  || die 'runtime/media-tools/ffprobe -version failed'
+[ -n "$FFPROBE_VERSION_OUTPUT" ] || die 'runtime/media-tools/ffprobe -version returned no output'
 say 'ffmpeg is present and has no GPL components.'
 
 STAMP="$(date +%Y-%m-%d)"
@@ -91,7 +97,8 @@ for item in "${INCLUDE[@]}"; do
     RSYNC_ARGS=(
       -a
       --exclude node_modules --exclude data --exclude dist-package --exclude .git
-      --exclude dist-tablet-cloud --exclude artifacts --exclude '.env' --exclude '*.env*'
+      --exclude dist-tablet-cloud --exclude artifacts --exclude '.env' --exclude '*.env*' \
+      --exclude 'data-до-переноса-*' --exclude '.env-до-переноса-*'
     )
     # The authoring checkout contains private agent implementation notes. The
     # release ships the short public protocol instead (copied below).
@@ -135,6 +142,9 @@ cp -p "$FFMPEG" "$FFPROBE" "$OUT/runtime/media-tools/"
 [ -f "$OUT/client/dist/tablet/tablet.html" ] || die 'the package has no tablet page'
 [ -e "$OUT/server/.env" ] && die 'a secret was included in the package'
 [ -e "$OUT/server/data" ] && die 'personal data was included in the package'
+if find "$OUT" \( -type d -name 'data-до-переноса-*' -o -type f -name '.env-до-переноса-*' \) -print -quit | grep -q .; then
+  die 'migration backup data was included in the package'
+fi
 [ -f "$OUT/client/public/fonts/OFL.txt" ] || die 'font license is missing'
 [ -n "$(ls -A "$OUT/licenses" 2>/dev/null)" ] || die 'licenses folder with full LGPL texts is missing'
 [ -e "$OUT/client/dist-tablet-cloud" ] && die 'the team-server tablet build was included in the package'

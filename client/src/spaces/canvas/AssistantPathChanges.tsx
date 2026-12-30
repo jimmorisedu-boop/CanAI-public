@@ -13,7 +13,7 @@ export function AssistantPathOperations({ operations = [], onKeep, busy = false 
       <strong>{t(row.action === 'move' ? row.kind === 'directory' ? 'Move folder' : 'Rename or move file' : row.kind === 'directory' ? 'Delete folder' : 'Delete file')}</strong>
       <p><code>{row.source}</code>{row.target && <> → <code>{row.target}</code></>}</p>
       <span>{t('Files: {0}', { 0: row.entries })}{row.kept ? ` · ${t('Original paths kept')}` : ''}</span>
-      {onKeep && !row.kept && <button className="ui-btn quiet" disabled={busy} onClick={() => onKeep(row.source)}>{t('Keep original paths')}</button>}
+      {onKeep && !row.kept && <button type="button" className="ui-btn quiet" disabled={busy} onClick={() => onKeep(row.source)}>{t('Keep original paths')}</button>}
     </li>)}</ol>
   </section>
 }
@@ -24,7 +24,7 @@ export function AssistantDirectoryChanges({ directories = [], operations, onKeep
     <h4>{t('Folders: {0}', { 0: directories.length })}</h4>
     <ul>{directories.map(row => <li key={row.path}><span>{t(row.status === 'undone' ? 'Undone' : row.kind === 'created' ? 'Created' : 'Deleted')}</span> <code>{row.path}/</code>
       {row.conflict && <p role="alert">{row.conflict}</p>}
-      {onKeep && !pathBelongsToOperation(row.path, operations) && <button className="ui-btn quiet" disabled={busy} onClick={() => onKeep(row.path)}>{t('Keep original paths')}</button>}
+      {onKeep && !pathBelongsToOperation(row.path, operations) && <button type="button" className="ui-btn quiet" disabled={busy} onClick={() => onKeep(row.path)}>{t('Keep original paths')}</button>}
     </li>)}</ul>
   </section>
 }

@@ -672,5 +672,9 @@ test('mergeFalParams omits aspect_ratio and resolution defaults when image_size 
       output_format: 'png',
     },
   )
+  assert.deepEqual(falModule.mergeFalParams({ system_prompt: '' }, {}), {})
+  assert.deepEqual(falModule.mergeFalParams({ system_prompt: '' }, { system_prompt: 'Keep exact guidance' }), {
+    system_prompt: 'Keep exact guidance',
+  })
 })
 

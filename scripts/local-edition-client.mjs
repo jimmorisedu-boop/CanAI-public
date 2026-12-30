@@ -25,7 +25,7 @@ const EXCLUDED_CLIENT_PATHS = Object.freeze([
   /^client\/src\/settings\/(?:Cloud[^/]*|cloud[^/]*|TeamAccount[^/]*|teamLink[^/]*)\.[^/]+$/iu,
   /^client\/src\/tablet\/(?:cloud[^/]*|Cloud[^/]*|TabletCloud[^/]*|standaloneCloud[^/]*|cloudBridge[^/]*|cloudPairing[^/]*|collaboration[^/]*|serviceWorkerRegistration)\.[^/]+$/iu,
   /^client\/src\/tablet\/(?:pairedRuntime|TabletAccountMenu|TabletGallery\.test)\.[^/]+$/iu,
-  /^client\/src\/ui\/(?:Cloud[^/]*|cloud[^/]*|teamBudget)\.[^/]+$/iu,
+  /^client\/src\/ui\/(?:Cloud[^/]*|cloud[^/]*|teamBudget|AppTopbarIndicators)\.[^/]+$/iu,
   /^client\/src\/ui\/network\.test\.[^/]+$/iu,
   /^client\/src\/spaces\/canvas\/konva\/RemoteCursor\.[^/]+$/iu,
   /^client\/src\/spaces\/canvas\/(?:dockCatalogTestKit|personalDraftStatus\.test|quietReconnect\.test)\.[^/]+$/iu,
@@ -303,8 +303,10 @@ function transformImportMediaSource(source) {
   let output = source
     .replace(/import \{ uploadCloudAsset \} from ['"]\.\.\/cloudAssetTransport['"]\r?\n/u, '')
     .replace(/  const uploadPendingIds = projectRef\?\.source === 'cloud'[\s\S]*?\r?\n    : \[\]\r?\n/u, '  const uploadPendingIds: Array<string | undefined> = []\n')
-    .replace(/      if \(projectRef\?\.source === 'cloud' && !store\.getPending\(\)\.some\(\(item\) => item\.id === uploadPendingIds\[index\]\)\) \{[\s\S]*?\r?\n      \}\r?\n/u, '')
-    .replace(/        const uploaded = uploader\r?\n          \? await uploader\(file, uploadSignal, reportProgress\)\r?\n          : projectRef\?\.source === 'cloud'\r?\n          \? await uploadCloudAsset\([^\n]+\)\r?\n          : await api\.uploadFile\(file, uploadSignal, reportProgress\)/u, '        const uploaded = uploader\n          ? await uploader(file, uploadSignal, reportProgress)\n          : await api.uploadFile(file, uploadSignal, reportProgress)')
+    .replace(/^[\t ]*if \(projectRef\?\.source === 'cloud' && !store\.getPending\(\)\.some\(\(item\) => item\.id === uploadPendingIds\[index\]\)\) \{[\s\S]*?^[\t ]*\}\r?\n/mu, '')
+    .replace(/^[\t ]*if \(projectRef\?\.source === 'cloud' && !pending\) return \[\]\r?\n/mu, '')
+    .replace(/^[\t ]*const uploaded = uploader\r?\n[\t ]*\? await uploader\(file, uploadSignal, reportProgress\)\r?\n[\t ]*: projectRef\?\.source === 'cloud'\r?\n[\t ]*\? await uploadCloudAsset\([^\n]+\)\r?\n[\t ]*: await api\.uploadFile\(file, uploadSignal, reportProgress\)/mu,
+      '        const uploaded = uploader\n          ? await uploader(file, uploadSignal, reportProgress)\n          : await api.uploadFile(file, uploadSignal, reportProgress)')
   return output
 }
 

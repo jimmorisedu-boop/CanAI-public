@@ -186,7 +186,7 @@ export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose()
               </option>
             ))}
           </select>
-          <button className="icon-btn" title={t('Close (Esc)')} onClick={onClose}>
+          <button type="button" className="icon-btn" title={t('Close (Esc)')} aria-label={t('Close')} onClick={onClose}>
             <IconClose size={16} />
           </button>
         </header>
@@ -202,10 +202,11 @@ export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose()
             <span>{pickedEntries.length > 0 ? t('Selected: {0}', { 0: pickedEntries.length }) : t('Select all')}</span>
           </label>
           <div className="archive-toolbar-actions">
-            <button className="generate" disabled={!pickedEntries.length} onClick={() => restore(pickedEntries)}>
+            <button type="button" className="generate" disabled={!pickedEntries.length} onClick={() => restore(pickedEntries)}>
               <IconRestore size={14} />  {t('Return to canvas')}
             </button>
             <button
+              type="button"
               className="editor-close"
               disabled={!pickedEntries.length || busy}
               onClick={() => void download(pickedEntries)}
@@ -213,6 +214,7 @@ export function ArchivePanel({ store, onClose }: { store: CanvasStore; onClose()
               <IconDownload size={14} /> {busy ? t('Preparing…') : t('Download')}
             </button>
             <button
+              type="button"
               className={`editor-close danger ${confirmDelete ? 'armed' : ''}`}
               disabled={!pickedEntries.length}
               onClick={() => (confirmDelete ? remove(pickedEntries) : setConfirmDelete(true))}

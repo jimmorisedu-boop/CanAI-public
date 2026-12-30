@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -23,19 +24,44 @@ export class WorkspaceExecRuntime {
     }
     return this.prepared
   }
-  private async compile(): Promise<string> {
-    if (process.platform !== 'win32') throw new AgentToolError('WORKSPACE_EXEC_UNAVAILABLE', 'Isolated project commands are currently supported on Windows')
-    const files = ['Native.cs', 'Container.cs', 'Program.cs'].map(name => path.join(sourceRoot, name))
-    const digest = hash(Buffer.concat(await Promise.all(files.map(file => fs.readFile(file)))))
-    const dir = path.join(this.root, digest.slice(0, 24)), binary = path.join(dir, 'canai-workspace-sandbox.exe')
+  private async compileInto(baseRoot: string, files: string[], digest: string): Promise<string> {
+    const dir = path.join(baseRoot, digest.slice(0, 24)), binary = path.join(dir, 'canai-workspace-sandbox.exe')
     const pin = await readJson<{ hash: string }>(path.join(dir, 'pin.json'))
     if (pin && await fs.readFile(binary).then(bytes => hash(bytes) === pin.hash).catch(() => false)) return binary
     const compiler = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
     await fs.access(compiler).catch(() => { throw new AgentToolError('WORKSPACE_EXEC_UNAVAILABLE', 'Windows .NET Framework compiler is unavailable; commands remain disabled') })
     await fs.mkdir(dir, { recursive: true })
-    await exec(compiler, ['/nologo', '/target:exe', '/platform:x64', '/reference:System.Web.Extensions.dll', `/out:${binary}`, ...files], { windowsHide: true, timeout: 30000, maxBuffer: 200_000 })
-    await atomicJson(path.join(dir, 'pin.json'), { sourceHash: digest, hash: hash(await fs.readFile(binary)) })
+    const tmpBinary = path.join(dir, `canai-workspace-sandbox.${process.pid}.${Date.now()}.tmp.exe`)
+    try {
+      await exec(compiler, ['/nologo', '/target:exe', '/platform:x64', '/reference:System.Web.Extensions.dll', `/out:${tmpBinary}`, ...files], { windowsHide: true, timeout: 30000, maxBuffer: 200_000 })
+      const compiledHash = hash(await fs.readFile(tmpBinary))
+      await fs.rename(tmpBinary, binary).catch(async () => {
+        const existing = await fs.readFile(binary).catch(() => null)
+        if (!existing || hash(existing) !== compiledHash) {
+          await fs.copyFile(tmpBinary, binary)
+        }
+      })
+      await atomicJson(path.join(dir, 'pin.json'), { sourceHash: digest, hash: compiledHash })
+    } finally {
+      await fs.rm(tmpBinary, { force: true }).catch(() => undefined)
+    }
     return binary
+  }
+  private async canRunAtMediumIntegrity(binary: string): Promise<boolean> {
+    return exec(binary, ['--check-integrity'], { windowsHide: true, timeout: 5000 }).then(() => true).catch(() => false)
+  }
+  private async compile(): Promise<string> {
+    if (process.platform !== 'win32') throw new AgentToolError('WORKSPACE_EXEC_UNAVAILABLE', 'Isolated project commands are currently supported on Windows')
+    const files = ['Native.cs', 'Container.cs', 'Program.cs'].map(name => path.join(sourceRoot, name))
+    const digest = hash(Buffer.concat(await Promise.all(files.map(file => fs.readFile(file)))))
+    const primary = await this.compileInto(this.root, files, digest)
+    if (await this.canRunAtMediumIntegrity(primary)) return primary
+    const fallbackRoot = path.join(os.tmpdir(), 'canai-workspace-exec')
+    if (path.resolve(fallbackRoot).toLowerCase() !== path.resolve(this.root).toLowerCase()) {
+      const fallback = await this.compileInto(fallbackRoot, files, digest)
+      if (await this.canRunAtMediumIntegrity(fallback)) return fallback
+    }
+    return primary
   }
   async programs(): Promise<Array<{ id: WorkspaceProgram; label: string }>> {
     if (process.platform !== 'win32') return []

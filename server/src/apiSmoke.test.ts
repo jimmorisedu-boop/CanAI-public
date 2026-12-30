@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,12 +30,33 @@ async function waitForStatus(base: string, timeoutMs = 20_000): Promise<void> {
   throw lastErr instanceof Error ? lastErr : new Error('сервер не поднялся')
 }
 
+async function unusedLoopbackPort(): Promise<number> {
+  const listener = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    listener.once('error', reject)
+    listener.listen(0, '127.0.0.1', () => resolve())
+  })
+  const address = listener.address()
+  assert.ok(address && typeof address !== 'string')
+  const port = address.port
+  await new Promise<void>((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()))
+  return port
+}
+
 async function json<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as T & { error?: string }
   if (!res.ok) {
     throw new Error((body as { error?: string })?.error ?? `HTTP ${res.status}`)
   }
   return body
+}
+
+async function recursiveFilePaths(root: string): Promise<string[]> {
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
+  const nested = await Promise.all(entries.map((entry) => entry.isDirectory()
+    ? recursiveFilePaths(path.join(root, entry.name))
+    : Promise.resolve([path.join(root, entry.name)])))
+  return nested.flat()
 }
 
 test('api smoke: status, project, mock generate, cancel, host guard', async (t) => {
@@ -111,10 +133,10 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
     ]),
   )
   const port = 8800 + Math.floor(Math.random() * 200)
-  const base = `http://127.0.0.1:${port}`
+  let base = `http://127.0.0.1:${port}`
 
   const tsxCli = path.join(serverRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
-  const child: ChildProcess = spawn(process.execPath, [tsxCli, 'src/index.ts'], {
+  let child: ChildProcess = spawn(process.execPath, [tsxCli, 'src/index.ts'], {
     cwd: serverRoot,
     env: {
       ...process.env,
@@ -132,10 +154,12 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
   })
 
   t.after(async () => {
-    if (!child.killed) {
+    if (child.exitCode === null) {
       child.kill('SIGTERM')
-      await sleep(300)
-      if (!child.killed) child.kill('SIGKILL')
+      await Promise.race([
+        new Promise<void>((resolve) => child.once('exit', () => resolve())),
+        sleep(3_000).then(() => { if (child.exitCode === null) child.kill('SIGKILL') }),
+      ])
     }
     await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }).catch(() => {}).catch(() => {})
   })
@@ -147,9 +171,14 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
   }
 
   // status
-  const status = await json<{ falConfigured: boolean; serverFingerprint: string | null }>(await fetch(`${base}/api/status`))
+  const status = await json<{
+    falConfigured: boolean
+    serverFingerprint: string | null
+    jobsRecovery: { state: string }
+  }>(await fetch(`${base}/api/status`))
   assert.equal(status.falConfigured, false)
   assert.equal(status.serverFingerprint, 'api-smoke-fingerprint')
+  assert.equal(status.jobsRecovery.state, 'ok')
 
   // A known oversized file must be rejected from headers, before reading its body.
   const tooLarge = await new Promise<{ status: number; body: string }>((resolve, reject) => {
@@ -458,6 +487,57 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
   )
   const projectId = created.project.id
   assert.ok(projectId)
+
+  // Одновременные повторы с тем же ключом должны вернуть одну задачу.
+  const idempotentBody = {
+    kind: 'image',
+    prompt: 'idempotency synthetic',
+    refs: [{ kind: 'text', text: 'synthetic ref retained by request hash' }],
+    model: 'grok-image',
+    idempotencyKey: 'api-smoke-idempotency-local',
+    target: { kind: 'canvas', projectRef: { id: projectId, source: 'local' }, placeholderId: 'idem-slot-a' },
+  }
+  const idempotentRequest = (body: Record<string, unknown>) => fetch(`${base}/api/generate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const firstPair = await Promise.all([
+    idempotentRequest(idempotentBody),
+    idempotentRequest(idempotentBody),
+  ])
+  const firstPairIds = await Promise.all(firstPair.map(async (response) => {
+    assert.equal(response.status, 200)
+    return (await response.json() as { jobId: string }).jobId
+  }))
+  assert.equal(firstPairIds[0], firstPairIds[1])
+  const firstIdempotent = { jobId: firstPairIds[0]! }
+  const invalidKey = await idempotentRequest({ ...idempotentBody, idempotencyKey: 123 })
+  assert.equal(invalidKey.status, 400)
+  const concurrentIdempotent = await Promise.all([
+    idempotentRequest({ ...idempotentBody, target: { ...idempotentBody.target, placeholderId: 'idem-slot-b' } }),
+    idempotentRequest(idempotentBody),
+  ])
+  const replayIds = await Promise.all(concurrentIdempotent.map(async (response) => {
+    assert.equal(response.status, 200)
+    return (await response.json() as { jobId: string }).jobId
+  }))
+  assert.deepEqual(replayIds, [firstIdempotent.jobId, firstIdempotent.jobId])
+  const payloadMismatch = await idempotentRequest({ ...idempotentBody, prompt: 'changed synthetic payload' })
+  assert.equal(payloadMismatch.status, 409)
+  assert.equal((await payloadMismatch.json() as { code: string }).code, 'IDEMPOTENCY_KEY_REUSED')
+  const persistedIdempotency = JSON.parse(await fs.readFile(path.join(dataDir, 'jobs.json'), 'utf8')) as {
+    jobs: Array<{ id: string; idempotencyKey?: string }>
+  }
+  assert.equal(persistedIdempotency.jobs.filter((job) => job.idempotencyKey === idempotentBody.idempotencyKey).length, 1)
+
+  const cloudIdempotentBody = {
+    ...idempotentBody,
+    idempotencyKey: 'api-smoke-idempotency-cloud',
+    target: { kind: 'canvas' as const, projectRef: { id: projectId, source: 'cloud' as const }, placeholderId: 'cloud-slot' },
+  }
+  const cloudRefused = await idempotentRequest(cloudIdempotentBody)
+  assert.equal(cloudRefused.status, 400)
 
   // Singular V1 API больше не пишет данные; legacy-файл остаётся только
   // входом одноразовой миграции при первом plural V2 запросе.
@@ -788,4 +868,176 @@ test('api smoke: status, project, mock generate, cancel, host guard', async (t) 
     body: JSON.stringify({ url: 'https://evil.example/models/not-fal', revision: 0 }),
   })
   assert.equal(badCatalogUrl.status, 400)
+
+  let durableJob: { id: string; status: string } | undefined
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'jobs.json'), 'utf8')) as {
+      jobs: Array<{ id: string; status: string; idempotencyKey?: string; refs?: unknown[] }>
+    }
+    durableJob = stored.jobs.find((job) => job.idempotencyKey === idempotentBody.idempotencyKey)
+    if (durableJob?.status === 'done') {
+      assert.deepEqual(stored.jobs.find((job) => job.id === durableJob!.id)?.refs, [])
+      break
+    }
+    await sleep(100)
+  }
+  assert.equal(durableJob?.status, 'done')
+  assert.ok(durableJob)
+
+  // Перезапускаем изолированный сервер на той же папке данных.
+  // Отпечаток запроса сохраняется после очистки refs завершённой задачи.
+  child.kill('SIGTERM')
+  await new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  const restartPort = await unusedLoopbackPort()
+  base = `http://127.0.0.1:${restartPort}`
+  child = spawn(process.execPath, [tsxCli, 'src/index.ts'], {
+    cwd: serverRoot,
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: dataDir,
+      PORT: String(restartPort),
+      CANAI_REMOTE_PORT: String(restartPort + 2),
+      CANAI_DATA_DIR: dataDir,
+      CANAI_ENV_FILE: path.join(dataDir, 'no-user-env'),
+      CANAI_MOCK: '1',
+      CANAI_SERVER_FINGERPRINT: 'api-smoke-fingerprint',
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  await waitForStatus(base)
+  const replayAfterRestart = await json<{ jobId: string }>(await idempotentRequest(idempotentBody))
+  assert.equal(replayAfterRestart.jobId, durableJob.id)
+})
+
+test('api generate: identical retries wait for failed durable write and create one job', async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-smoke-idem-fault-'))
+  const preload = path.join(dataDir, 'write-fault.cjs')
+  const marker = path.join(dataDir, 'fail-next-jobs-write')
+  await fs.writeFile(preload, `
+    const fs = require('node:fs')
+    const path = require('node:path')
+    const promises = require('node:fs/promises')
+    const original = promises.writeFile
+    const dataDir = process.env.CANAI_DATA_DIR
+    const marker = process.env.CANAI_TEST_WRITE_FAULT
+    if (process.env.CANAI_MOCK !== '1' || !dataDir || !marker || !dataDir.includes('canai-smoke-idem-fault-')) throw new Error('test fault must be isolated mock')
+    const normalizedDir = path.resolve(dataDir)
+    promises.writeFile = async function(file, ...args) {
+      const resolved = path.resolve(String(file))
+      const base = path.basename(resolved)
+      if (path.dirname(resolved) === normalizedDir && base.startsWith('jobs.json.') && base.endsWith('.tmp') && fs.existsSync(marker)) {
+        fs.unlinkSync(marker)
+        const error = new Error('synthetic ENOSPC')
+        error.code = 'ENOSPC'
+        throw error
+      }
+      return original.call(this, file, ...args)
+    }
+    require('node:module').syncBuiltinESMExports()
+  `)
+  const port = await unusedLoopbackPort()
+  const base = `http://127.0.0.1:${port}`
+  const tsxCli = path.join(serverRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+  const child = spawn(process.execPath, [tsxCli, 'src/index.ts'], {
+    cwd: serverRoot,
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: dataDir,
+      PORT: String(port),
+      CANAI_REMOTE_PORT: String(port + 2),
+      CANAI_DATA_DIR: dataDir,
+      CANAI_ENV_FILE: path.join(dataDir, 'absent.env'),
+      CANAI_MOCK: '1',
+      CANAI_TEST_WRITE_FAULT: marker,
+      NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  t.after(async () => {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM')
+      await Promise.race([
+        new Promise<void>((resolve) => child.once('exit', () => resolve())),
+        sleep(3_000).then(() => { if (child.exitCode === null) child.kill('SIGKILL') }),
+      ])
+    }
+    await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }).catch(() => {})
+  })
+  await waitForStatus(base)
+  await fs.writeFile(marker, 'synthetic-only')
+  const payload = {
+    kind: 'image', prompt: 'idempotency write fault', refs: [], model: 'grok-image',
+    idempotencyKey: 'same-key-after-enospc',
+    target: { kind: 'canvas', projectRef: { id: 'synthetic-board', source: 'local' }, placeholderId: 'slot' },
+  }
+  const results = await Promise.all([payload, payload].map(async (body) => {
+    const response = await fetch(`${base}/api/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })
+    return { status: response.status, body: await response.json() as { jobId?: string; error?: string } }
+  }))
+  assert.deepEqual(results.map((entry) => entry.status).sort(), [200, 500])
+  const success = results.find((entry) => entry.status === 200)!
+  assert.ok(success.body.jobId)
+  assert.equal(results.find((entry) => entry.status === 500)?.body.jobId, undefined)
+  const durable = JSON.parse(await fs.readFile(path.join(dataDir, 'jobs.json'), 'utf8')) as {
+    jobs: Array<{ id: string; idempotencyKey?: string }>
+  }
+  assert.equal(durable.jobs.filter((job) => job.idempotencyKey === payload.idempotencyKey).length, 1)
+  assert.equal(durable.jobs.find((job) => job.idempotencyKey === payload.idempotencyKey)?.id, success.body.jobId)
+})
+
+test('damaged jobs startup keeps the API read-only and preserves both source files', async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'canai-smoke-damaged-jobs-'))
+  const primary = '{synthetic damaged primary'
+  const backup = '{synthetic damaged backup'
+  await fs.writeFile(path.join(dataDir, 'jobs.json'), primary, 'utf8')
+  await fs.writeFile(path.join(dataDir, 'jobs.json.bak'), backup, 'utf8')
+  await fs.mkdir(path.join(dataDir, 'media'), { recursive: true })
+  const mediaFile = path.join(dataDir, 'media', 'keep-until-review.png')
+  await fs.writeFile(mediaFile, 'synthetic-media')
+  await fs.utimes(mediaFile, new Date(20), new Date(20))
+  const port = await unusedLoopbackPort()
+  const base = `http://127.0.0.1:${port}`
+  const tsxCli = path.join(serverRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+  const child = spawn(process.execPath, [tsxCli, 'src/index.ts'], {
+    cwd: serverRoot,
+    env: {
+      PATH: process.env.PATH ?? '', HOME: dataDir, PORT: String(port),
+      CANAI_REMOTE_PORT: String(port + 2), CANAI_DATA_DIR: dataDir,
+      CANAI_ENV_FILE: path.join(dataDir, 'absent.env'), CANAI_MOCK: '1',
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+  t.after(async () => {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM')
+      await Promise.race([
+        new Promise<void>((resolve) => child.once('exit', () => resolve())),
+        sleep(3_000).then(() => { if (child.exitCode === null) child.kill('SIGKILL') }),
+      ])
+    }
+    await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }).catch(() => {})
+  })
+  try {
+    await waitForStatus(base)
+  } catch (error) {
+    throw new Error(`damaged-jobs mock startup failed: ${error instanceof Error ? error.message : error}\n${stderr}`)
+  }
+  const status = await json<{ jobsRecovery: { state: string } }>(await fetch(`${base}/api/status`))
+  assert.equal(status.jobsRecovery.state, 'blocked')
+  const blocked = await fetch(`${base}/api/generate`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'image', prompt: 'synthetic blocked request', refs: [] }),
+  })
+  assert.equal(blocked.status, 503)
+  assert.equal((await blocked.json() as { code: string }).code, 'JOBS_RECOVERY_BLOCKED')
+  assert.equal(await fs.readFile(path.join(dataDir, 'jobs.json'), 'utf8'), primary)
+  assert.equal(await fs.readFile(path.join(dataDir, 'jobs.json.bak'), 'utf8'), backup)
+  const mediaPaths = await recursiveFilePaths(path.join(dataDir, 'media'))
+  assert.ok(mediaPaths.some((candidate) => path.basename(candidate) === path.basename(mediaFile)))
+  const possibleCopies = await Promise.all(mediaPaths.map((candidate) => fs.readFile(candidate, 'utf8').catch(() => '')))
+  assert.ok(possibleCopies.includes('synthetic-media'))
 })

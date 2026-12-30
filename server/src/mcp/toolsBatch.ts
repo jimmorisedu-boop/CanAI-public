@@ -41,7 +41,7 @@ const REF_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/u
 
 const BATCH_OP_ALLOWED_KEYS: Record<string, readonly string[]> = {
   add_text: ['op', 'ref', 'text', 'x', 'y', 'w', 'h', 'fontSize', 'name', 'mark', 'nearItemId', 'allowOverlap'],
-  add_media: ['op', 'ref', 'filePath', 'url', 'base64', 'mimeType', 'mediaSrc', 'x', 'y', 'w', 'h', 'name', 'mark', 'nearItemId', 'allowOverlap'],
+  add_media: ['op', 'ref', 'filePath', 'url', 'base64', 'mimeType', 'mediaSrc', 'x', 'y', 'w', 'h', 'name', 'mark', 'isVoiceNote', 'voiceTranscript', 'targetItemId', 'nearItemId', 'allowOverlap'],
   add_link: ['op', 'ref', 'url', 'x', 'y', 'nearItemId', 'resolvePreview', 'allowOverlap'],
   update_items: ['op', 'updates', 'allowOverlap'],
   delete_items: ['op', 'itemIds', 'mode'],
@@ -244,11 +244,15 @@ export const batchTools: RegisteredMcpTool[] = [
           validateDeclaredRef(rawOp.ref, availableRefs, label)
         } else if (opName === 'add_media') {
           checkRefToken(rawOp.nearItemId, availableRefs, `${label}.nearItemId`)
+          checkRefToken(rawOp.targetItemId, availableRefs, `${label}.targetItemId`)
           validateAddMediaGeometry({
             x: rawOp.x,
             y: rawOp.y,
             w: rawOp.w,
             h: rawOp.h,
+            isVoiceNote: rawOp.isVoiceNote,
+            voiceTranscript: rawOp.voiceTranscript,
+            targetItemId: rawOp.targetItemId,
           })
           validateDeclaredRef(rawOp.ref, availableRefs, label)
         } else if (opName === 'add_link') {
@@ -277,10 +281,11 @@ export const batchTools: RegisteredMcpTool[] = [
           validateDeclaredRef(rawOp.ref, availableRefs, label)
         } else if (opName === 'update_items') {
           const patches = validateUpdateItemsInput({ updates: rawOp.updates, allowOverlap: rawOp.allowOverlap })
-          const updateAllowed = ['itemId', 'x', 'y', 'w', 'h', 'rotation', 'text', 'fontSize', 'name', 'mark', 'muted']
+          const updateAllowed = ['itemId', 'x', 'y', 'w', 'h', 'rotation', 'text', 'fontSize', 'name', 'mark', 'muted', 'isVoiceNote', 'voiceTranscript', 'targetItemId']
           for (let pIdx = 0; pIdx < patches.length; pIdx += 1) {
             assertAllowedKeys(patches[pIdx]!, updateAllowed, `${label}.updates[${pIdx}]`)
             checkRefToken(patches[pIdx]!.itemId, availableRefs, `${label}.updates[${pIdx}].itemId`)
+            checkRefToken(patches[pIdx]!.targetItemId, availableRefs, `${label}.updates[${pIdx}].targetItemId`)
           }
         } else if (opName === 'delete_items') {
           validateNonEmptyIdArray(rawOp.itemIds, availableRefs, `${label}.itemIds`)
@@ -343,6 +348,7 @@ export const batchTools: RegisteredMcpTool[] = [
               base64: typeof rawOp.base64 === 'string' ? rawOp.base64 : undefined,
               mimeType: typeof rawOp.mimeType === 'string' ? rawOp.mimeType : undefined,
               mediaSrc: typeof rawOp.mediaSrc === 'string' ? rawOp.mediaSrc : undefined,
+              isVoiceNote: rawOp.isVoiceNote === true,
             })
             if (media.createdOnDisk) createdDiskUrls.push(media.src)
             preparedByIndex.set(i, { media })
@@ -440,6 +446,9 @@ export const batchTools: RegisteredMcpTool[] = [
               const nearItemId = typeof rawOp.nearItemId === 'string' && rawOp.nearItemId.trim()
                 ? resolveRefToken(rawOp.nearItemId.trim(), refMap)
                 : undefined
+              const targetItemId = typeof rawOp.targetItemId === 'string' && rawOp.targetItemId.trim()
+                ? resolveRefToken(rawOp.targetItemId.trim(), refMap)
+                : undefined
               const res = mutateAddPreparedMedia(snap, media, {
                 id,
                 x: rawOp.x,
@@ -448,6 +457,9 @@ export const batchTools: RegisteredMcpTool[] = [
                 h: rawOp.h,
                 name: rawOp.name,
                 mark: rawOp.mark,
+                isVoiceNote: rawOp.isVoiceNote,
+                voiceTranscript: rawOp.voiceTranscript,
+                targetItemId,
                 nearItemId,
                 allowOverlap: rawOp.allowOverlap,
               })
@@ -488,6 +500,9 @@ export const batchTools: RegisteredMcpTool[] = [
               const resolvedUpdates = (rawOp.updates as Array<Record<string, unknown>>).map((patch) => ({
                 ...patch,
                 itemId: resolveRefToken(String(patch.itemId), refMap),
+                ...(typeof patch.targetItemId === 'string' && patch.targetItemId.trim()
+                  ? { targetItemId: resolveRefToken(patch.targetItemId.trim(), refMap) }
+                  : {}),
               }))
               const res = mutateUpdateItems(snap, {
                 updates: resolvedUpdates,

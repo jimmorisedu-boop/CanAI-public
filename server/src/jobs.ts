@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { config } from './config.js'
-import { DurableFileMissingError, markRecoveryApplied, readDurableJson } from './durableJsonRecovery.js'
+import { DurableFileMissingError, DurableRecoveryError, markRecoveryApplied, readDurableJson } from './durableJsonRecovery.js'
 import type { IncomingRef } from './refs.js'
 import type { GenerationRoute } from './generationGate.js'
 import type { CatalogModel } from './catalog.js'
@@ -124,6 +124,7 @@ export interface Job {
    * маршрутов — здесь. Старые задачи без него.
    */
   idempotencyKey?: string
+  idempotencyHash?: string
   /**
    * Server-only prompt sent to the provider for a canvas action.  The public
    * job view strips it because Cloud profile instructions are part of it.
@@ -178,12 +179,19 @@ interface JobsDocument {
 const DONE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const MAX_LIVE_JOBS = 50
 
+export type JobsRecoveryStatus = { state: 'ok' | 'recovered-backup' | 'blocked'; message?: string }
+let recoveryStatus: JobsRecoveryStatus = { state: 'ok' }
+export function getJobsRecoveryStatus(): JobsRecoveryStatus { return recoveryStatus }
+export function markJobsRecoveryBlocked(message?: string): void {
+  recoveryStatus = { state: 'blocked', message: message ?? 'Не удалось безопасно прочитать очередь задач. Исходный файл и резервная копия сохранены.' }
+}
+
 // Лимит активных задач проверяет сам стор: ранние проверки в роутах — лишь
 // быстрый отказ, между ними и create стоят await'ы, и параллельные запросы
 // проходили лимит скопом.
 export class JobLimitError extends Error {
-  constructor() {
-    super('Too many active generations — wait for the current ones to finish')
+  constructor(message = 'Too many active generations — wait for the current ones to finish') {
+    super(message)
   }
 }
 
@@ -329,6 +337,8 @@ function parseJob(value: unknown): Job | null {
       || value.idempotencyKey.length < 1
       || value.idempotencyKey.length > 160
       || /[\u0000/]/u.test(value.idempotencyKey))) return null
+  if (value.idempotencyHash !== undefined
+    && (typeof value.idempotencyHash !== 'string' || !/^[a-f0-9]{64}$/u.test(value.idempotencyHash))) return null
 
   return value as unknown as Job
 }
@@ -339,8 +349,16 @@ function hasDurableProviderBinding(job: Job): boolean {
   return Boolean(job.falRequestId || job.paidResult?.url)
 }
 
-function quarantineAmbiguousRecoveredJob(job: Job): boolean {
-  if (job.recoveryNeedsReview || job.cancelled || (job.status !== 'queued' && job.status !== 'running')) return false
+function quarantineAmbiguousRecoveredJob(job: Job, recoveredFromBackup: boolean): boolean {
+  if (job.cancelled || (job.status !== 'queued' && job.status !== 'running')) return false
+  if (job.recoveryNeedsReview) {
+    job.status = 'error'
+    job.error ||= JOB_RECOVERY_REVIEW_ERROR
+    job.progressText = undefined
+    job.finishedAt ??= Date.now()
+    return true
+  }
+  if (!recoveredFromBackup) return false
   if (job.generationRoute === 'mock' || hasDurableProviderBinding(job)) return false
   job.status = 'error'
   job.error = JOB_RECOVERY_REVIEW_ERROR
@@ -348,6 +366,19 @@ function quarantineAmbiguousRecoveredJob(job: Job): boolean {
   job.finishedAt = Date.now()
   job.recoveryNeedsReview = true
   return true
+}
+
+/** Durable work must remain available until delivery/recovery is complete. */
+export function jobNeedsRecovery(job: Job): boolean {
+  if (job.recoveryNeedsReview) return true
+  if (job.cancelled && (job.status === 'error' || (job.status === 'done' && !job.result))) return false
+  if (job.paidResult && !job.result) return true
+  if (job.falEndpoint && job.falRequestId && !job.result) return true
+  if (job.target && job.deliveredAt === undefined) {
+    if (job.status === 'done' && Boolean(job.result?.url || job.result?.text)) return true
+    if (job.status === 'error' && Boolean(job.paidResult || (job.falEndpoint && job.falRequestId))) return true
+  }
+  return false
 }
 
 function isLegacyCloudJob(value: unknown): boolean {
@@ -396,16 +427,19 @@ export class JobStore {
     internal?: boolean,
     idOverride?: string,
   ): Job {
-    if (this.store.size >= 1000) {
-      for (const [id, job] of this.store) {
-        if (!job.recoveryNeedsReview && (job.status === 'done' || job.status === 'error')) {
-          this.remove(id)
-          break
-        }
-      }
+    if (path.resolve(this.file) === path.resolve(config.jobsFile) && recoveryStatus.state === 'blocked') {
+      throw new DurableRecoveryError('Job queue is blocked until its recovery files are reviewed')
     }
-    // Внутренние задачи (compaction) лимит не занимают наравне с пользовательскими
+    // Admission must happen before terminal-job eviction. A rejected request
+    // must not delete even an ordinary completed job from the bounded store.
     if (!internal && this.liveCount() >= MAX_LIVE_JOBS) throw new JobLimitError()
+    if (this.store.size >= 1000) {
+      const evictable = [...this.store.values()].find((candidate) =>
+        (candidate.status === 'done' || candidate.status === 'error') && !jobNeedsRecovery(candidate),
+      )
+      if (!evictable) throw new JobLimitError('Queue is full of jobs whose results still need delivery or review')
+      this.remove(evictable.id)
+    }
     const job: Job = {
       id: idOverride ?? randomUUID(),
       kind,
@@ -485,14 +519,18 @@ export class JobStore {
       })
     } catch (error) {
       if (error instanceof DurableFileMissingError) return []
+      if (error instanceof DurableRecoveryError) markJobsRecoveryBlocked(error.message)
       throw error
     }
 
     const now = Date.now()
     let removedExpired = false
     let quarantined = false
+    recoveryStatus = loaded.recoveredFromBackup
+      ? { state: 'recovered-backup', message: 'Очередь восстановлена из резервной копии. Проверьте неоднозначные задачи перед повторным запуском.' }
+      : { state: 'ok' }
     for (const job of loaded.value.jobs) {
-      if (!job.recoveryNeedsReview && (job.status === 'done' || job.status === 'error')) {
+      if (!jobNeedsRecovery(job) && (job.status === 'done' || job.status === 'error')) {
         const finishedAt = job.finishedAt ?? job.createdAt
         if (now - finishedAt >= this.doneTtlMs) {
           removedExpired = true
@@ -500,8 +538,11 @@ export class JobStore {
         }
       }
       this.store.set(job.id, job)
-      if (loaded.recoveredFromBackup && quarantineAmbiguousRecoveredJob(job)) quarantined = true
-      if (!job.recoveryNeedsReview && (job.status === 'done' || job.status === 'error')) this.expireLater(job.id)
+      if (quarantineAmbiguousRecoveredJob(job, loaded.recoveredFromBackup)) quarantined = true
+      if (!jobNeedsRecovery(job) && (job.status === 'done' || job.status === 'error')) this.expireLater(job.id)
+    }
+    if (quarantined && !loaded.recoveredFromBackup) {
+      recoveryStatus = { state: 'recovered-backup', message: 'Очередь содержит задачу, оставленную для ручной сверки.' }
     }
     if (removedExpired || quarantined || loaded.recoveredFromBackup || loaded.value.legacyCloudJobsDiscarded === true) await this.persistNow(loaded.value.legacyCloudJobsDiscarded === true)
     if (loaded.recoveredFromBackup) await markRecoveryApplied(this.file, 'jobs.json')
@@ -509,6 +550,9 @@ export class JobStore {
   }
 
   async persistNow(sanitizeBackup = false): Promise<void> {
+    if (path.resolve(this.file) === path.resolve(config.jobsFile) && recoveryStatus.state === 'blocked') {
+      throw new DurableRecoveryError('Job queue is blocked until its recovery files are reviewed')
+    }
     // У завершённых задач refs на диск не пишем: референсы (в т.ч. многомегабайтные
     // data-URL скетча) нужны только пока задачу можно выполнить/возобновить.
     // Иначе недельный TTL раздувал бы jobs.json до сотен МБ, а каждый job-ивент
@@ -517,7 +561,7 @@ export class JobStore {
       version: 1,
       jobs: [...this.store.values()].map((job) => {
         const { partialReply: _partialReply, progressSteps: _progressSteps, ...durable } = job
-        return (durable.status === 'done' || durable.status === 'error') && !durable.recoveryNeedsReview && durable.refs.length > 0
+        return (durable.status === 'done' || durable.status === 'error') && !jobNeedsRecovery(durable) && durable.refs.length > 0
           ? { ...durable, refs: [] }
           : durable
       }),
@@ -568,6 +612,8 @@ export class JobStore {
     const delay = Math.max(0, this.doneTtlMs - (Date.now() - finishedAt))
     const timer = setTimeout(() => {
       this.expiryTimers.delete(id)
+      const current = this.store.get(id)
+      if (!current || jobNeedsRecovery(current)) return
       this.store.delete(id)
       void this.persistNow().catch(() => {})
     }, delay)

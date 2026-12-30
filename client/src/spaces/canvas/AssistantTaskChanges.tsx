@@ -244,7 +244,7 @@ export function AssistantTaskChanges({
       {(displayError || state === 'idle') && <button type="button" className="ui-btn quiet" disabled={Boolean(busy)} onClick={() => { void loadChanges() }}>{t('Retry')}</button>}
       {conflict && <p className="assistant-file-change-conflict" role="alert">{t('A file or canvas object changed. Your manual changes are preserved.')} {conflict}</p>}
       {view?.pendingAction && <p role="status">{t('A saved task change is waiting to finish. Refresh the review to safely resume it.')} {view.pendingAction.message}
-        <button className="ui-btn quiet" disabled={Boolean(busy)} onClick={() => { void loadChanges() }}>{t('Resume task change')}</button>
+        <button type="button" className="ui-btn quiet" disabled={Boolean(busy)} onClick={() => { void loadChanges() }}>{t('Resume task change')}</button>
       </p>}
       {view && state === 'ready' && <>
         <div className="assistant-task-changes-head">
@@ -258,16 +258,16 @@ export function AssistantTaskChanges({
         {view.packageMaterials&&<div role="group" aria-label={t('Package material actions')}>
           {view.packageMaterials.map(material=><div key={material.itemId}><strong>{material.name}</strong> · {material.formats.join(', ')}
             {!material.selected&&<span> · {t('Original version kept')}</span>}
-            <button className="ui-btn quiet" disabled={disabled||!material.canUndo} onClick={()=>void runAction('undo',material.itemId)}>{t('Undo material · {0}',{0:material.name})}</button>
-            <button className="ui-btn quiet" disabled={disabled||!material.canRedo} onClick={()=>void runAction('redo',material.itemId)}>{t('Redo material · {0}',{0:material.name})}</button>
+            <button type="button" className="ui-btn quiet" disabled={disabled||!material.canUndo} onClick={()=>void runAction('undo',material.itemId)}>{t('Undo material · {0}',{0:material.name})}</button>
+            <button type="button" className="ui-btn quiet" disabled={disabled||!material.canRedo} onClick={()=>void runAction('redo',material.itemId)}>{t('Redo material · {0}',{0:material.name})}</button>
           </div>)}
         </div>}
         {!task.contentPackage && task.imageSeriesReview===undefined && (view.canvas?.filter(row=>row.linkedPath&&row.kind==='image').length??0)>1 && <div role="group" aria-label={t('Series material actions')}>
           {view.canvas!.filter(row=>row.linkedPath&&row.kind==='image').map(item=>{
             const members=view.canvas!.filter(row=>row.itemId===item.itemId||row.materialId===item.itemId),files=members.map(member=>view.files.find(row=>row.path===member.linkedPath)),blocked=disabled||members.some(row=>row.status==='conflict')||Boolean(view.pendingAction)
             return <div key={item.itemId}><strong>{item.name}</strong> · <code>{item.linkedPath}</code>
-              <button className="ui-btn quiet" disabled={blocked||item.status!=='applied'||files.some(file=>!file?.canUndo)} onClick={()=>void runAction('undo',item.itemId)}>{t('Undo material · {0}',{0:item.name})}</button>
-              <button className="ui-btn quiet" disabled={blocked||item.status!=='undone'||files.some(file=>!file?.canRedo)} onClick={()=>void runAction('redo',item.itemId)}>{t('Redo material · {0}',{0:item.name})}</button>
+              <button type="button" className="ui-btn quiet" disabled={blocked||item.status!=='applied'||files.some(file=>!file?.canUndo)} onClick={()=>void runAction('undo',item.itemId)}>{t('Undo material · {0}',{0:item.name})}</button>
+              <button type="button" className="ui-btn quiet" disabled={blocked||item.status!=='undone'||files.some(file=>!file?.canRedo)} onClick={()=>void runAction('redo',item.itemId)}>{t('Redo material · {0}',{0:item.name})}</button>
             </div>
           })}
         </div>}

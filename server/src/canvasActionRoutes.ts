@@ -117,15 +117,24 @@ export function createCanvasActionRouter(overrides: CanvasActionRouteDeps = {}):
           throw error
         }
 
-        const tabletDailyLimit = loadedSettings?.tabletDailyGenerationLimit ?? 0
-        if (res.locals.remoteTablet === true && generationRoute === 'local' && tabletDailyLimit > 0) {
-          const allowed = await deps.takeTabletDaily(tabletDailyLimit)
-          if (!allowed) {
+        const tabletDailyLimit = loadedSettings ? loadedSettings.tabletDailyGenerationLimit : null
+        if (res.locals.remoteTablet === true && generationRoute === 'local') {
+          if (tabletDailyLimit === null) {
             throw new CanvasActionRequestError(
-              429,
-              `Daily tablet generation limit used (${tabletDailyLimit}) — counter resets after midnight`,
-              'TABLET_DAILY_LIMIT',
+              503,
+              'Could not verify daily tablet generation limit',
+              'TABLET_DAILY_LIMIT_UNAVAILABLE',
             )
+          }
+          if (tabletDailyLimit > 0) {
+            const allowed = await deps.takeTabletDaily(tabletDailyLimit)
+            if (!allowed) {
+              throw new CanvasActionRequestError(
+                429,
+                `Daily tablet generation limit used (${tabletDailyLimit}) — counter resets after midnight`,
+                'TABLET_DAILY_LIMIT',
+              )
+            }
           }
         }
 

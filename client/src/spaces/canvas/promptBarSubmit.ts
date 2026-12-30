@@ -107,7 +107,7 @@ export async function executePromptBarSubmit(
     }
     return
   }
-  if (batch.requests.length === 0 || batch.requests.some((request) => !request.plan.text)) return
+  if (batch.requests.length === 0 || batch.requests.some((request) => !request.plan.text && !request.plan.model?.promptOptional)) return
   if (batch.requests.some((request) => (
     request.plan.refsToSend.some(isGifReference) && !acceptsImageReference(request.plan.model)
   ))) {

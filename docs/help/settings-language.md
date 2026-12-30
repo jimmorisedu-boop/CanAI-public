@@ -28,6 +28,7 @@ The choice is saved on this device and follows other open CanAI windows. It is a
 
 - Changing the language does not reload or remount the board.
 - If browser storage is blocked, the current window still switches language until it closes.
+- Recovery and demo status notices use the selected language while saved boards and prompts stay unchanged.
 
 ## Related topics
 

@@ -14,6 +14,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const windowsOnly = { skip: process.platform !== 'win32' }
 const macosOnly = { skip: process.platform !== 'darwin' }
 const SCREENSHOT_NAMES = [...PUBLIC_HELP_SCREENSHOT_NAMES]
+const backupFolderName = ['data', 'до-переноса', 'fixture'].join('-')
+const backupEnvName = ['.env', 'до-переноса', 'fixture'].join('-')
 
 function assertInside(parent, child) {
   const relative = path.relative(parent, child)
@@ -61,6 +63,8 @@ async function fixture(t, { tablet = true, license = true, scanner = true, publi
     'server/.env': 'FAL_KEY=synthetic-test-key',
     'server/.env.backup': 'FAL_KEY=synthetic-backup-key',
     'server/data/projects.json': '{"private":"synthetic board"}',
+    [`server/${backupFolderName}/projects/new/board.json`]: '{"private":"fixture board marker"}',
+    [`server/${backupEnvName}`]: 'FAL_KEY=fixture-marker',
     'server/node_modules/excluded.txt': 'excluded dependency',
     'package.json': '{"name":"canai-fixture","private":true}',
     'package-lock.json': '{"lockfileVersion":3}',
@@ -204,7 +208,7 @@ finally { $archive.Dispose() }
     assert.equal(contents.includes(privateDoc), false, `ZIP must exclude ${privateDoc}`)
   }
   for (const entry of contents) {
-    assert.doesNotMatch(entry, /(^|\/)(?:data|node_modules|runtime|scripts|dist-tablet-cloud|artifacts)(?:\/|$)|(?:^|\/)\.env|share-(?:relay|enrollment)|^update\.ps1$/,
+    assert.doesNotMatch(entry, /(^|\/)(?:data(?:-[^/]+)?|node_modules|runtime|scripts|dist-tablet-cloud|artifacts)(?:\/|$)|(?:^|\/)\.env|share-(?:relay|enrollment)|^update\.ps1$/,
       `ZIP must exclude local data, development tooling and removed relay: ${entry}`)
   }
 })
@@ -264,7 +268,7 @@ test('release ZIP is rejected when the secret scanner is missing', windowsOnly, 
   assert.equal(entries.some((name) => name.endsWith('.zip')), false)
 })
 
-async function fixtureMacos(t, { tablet = true, license = true, scanner = true, help = true, gettingStarted = true } = {}) {
+async function fixtureMacos(t, { tablet = true, license = true, scanner = true, help = true, gettingStarted = true, ffmpegVersionFails = false } = {}) {
   const temporaryRoot = await fs.realpath(os.tmpdir())
   const directory = await fs.mkdtemp(path.join(temporaryRoot, 'canai-make-dist-macos-'))
   const resolved = await fs.realpath(directory)
@@ -282,14 +286,45 @@ async function fixtureMacos(t, { tablet = true, license = true, scanner = true, 
   await fs.copyFile(path.join(root, 'make-dist.sh'), path.join(install, 'make-dist.sh'))
   await fs.chmod(path.join(install, 'make-dist.sh'), 0o755)
 
-  const ffmpegSrc = path.join(root, 'runtime/media-tools/ffmpeg')
-  const ffprobeSrc = path.join(root, 'runtime/media-tools/ffprobe')
+  const ffmpegCheckout = path.join(root, 'runtime/media-tools/ffmpeg')
+  const ffprobeCheckout = path.join(root, 'runtime/media-tools/ffprobe')
+  const mediaFixtures = path.join(resolved, 'synthetic-media-tools')
+  await fs.mkdir(mediaFixtures, { recursive: true })
+  const createFixtureTool = async (name, body) => {
+    const target = path.join(mediaFixtures, name)
+    await fs.writeFile(target, `#!/bin/sh\n${body}\n`)
+    await fs.chmod(target, 0o755)
+    return target
+  }
+  const fileExists = async (filename) => {
+    try {
+      await fs.access(filename)
+      return true
+    } catch (error) {
+      if (error?.code === 'ENOENT') return false
+      throw error
+    }
+  }
+  let ffmpegSrc = ffmpegCheckout
+  let ffprobeSrc = ffprobeCheckout
+  if (ffmpegVersionFails) {
+    ffmpegSrc = await createFixtureTool('ffmpeg-failure', 'echo "fixture ffmpeg failed" >&2; exit 23')
+  } else {
+    if (!(await fileExists(ffmpegSrc))) {
+      ffmpegSrc = await createFixtureTool('ffmpeg', 'printf "%s\\n" "ffmpeg version fixture" "configuration: --enable-videotoolbox --enable-audiotoolbox --enable-libmp3lame"')
+    }
+  }
+  if (!(await fileExists(ffprobeSrc))) {
+    ffprobeSrc = await createFixtureTool('ffprobe', 'printf "%s\\n" "ffprobe version fixture"')
+  }
 
   const files = {
     'client/dist/index.html': '<!doctype html><title>CanAI fixture</title>',
     'client/public/fonts/OFL.txt': 'fixture font license',
     'client/node_modules/excluded.txt': 'excluded dependency',
     'server/src/index.ts': 'export {}',
+    [`server/${backupFolderName}/projects/new/board.json`]: '{"private":"fixture board marker"}',
+    [`server/${backupEnvName}`]: 'FAL_KEY=fixture-marker',
     'package.json': '{"name":"canai-fixture","private":true}',
     'package-lock.json': '{"lockfileVersion":3}',
     'LICENSE': 'CanAI Community License 1.0\n',
@@ -384,7 +419,12 @@ test('macOS: release ZIP builds with ditto, creates sha256 and preserves executa
   const expectedHash = createHash('sha256').update(await fs.readFile(zip)).digest('hex')
   assert.equal((await fs.readFile(`${zip}.sha256`, 'utf8')).trim(), `${expectedHash}  ${archives[0]}`)
 
-  const archiveContents = await execFileAsync('tar', ['-tf', zip])
+  // bsdtar localizes and may escape non-ASCII path names when the runner has
+  // no UTF-8 locale. Pin the listing command's locale so the ZIP inventory is
+  // checked consistently in both developer shells and clean CI environments.
+  const archiveContents = await execFileAsync('tar', ['-tf', zip], {
+    env: { ...process.env, LC_ALL: 'en_US.UTF-8' },
+  })
   const entries = archiveContents.stdout.trim().split('\n').map((name) => name.split('/').slice(1).join('/').normalize('NFC'))
   const expectedScreenshots = SCREENSHOT_NAMES.map((name) => `docs/images/${name}.jpg`)
   for (const included of [
@@ -407,9 +447,24 @@ test('macOS: release ZIP builds with ditto, creates sha256 and preserves executa
   )
   assert.equal(entries.includes('docs/images/assistant.png'), false, 'ZIP must exclude the legacy PNG screenshot')
   for (const entry of entries) {
-    assert.doesNotMatch(entry, /(^|\/)(?:data|node_modules|scripts)(?:\/|$)|(?:^|\/)\.env|^update\.ps1$/,
+    assert.doesNotMatch(entry, /(^|\/)(?:data|data-до-переноса-[^/]+|node_modules|scripts)(?:\/|$)|(?:^|\/)\.env|^update\.ps1$/,
       `ZIP must exclude local data, development scripts and secrets: ${entry}`)
   }
+})
+
+test('macOS: release ZIP refuses an ffmpeg binary whose version probe fails', macosOnly, async (t) => {
+  const { install, binDir } = await fixtureMacos(t, { ffmpegVersionFails: true })
+  const env = { ...process.env, PATH: `${binDir}:${process.env.PATH}` }
+  await assert.rejects(
+    execFileAsync('zsh', [path.join(install, 'make-dist.sh')], { cwd: install, env }),
+    (error) => {
+      assert.equal(error.code, 1)
+      assert.match(error.stderr, /ffmpeg -version failed/u)
+      return true
+    },
+  )
+  await assert.rejects(fs.access(path.join(install, 'dist-package')), { code: 'ENOENT' },
+    'a broken media tool must fail before staging a release package')
 })
 
 test('macOS: release ZIP is rejected when the tablet page was not built', macosOnly, async (t) => {

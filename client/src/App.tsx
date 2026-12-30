@@ -10,6 +10,7 @@ import { onMacroEdit, type MacroEditRequest } from './spaces/canvas/macroEditBus
 import { GenerationTaskCenter } from './spaces/canvas/GenerationTaskCenter'
 import { getSaveStatus, onSaveStatus, type SaveStatus } from './spaces/canvas/saveStatusBus'
 import { createMacroEditorLeaveController, type MacroFinalize, type MacroLeaveOptions } from './spaces/nodes/macroEditorLeave'
+import { BrandMark } from './ui/BrandMark'
 import { ErrorBoundary } from './ui/ErrorBoundary'
 import { IconBack, IconBalance } from './ui/icons'
 import { withViewTransition } from './ui/viewTransition'
@@ -219,7 +220,7 @@ export function App() {
       const result = await api.renameProject(project.id, name)
       if (result?.project) setProject(activeLocalProject(result.project))
     } catch (error) {
-      notify({ kind: 'error', message: error instanceof Error ? error.message : 'Could not rename board' })
+      notify({ kind: 'error', message: error instanceof Error ? error.message : t('Could not rename board') })
     } finally {
       setIsEditingName(false)
     }
@@ -248,6 +249,8 @@ export function App() {
   useEffect(() => { void onboardingStore.load() }, [])
   const openHelpModal = useCallback((topicId?: string) => {
     void onboardingStore.load({ force: true })
+    setSettingsOpen(false)
+    setBillingHistoryOpen(false)
     setHelpTopic(topicId)
     setShortcutsOpen(true)
   }, [])
@@ -266,6 +269,9 @@ export function App() {
   useEffect(() => { void browserExternalEditRegistry.load().catch(() => {}) }, [])
   useEffect(() => {
     onOpenSettings((hint, section) => {
+      setShortcutsOpen(false)
+      setHelpTopic(undefined)
+      setBillingHistoryOpen(false)
       setSettingsHint(hint ?? null)
       setSettingsSection(section)
       setSettingsOpen(true)
@@ -311,7 +317,7 @@ export function App() {
         macroEditRef.current = null
         setMacroEdit(null)
         setProject(null)
-        setRouteError('Invalid board link')
+        setRouteError(t('Invalid board link'))
         setRouteResolving(false)
         return
       }
@@ -326,13 +332,13 @@ export function App() {
           setRouteError(null)
         } else {
           setProject(null)
-          setRouteError('Board not found')
+          setRouteError(t('Board not found'))
         }
         setRouteResolving(false)
       }).catch(() => {
         if (!active || seq !== routeLoadSeqRef.current) return
         setProject(null)
-        setRouteError('Could not reach the local server')
+        setRouteError(t('Could not reach the local server'))
         setRouteResolving(false)
       })
     }
@@ -353,17 +359,6 @@ export function App() {
     }
     activeBoardUrl.current = window.location.href
   }, [project, macroEdit, routeError, routeResolving])
-  useEffect(() => {
-    if (!shortcutsOpen) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShortcutsOpen(false)
-        setHelpTopic(undefined)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [shortcutsOpen])
   useEffect(() => registerRecoveryOnboardingTarget(createRecoveryHelpTarget({
     openHelp: () => {
       openHelpModal()
@@ -383,17 +378,17 @@ export function App() {
     if (resolution.kind === 'active') { openLocalProject(resolution.project); return }
     if (resolution.kind === 'trash') {
       requestProjectTrash({ projectId: resolution.project.id })
-      notify({ kind: 'info', message: 'The board is in Trash' })
+      notify({ kind: 'info', message: t('The board is in Trash') })
       void leaveBoard(() => { setProject(null); setView('gallery') })
       return
     }
-    notify({ kind: resolution.kind === 'missing' ? 'error' : 'error', message: resolution.kind === 'missing' ? 'The external edit board is no longer available' : resolution.message })
+    notify({ kind: resolution.kind === 'missing' ? 'error' : 'error', message: resolution.kind === 'missing' ? t('The external edit board is no longer available') : resolution.message })
   }
   function revealExternalEdit(src: string): void {
-    void api.revealFile(src).catch((error) => notify({ kind: 'error', message: error instanceof Error ? error.message : 'Could not reveal file' }))
+    void api.revealFile(src).catch((error) => notify({ kind: 'error', message: error instanceof Error ? error.message : t('Could not reveal file') }))
   }
   function stopExternalEdit(sessionId: string): void {
-    void browserExternalEditRegistry.stop(sessionId).catch((error) => notify({ kind: 'error', message: error instanceof Error ? error.message : 'Could not stop watching' }))
+    void browserExternalEditRegistry.stop(sessionId).catch((error) => notify({ kind: 'error', message: error instanceof Error ? error.message : t('Could not stop watching') }))
   }
 
   useEffect(() => registerGenerationResultNavigationSink((request) => {
@@ -412,16 +407,16 @@ export function App() {
       }
       if (resolution.kind === 'trash') {
         requestProjectTrash({ projectId: resolution.project.id })
-        notify({ kind: 'info', message: 'The board is in Trash' })
+        notify({ kind: 'info', message: t('The board is in Trash') })
         void leaveBoard(() => { setProject(null); setView('gallery') })
         return
       }
-      notify({ kind: 'error', message: resolution.kind === 'missing' ? 'The board is no longer available' : resolution.message, action: { label: 'Retry', run: () => requestGenerationResultNavigation(request) }, replaceKey: 'generation-result-navigation' })
+      notify({ kind: 'error', message: resolution.kind === 'missing' ? t('The board is no longer available') : resolution.message, action: { label: t('Retry'), run: () => requestGenerationResultNavigation(request) }, replaceKey: 'generation-result-navigation' })
     })
   }), [leaveBoard])
 
   function backToGallery(): void { void leaveBoard(() => { setView('gallery'); setProject(null) }) }
-  function openSettings(): void { setSettingsHint(null); setSettingsSection(undefined); setSettingsOpen(true) }
+  function openSettings(): void { setShortcutsOpen(false); setHelpTopic(undefined); setBillingHistoryOpen(false); setSettingsHint(null); setSettingsSection(undefined); setSettingsOpen(true) }
 
   const externalEditStatus = (
     <ExternalEditStatusHost
@@ -453,8 +448,8 @@ export function App() {
   return <div className="app-shell">
     {noticeCorner}
     <header className="top-bar" data-compact={compact || undefined}>
-      <button className="brand-back" title={t('All boards (Ctrl-click to open the gallery in a new tab)')} onClick={(event) => event.ctrlKey || event.metaKey ? window.open('/', '_blank', 'noopener') : backToGallery()}>
-        <IconBack className="brand-back-arrow" size={20} /> <span className="brand">CanAI</span>
+      <button type="button" className="brand-back" title={t('All boards (Ctrl-click to open the gallery in a new tab)')} onClick={(event) => event.ctrlKey || event.metaKey ? window.open('/', '_blank', 'noopener') : backToGallery()}>
+        <IconBack className="brand-back-arrow" size={20} /> <span className="brand"><BrandMark size={18} />CanAI</span>
       </button>
       {(project || macroEdit) && <div className="top-bar-title-group">
         {project && <><span className="top-project-name-dot">·</span>{isEditingName ? <input className="top-project-name-input" value={renameValue} onChange={(event) => setRenameValue(event.target.value)} onBlur={commitRename} onKeyDown={(event) => { if (event.key === 'Enter') void commitRename(); if (event.key === 'Escape') cancelRename() }} autoFocus onFocus={(event) => event.target.select()} /> : <button type="button" className="top-project-name editable" title={t('Click to rename')} onClick={() => { setIsEditingName(true); setRenameValue(project.name) }}>{project.name}</button>}</>}
@@ -467,7 +462,7 @@ export function App() {
         shareActions={null}
         exportControl={<div id="top-bar-export-portal" style={{ display: 'contents' }} />}
         tasks={<EditorTopbarTasks project={project} />}
-        balance={<FalBalanceIndicator key={balanceTrigger} onClick={() => setBillingHistoryOpen(true)} onBalanceUpdate={handleBalanceUpdate} />}
+        balance={<FalBalanceIndicator key={balanceTrigger} onClick={() => { setSettingsOpen(false); setShortcutsOpen(false); setHelpTopic(undefined); setBillingHistoryOpen(true) }} onBalanceUpdate={handleBalanceUpdate} />}
         theme={theme}
         onSettings={openSettings}
         onTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}

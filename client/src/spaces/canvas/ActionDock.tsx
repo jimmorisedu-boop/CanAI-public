@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { IconCombine, IconComments, IconCopy, IconLLM } from '../../ui/icons'
 import type { ActionBatchMode } from './actionDockBatch'
-import { useT } from '../../i18n/context.js'
+import { t as translate, useT } from '../../i18n/index.js'
 
 
 export type ActionDockMode = 'make' | 'discuss' | 'agents'
@@ -13,8 +13,8 @@ function plural(count: number, one: string, few: string, many: string): string {
 /** Names the source operation, not the number of optional generated variants. */
 export function actionDockCreateLabel(kind: 'image' | 'video' | 'audio', mode: ActionBatchMode, imageCount: number): string {
   return kind === 'image' && mode === 'each' && imageCount > 1
-    ? `Edit ${imageCount} ${plural(imageCount, "image", "images", "images")}`
-    : "Generate"
+    ? translate('Edit {0} images', { 0: imageCount })
+    : translate('Generate')
 }
 
 export function ActionDockModeTabs({
@@ -100,11 +100,11 @@ export function ActionDockBatchSwitch({
         </button>
       </div>
       <span className="action-dock-batch-count" aria-live="polite" data-input-count={imageCount} data-result-count={resultCount}>
-        <span>{imageCount} {mode === 'each'
-          ? plural(imageCount, "source", "sources", "sources")
-          : plural(imageCount, "reference", "references", "references")}</span>
+        <span>{imageCount} {t(mode === 'each'
+          ? plural(imageCount, 'source', 'sources', 'sources')
+          : plural(imageCount, 'reference', 'references', 'references'))}</span>
         <span aria-hidden="true">→</span>
-        <span>{resultCount} {plural(resultCount, "new image", "new images", "new images")}</span>
+        <span>{resultCount} {t(plural(resultCount, 'new image', 'new images', 'new images'))}</span>
       </span>
     </div>
   )

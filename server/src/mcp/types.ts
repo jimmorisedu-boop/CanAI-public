@@ -1,4 +1,5 @@
 import type { MediaImportManager } from '../mediaImportManager.js'
+import type { VoiceNoteService } from '../voiceNotes.js'
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0'
@@ -21,6 +22,7 @@ export interface JsonRpcResponse {
 export type McpContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string }
+  | { type: 'audio'; data: string; mimeType: string }
 
 export interface McpToolResult {
   content: McpContentBlock[]
@@ -88,12 +90,18 @@ export type McpErrorCode =
   | 'VERSION_NOT_FOUND'
   | 'LIMIT_EXCEEDED'
   | 'MEDIA_ERROR'
+  | 'NOT_CONNECTED'
+  | 'UNAVAILABLE'
   | 'INTERNAL_ERROR'
 
 export interface McpServerContext {
   mediaImportManager?: Pick<MediaImportManager, 'preview' | 'cancel'>
+  voiceNoteService?: Pick<VoiceNoteService, 'transcribe' | 'getStatus' | 'locate'>
   isShuttingDown: () => boolean
   port?: () => number
+  extraTools?: readonly RegisteredMcpTool[]
+  extraInstructions?: string
+  extraStatus?: () => Promise<Record<string, unknown> | undefined>
 }
 
 export type McpToolHandler = (

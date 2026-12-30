@@ -35,6 +35,7 @@ Open Assistant and tap a profile. If you choose another profile while the first 
 - LAN access exposes the local app to devices on that network. It does not include This edition administration.
 - When Tablet access is off, tablet sign-in is blocked even at its localhost address. The desktop app remains available.
 - The tablet uses the same device language preference; board content and access settings remain unchanged.
+- The tablet board remains available while generation admission is blocked by a recovery warning. Keep the local data folder intact.
 
 ## Related topics
 

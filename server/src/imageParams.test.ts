@@ -372,6 +372,14 @@ test('Nano Banana 3 preserves 8K/thinking/background, resolves auto aspect, and 
     ),
     { aspect_ratio: '9:16', resolution: '4K', thinking_level: 'medium', output_format: 'webp' },
   )
+  assert.deepEqual(
+    prepareImageParams(
+      model('nano-banana-3-edit'),
+      { aspect_ratio: '16:9', resolution: '2K', thinking_level: 'high', system_prompt: 'DP 35mm', output_format: 'png' },
+      [],
+    ),
+    { aspect_ratio: '16:9', resolution: '2K', thinking_level: 'high', system_prompt: 'DP 35mm', output_format: 'png' },
+  )
   for (const format of ['jpeg', 'webp']) {
     assert.throws(
       () => prepareImageParams(model('nano-banana-3'), { aspect_ratio: '1:1', resolution: '2K', background: 'transparent', output_format: format }, []),

@@ -53,8 +53,7 @@
   font-size: var(--text-control);
 }
 
-.timeline-overlay:focus,
-.timeline-overlay:focus-visible { outline: none !important; }
+.timeline-overlay:focus:not(:focus-visible) { outline: none; }
 
 .timeline-overlay.canvas {
   visibility: hidden;
@@ -1199,7 +1198,7 @@ button.tl-zoom-pill {
   clip-path: polygon(0 0, 100% 0, 100% 67%, 50% 100%, 0 67%);
 }
 
-.tl-mark:focus-visible { outline: none !important; }
+.tl-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tl-mark:focus-visible::before,
 .tl-mark:focus-visible::after { background: var(--tl-ink); }
 .tl-mark:focus-visible::after { transform: scale(1.25); transform-origin: 50% 0; }

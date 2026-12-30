@@ -120,6 +120,8 @@
 
 .onboarding-collapsed {
   display: inline-flex;
+  width: fit-content;
+  max-width: calc(100% - 24px);
   min-height: 44px;
   padding: 0 14px;
   padding-block: 0;
@@ -203,6 +205,7 @@
     left: 16px;
     width: min(456px, calc(100% - 32px));
   }
+  .canvas-onboarding.onboarding-collapsed { width: fit-content; max-width: calc(100% - 36px); }
   .onboarding-expanded,
   .onboarding-compact,
   .canvas-onboarding-fallback { padding: 16px; }

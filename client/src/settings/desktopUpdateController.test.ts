@@ -5,6 +5,10 @@ import type {
 } from '../../../packages/desktop-updates/protocol'
 import {
   DesktopUpdateControllerImpl,
+  PASSIVE_UPDATE_CHECK_INTERVAL_MS,
+  PASSIVE_UPDATE_CHECK_STORAGE_KEY,
+  hasAvailableDesktopUpdate,
+  runPassiveDesktopUpdateCheck,
 } from './desktopUpdateController'
 import type { DesktopUpdateTransport } from './desktopUpdateApi'
 
@@ -73,4 +77,56 @@ test('cancel aborts a pending operation without turning it into a false success'
   controller.cancel()
   resolveStatus?.({ phase: 'available', edition: 'full', current: current(), latest: { version: '1.1.0', commit: null, date: null, notes: [], target: '1.1.0' } })
   await assert.rejects(pending, /Abort|cancel/i)
+})
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial))
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value) },
+    snapshot: () => Object.fromEntries(data),
+  }
+}
+
+test('passive update check loads cached status when checked within interval', async () => {
+  const calls: string[] = []
+  const now = 1_000_000_000
+  const storage = memoryStorage({ [PASSIVE_UPDATE_CHECK_STORAGE_KEY]: String(now - 60_000) })
+  const controller = {
+    load: async () => { calls.push('load'); return { phase: 'up-to-date' as const, edition: 'local' as const, current: current() } },
+    check: async () => { calls.push('check'); return { phase: 'available' as const, edition: 'local' as const, current: current() } },
+  }
+  const status = await runPassiveDesktopUpdateCheck(controller, { storage, now: () => now })
+  assert.deepEqual(calls, ['load'])
+  assert.equal(status?.phase, 'up-to-date')
+})
+
+test('passive update check runs check and persists timestamp when missing or stale', async () => {
+  const calls: string[] = []
+  const now = 2_000_000_000
+  const storage = memoryStorage({ [PASSIVE_UPDATE_CHECK_STORAGE_KEY]: String(now - PASSIVE_UPDATE_CHECK_INTERVAL_MS - 1) })
+  const controller = {
+    load: async () => { calls.push('load'); return { phase: 'idle' as const, edition: 'local' as const, current: current() } },
+    check: async () => { calls.push('check'); return { phase: 'available' as const, edition: 'local' as const, current: current(), latest: { version: '1.2.0', commit: 'abc', date: null, notes: [], target: '1.2.0' } } },
+  }
+  const status = await runPassiveDesktopUpdateCheck(controller, { storage, now: () => now })
+  assert.deepEqual(calls, ['check'])
+  assert.equal(storage.getItem(PASSIVE_UPDATE_CHECK_STORAGE_KEY), String(now))
+  assert.equal(hasAvailableDesktopUpdate(status), true)
+})
+
+test('passive update check does not persist timestamp on error phase', async () => {
+  const now = 3_000_000_000
+  const storage = memoryStorage()
+  const controller = {
+    load: async () => ({ phase: 'idle' as const, edition: 'local' as const, current: current() }),
+    check: async () => ({ phase: 'error' as const, edition: 'local' as const, current: current(), message: 'offline' }),
+  }
+  const status = await runPassiveDesktopUpdateCheck(controller, { storage, now: () => now })
+  assert.equal(status?.phase, 'error')
+  assert.equal(storage.getItem(PASSIVE_UPDATE_CHECK_STORAGE_KEY), null)
+  assert.equal(hasAvailableDesktopUpdate(status), false)
+  assert.equal(hasAvailableDesktopUpdate({ phase: 'ready', edition: 'local', current: current(), latest: { version: '1.2.0', commit: null, date: null, notes: [], target: '1.2.0' } }), true)
+  assert.equal(hasAvailableDesktopUpdate({ phase: 'unsupported', edition: 'local', current: current() }), false)
+  assert.equal(hasAvailableDesktopUpdate(null), false)
 })

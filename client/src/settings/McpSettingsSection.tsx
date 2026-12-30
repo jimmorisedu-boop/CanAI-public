@@ -6,14 +6,16 @@ import { copyText } from '../ui/ids'
 import { InlineNotice } from '../ui/InlineNotice'
 import { systemErrorMessage } from '../ui/systemMessage'
 
-type ConfigMode = 'http' | 'antigravity' | 'stdio'
+type ConfigMode = 'http' | 'antigravity-http' | 'antigravity-stdio' | 'stdio'
 
-export function buildHttpMcpConfig(endpointUrl: string): string {
+export function buildHttpMcpConfig(endpointUrl: string, authToken?: string | null): string {
+  const token = typeof authToken === 'string' && authToken.trim() ? authToken.trim() : null
   return JSON.stringify(
     {
       mcpServers: {
         canai: {
           url: endpointUrl,
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
         },
       },
     },
@@ -22,18 +24,28 @@ export function buildHttpMcpConfig(endpointUrl: string): string {
   )
 }
 
-export function buildAntigravityMcpConfig(endpointUrl: string): string {
+export function buildAntigravityHttpMcpConfig(endpointUrl: string, authToken?: string | null): string {
+  const token = typeof authToken === 'string' && authToken.trim() ? authToken.trim() : null
   return JSON.stringify(
     {
       mcpServers: {
         canai: {
           serverUrl: endpointUrl,
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
         },
       },
     },
     null,
     2,
   )
+}
+
+export function buildAntigravityMcpConfig(
+  nodeExecutable: string,
+  stdioScriptPath: string,
+  dataDir?: string | null,
+): string {
+  return buildStdioMcpConfig(nodeExecutable, stdioScriptPath, dataDir)
 }
 
 export function buildStdioMcpConfig(
@@ -132,10 +144,12 @@ export function McpSettingsSection({ initialInfo = null }: { initialInfo?: McpSt
 
   const configSnippet = info
     ? (mode === 'http'
-        ? buildHttpMcpConfig(info.endpointUrl)
-        : mode === 'antigravity'
-          ? buildAntigravityMcpConfig(info.endpointUrl)
-          : buildStdioMcpConfig(info.nodeExecutable, info.stdioScriptPath, info.dataDir))
+        ? buildHttpMcpConfig(info.endpointUrl, info.authToken)
+        : mode === 'antigravity-http'
+          ? buildAntigravityHttpMcpConfig(info.endpointUrl, info.authToken)
+          : mode === 'antigravity-stdio'
+            ? buildAntigravityMcpConfig(info.nodeExecutable, info.stdioScriptPath, info.dataDir)
+            : buildStdioMcpConfig(info.nodeExecutable, info.stdioScriptPath, info.dataDir))
     : ''
 
   return (
@@ -229,10 +243,19 @@ export function McpSettingsSection({ initialInfo = null }: { initialInfo?: McpSt
               <input
                 type="radio"
                 name="mcp-config-mode"
-                checked={mode === 'antigravity'}
-                onChange={() => setMode('antigravity')}
+                checked={mode === 'antigravity-http'}
+                onChange={() => setMode('antigravity-http')}
               />
-              <span>{t('Antigravity')}</span>
+              <span>{t('Antigravity (HTTP)')}</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="mcp-config-mode"
+                checked={mode === 'antigravity-stdio'}
+                onChange={() => setMode('antigravity-stdio')}
+              />
+              <span>{t('Antigravity (stdio)')}</span>
             </label>
             <label>
               <input
@@ -245,7 +268,7 @@ export function McpSettingsSection({ initialInfo = null }: { initialInfo?: McpSt
             </label>
           </div>
 
-          {(mode === 'http' || mode === 'antigravity') && (
+          {(mode === 'http' || mode === 'antigravity-http') && (
             <div className="mcp-config-block">
               <div className="mcp-endpoint-row">
                 <code className="settings-firewall-cmd">{info.endpointUrl}</code>
@@ -260,6 +283,11 @@ export function McpSettingsSection({ initialInfo = null }: { initialInfo?: McpSt
               <p className="settings-note">
                 {t('Streamable HTTP MCP endpoint for local clients while CanAI is running.')}
               </p>
+              {info.port !== 8787 && (
+                <p className="settings-note">
+                  {t('CanAI is running on fallback port {0} because port 8787 is busy. HTTP configs pin one port — use Antigravity (stdio) or Claude Desktop (stdio) for automatic port discovery.', { 0: info.port })}
+                </p>
+              )}
             </div>
           )}
 
@@ -277,7 +305,11 @@ export function McpSettingsSection({ initialInfo = null }: { initialInfo?: McpSt
             <p className="settings-note">
               {mode === 'stdio'
                 ? t('Paste into Claude Desktop configuration (claude_desktop_config.json). Requires CanAI to be running.')
-                : t('Paste into your AI client MCP configuration file.')}
+                : mode === 'antigravity-http'
+                  ? t('Paste into Antigravity mcp_config.json for direct Streamable HTTP on port {0}. Switch to Antigravity (stdio) if another app sometimes uses port 8787.', { 0: info.port })
+                  : mode === 'antigravity-stdio'
+                    ? t("Paste into Antigravity mcp_config.json. Automatically follows CanAI's active port (including fallback ports like 8788) and reconnects after restarts.")
+                    : t('Paste into your AI client MCP configuration file. Pins port {0}; switch to stdio if another app sometimes uses port 8787.', { 0: info.port })}
             </p>
           </div>
 

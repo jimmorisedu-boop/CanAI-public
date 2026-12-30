@@ -19,6 +19,8 @@ import { MediaImportManager } from './mediaImportManager.js'
 import { createMediaImportRouter } from './mediaImportRoutes.js'
 import { MediaImportStore } from './mediaImportStore.js'
 import { createMediaToolsRouter } from './mediaToolsRoutes.js'
+import { createVoiceNoteRouter } from './voiceNoteRoutes.js'
+import { defaultVoiceModelDir, VoiceNoteService } from './voiceNotes.js'
 import { createMcpHttpService } from './mcp/httpRouter.js'
 import { resolveMediaLink } from './mediaLinkResolver.js'
 import { PortableMediaTools } from './portableMediaTools.js'
@@ -26,7 +28,7 @@ import { projectRouter } from './projectRoutes.js'
 import { projectWorkspaceRouter } from './projectWorkspaceRoutes.js'
 import { promptChatRouter } from './promptChatRoutes.js'
 import { remoteAccessRouter } from './remoteRoutes.js'
-import { mountEditionRoutes } from './routesEditionAdapter.js'
+import { editionMcpExtraStatus, editionMcpInstructions, editionMcpTools, mountEditionRoutes } from './routesEditionAdapter.js'
 import { createGenerationRoutes } from './routesGeneration.js'
 import { createMediaEditRoutes } from './routesMediaEdit.js'
 import { createSettingsRoutes } from './routesSettings.js'
@@ -48,11 +50,22 @@ let lifecycle: LifecycleManager | null = null
 let lifecycleShutdown: (() => Promise<void>) | null = null
 let desktopUpdates: DesktopUpdateService | null = null
 let mcpAllowViteDev = false
+let mcpAuthToken: string | null = null
+
+const voiceNoteService = new VoiceNoteService({
+  modelDir: defaultVoiceModelDir(),
+  ffmpeg: ffmpegBinary,
+})
 
 const mcpService = createMcpHttpService({
   mediaImportManager,
+  voiceNoteService,
   isShuttingDown: () => Boolean(lifecycle?.shuttingDown || generationGate.shuttingDown),
   allowViteDev: () => mcpAllowViteDev,
+  authToken: () => mcpAuthToken,
+  extraTools: editionMcpTools(),
+  extraInstructions: editionMcpInstructions(),
+  extraStatus: editionMcpExtraStatus,
 })
 
 export const mcpRouter = mcpService.mcpRouter
@@ -63,6 +76,10 @@ export function closeMcpStreams(): void {
 
 export function attachMcpAllowViteDev(allow: boolean): void {
   mcpAllowViteDev = allow
+}
+
+export function attachMcpAuthToken(token: string | null): void {
+  mcpAuthToken = token
 }
 
 /** Public identity only; the shutdown token remains private. */
@@ -98,8 +115,15 @@ apiRouter.use(falBillingRouter)
 apiRouter.use(createMediaImportRouter(mediaImportManager))
 apiRouter.use(createLoginBrowserRouter(loginBrowser, loginBrowserInstall))
 apiRouter.use(createMediaToolsRouter(ffmpegBinary))
+apiRouter.use(createVoiceNoteRouter(ffmpegBinary, voiceNoteService))
 apiRouter.use(createFaceRouter())
-apiRouter.use(createAgentRouter(agentHost, agentPackageRegistry, agentPackageManager, { workspaceAssistantEnabled: false }))
+if (process.env.CANAI_ENABLE_AGENTS === '1') {
+  apiRouter.use(createAgentRouter(agentHost, agentPackageRegistry, agentPackageManager, { workspaceAssistantEnabled: false }))
+} else {
+  apiRouter.use(['/agent-tasks', '/agent-packages'], (_req, res) => {
+    res.status(503).json({ error: 'Autonomous agent runtime is disabled', code: 'AGENT_RUNTIME_DISABLED' })
+  })
+}
 // Text-only preparation for the canvas action dock. It never launches media
 // and is deliberately mounted as a separate narrow router.
 apiRouter.use(canvasActionRouter)

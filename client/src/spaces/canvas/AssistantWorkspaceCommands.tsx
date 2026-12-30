@@ -27,7 +27,7 @@ export function AssistantWorkspaceCommands({ projectId, conversationId, messageI
     {error && <p role="alert">{error}</p>}
     {runs.map(run => <details key={run.runId} open={run.status === 'running' || run.status === 'starting' || undefined}>
       <summary><code>{run.program} {run.args.map(arg => JSON.stringify(arg)).join(' ')}</code> · {t(run.status)}{run.exitCode !== undefined ? ` · exit ${run.exitCode}` : ''}</summary>
-      {(run.status === 'starting' || run.status === 'running') && <button className="ui-btn quiet" disabled={stopping === run.runId} onClick={async () => {
+      {(run.status === 'starting' || run.status === 'running') && <button type="button" className="ui-btn quiet" disabled={stopping === run.runId} onClick={async () => {
         setStopping(run.runId)
         try { setRuns((await api.stopPromptChatWorkspaceCommand(projectId, conversationId, messageId, run.runId)).runs) }
         catch (reason) { setError(reason instanceof Error ? reason.message : t('Could not stop command')) }

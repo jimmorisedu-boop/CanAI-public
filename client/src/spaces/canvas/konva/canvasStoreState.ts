@@ -74,6 +74,7 @@ export interface CanvasStoreInternals {
   getViewportCenter(): { x: number; y: number }
   bbox(ids: string[]): { x: number; y: number; w: number; h: number } | null
   ensureVisible(r: { x: number; y: number; w: number; h: number }): void
+  ensureGenerationBoundsVisible(r: { x: number; y: number; w: number; h: number }): void
   centerOn(wx: number, wy: number): void
   canMutateItems(ids: readonly string[]): boolean
   capture(pendingIds?: readonly string[]): void

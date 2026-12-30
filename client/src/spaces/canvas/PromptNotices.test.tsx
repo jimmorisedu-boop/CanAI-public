@@ -60,3 +60,27 @@ test('после grace window честно показывает подтверж
   const html = render({ serverStatusReady: true })
   assert.match(html, /Server unavailable/)
 })
+
+test('shows a backup review notice and a distinct blocked-generation notice', () => {
+  const recovered = render({ serverStatus: {
+    falConfigured: true, mockMode: false,
+    jobsRecovery: { state: 'recovered-backup' }, recoveryNeedsReview: true,
+  } })
+  assert.match(recovered, /Recovered data needs review/)
+  assert.match(recovered, /Media cleanup is paused/)
+  assert.doesNotMatch(recovered, /Generation is temporarily blocked/)
+
+  const blocked = render({ serverStatus: {
+    falConfigured: true, mockMode: false,
+    jobsRecovery: { state: 'blocked' }, recoveryNeedsReview: true,
+  } })
+  assert.match(blocked, /Generation queue needs recovery/)
+  assert.match(blocked, /Generation is temporarily blocked/)
+  assert.doesNotMatch(blocked, /CanAI restored a backup/)
+})
+
+test('в деморежиме явно сообщает, что AI и списаний нет, даже при сохранённом ключе', () => {
+  const html = render({ serverStatus: { falConfigured: true, mockMode: true } })
+  assert.match(html, /Test results only/)
+  assert.match(html, /there are no charges/)
+})

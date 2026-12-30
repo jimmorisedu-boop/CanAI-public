@@ -6,7 +6,7 @@ import { TabletTopbar, type TopbarActions, type TopbarState } from '../../../tab
 import { contextActionsFor } from '../../../tablet/contextActionModel'
 import { actionsForItem } from '../../../tablet/inspectorModel'
 import { CanvasStore } from './canvasStore'
-import { CanvasDrawBar, InkSelectionToolbar } from './InkControls'
+import { CanvasDrawBar, InkSelectionToolbar, VoiceRecordingHud } from './InkControls'
 import { finalizeInkItem } from './inkEngine'
 import type { CanvasItem } from './types'
 
@@ -152,4 +152,41 @@ test('Tablet action models exclude Archive, Pin, Download, and Sketch for ink it
   const ctx = contextActionsFor([ink])
   assert.deepEqual(ctx.primary, ['duplicate', 'delete'])
   assert.deepEqual(ctx.overflow, ['front', 'back'])
+})
+
+test('CanvasDrawBar voice button exposes hold-S tooltip and VoiceRecordingHud shows hold & attachment meta', () => {
+  const barHtml = renderToStaticMarkup(
+    <CanvasDrawBar
+      mode="select"
+      color="auto"
+      sizeIndex={1}
+      inkVisible={true}
+      hasInk={false}
+      onMode={() => {}}
+      onColor={() => {}}
+      onSizeIndex={() => {}}
+      onToggleVisible={() => {}}
+      onToggleVoice={() => {}}
+    />,
+  )
+  assert.match(barHtml, /data-tooltip="Voice note \(hold S\)"/u)
+
+  const hudHtml = renderToStaticMarkup(
+    <VoiceRecordingHud
+      state="recording"
+      elapsedSec={3}
+      levels={[0.1, 0.4, 0.2]}
+      devices={[]}
+      activeDeviceId=""
+      activeDeviceLabel="Mic"
+      noSignalWarning={false}
+      holdMode={true}
+      attachedLabel="Hero frame"
+      onStop={() => {}}
+      onCancel={() => {}}
+      onSwitchDevice={() => {}}
+    />,
+  )
+  assert.match(hudHtml, /Attached to: Hero frame/u)
+  assert.match(hudHtml, /Release S to save/u)
 })
